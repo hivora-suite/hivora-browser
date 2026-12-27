@@ -114,7 +114,8 @@ const TRAIT = {};
 function lignesFermer(ids) {
   const autres = dernier.onglets.map((o) => o.id).filter((id) => !ids.includes(id));
   return [TRAIT, { texte: ids.length > 1 ? T.fermerCes(ids.length) : T.fermer, commande: { action: "fermerOnglets", ids } },
-    ...(autres.length ? [{ texte: T.fermerAutres(autres.length), commande: { action: "fermerOnglets", ids: autres } }] : [])];
+    ...(autres.length ? [{ texte: T.fermerAutres(autres.length), commande: { action: "fermerOnglets", ids: autres } }] : []),
+    ...(dernier.aRouvrir ? [{ texte: T.rouvrir(dernier.aRouvrir), commande: { action: "rouvrir" } }] : [])];
 }
 function choixOnglets(ids) {
   const fermer = lignesFermer(ids); // ceux-là seulement, pas celui d'à côté dans la vue scindée

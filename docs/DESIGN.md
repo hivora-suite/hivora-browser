@@ -28,7 +28,7 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 - Onglet : icône du site, ou première lettre de son nom.
 - Groupe : une étiquette centrée sur la même ligne que le nom des onglets, repliée ou non (un essai le mesure), et un trait de sa couleur. Replié, il garde visible l'onglet affiché.
 - Tout le vide des barres prend la fenêtre, et il en reste toujours 44 px à droite des onglets (un essai le mesure).
-- Clic droit sur un onglet, ou sur plusieurs choisis avec Maj ou Ctrl : les fermer, ou fermer tous les autres de l'espace, ceux au repos compris. Le nombre est écrit.
+- Clic droit sur un onglet, ou sur plusieurs choisis avec Maj ou Ctrl : les fermer, ou fermer tous les autres de l'espace, ceux au repos compris. Le nombre est écrit. Ctrl+Maj+T, ou la dernière ligne du clic droit, rouvre ce qui a été fermé : d'un coup si c'était d'un seul geste.
 - Trop d'onglets pour la largeur : une flèche de chaque côté, une réglette fine au-dessus d'eux et la molette. Rien de tout ça si tout tient.
 - Ligne de repos (maquette `lignes.html`) : un onglet pas regardé depuis 1 heure descend en petit sous la rangée, avec le temps écoulé ; en bas de la colonne si les onglets sont sur le côté. Seulement en changeant d'onglet, jamais pendant la lecture. Un clic le remonte et l'ouvre, à sa place et dans son groupe. À la main : glisser d'une ligne à l'autre, ou clic droit. Vide, la ligne disparaît.
 - Déplacer : l'onglet suit la souris, cerné de miel, et les autres se poussent. Il prend la couleur du groupe où il entrerait. L'étiquette déplace tout le groupe ; plusieurs onglets choisis partent ensemble ; Échap annule. Au clavier : Ctrl+Maj+Page haut ou bas.

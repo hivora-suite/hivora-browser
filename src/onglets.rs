@@ -106,6 +106,17 @@ const PART_MIN: f64 = 0.25;
 
 const NOM_DE_GROUPE_MAX: usize = 40;
 
+/// Un onglet fermé, de quoi le rouvrir à sa place. Jamais écrit sur le disque.
+#[derive(Debug)]
+struct Ferme {
+    onglet: Onglet,
+    groupe: Option<Groupe>,
+    /// Son rang dans son espace.
+    rang: usize,
+}
+
+const FERMES_MAX: usize = 50;
+
 #[derive(Debug, Default)]
 pub struct Onglets {
     liste: Vec<Onglet>,
@@ -118,6 +129,8 @@ pub struct Onglets {
     espace: String,
     actifs: HashMap<String, Id>,
     dernier_id: Id,
+    /// Fermés ensemble, rouverts ensemble ; les derniers à la fin.
+    fermes: Vec<Vec<Ferme>>,
 }
 
 impl Onglets {
@@ -269,7 +282,20 @@ impl Onglets {
         let Some(i) = self.place(id) else { return };
         let autre = self.paire_de(id).map(|p| p.autre(id));
         self.separer(id);
-        let espace = self.liste.remove(i).espace;
+        let onglet = self.liste.remove(i);
+        let espace = onglet.espace.clone();
+        if !onglet.adresse.is_empty() {
+            let rang = self.liste[..i].iter().filter(|o| o.espace == espace);
+            self.fermes.push(vec![Ferme {
+                rang: rang.count(),
+                groupe: self
+                    .groupes
+                    .iter()
+                    .find(|g| Some(g.id) == onglet.groupe)
+                    .cloned(),
+                onglet,
+            }]);
+        }
         if self.actifs.get(&espace) == Some(&id) {
             let ici = |o: &&Onglet| o.espace == espace;
             // Un onglet au repos y reste, sauf s'il n'y a plus que lui.
@@ -285,6 +311,88 @@ impl Onglets {
             };
         }
         self.oublier_groupes_vides();
+    }
+
+    pub fn nombre_de_fermes(&self) -> usize {
+        self.fermes.len()
+    }
+
+    /// Fermés d'un seul geste depuis ce nombre : ils se rouvriront ensemble.
+    pub fn reunir_les_fermes(&mut self, depuis: usize) {
+        let lot: Vec<_> = self.fermes.drain(depuis..).flatten().collect();
+        if !lot.is_empty() {
+            self.fermes.push(lot);
+        }
+        let trop = self.fermes.len().saturating_sub(FERMES_MAX);
+        self.fermes.drain(..trop);
+    }
+
+    fn dernier_lot(&self) -> Option<usize> {
+        let ici = |lot: &Vec<Ferme>| lot.iter().any(|f| f.onglet.espace == self.espace);
+        self.fermes.iter().rposition(ici)
+    }
+
+    /// Combien reviendraient dans l'espace affiché.
+    pub fn a_rouvrir(&self) -> usize {
+        self.dernier_lot().map_or(0, |i| self.fermes[i].len())
+    }
+
+    /// Rouvre les derniers fermés de l'espace affiché, à leur place et dans leur groupe. Un seul est
+    /// aussi activé ; plusieurs attendent qu'on y aille pour se charger.
+    pub fn rouvrir(&mut self, maintenant: u64) {
+        let Some(lot) = self.dernier_lot().map(|i| self.fermes.remove(i)) else {
+            return;
+        };
+        let (actif, seul) = (self.id_actif(), lot.len() == 1);
+        // À l'envers : chacun retrouve le rang qu'il avait en partant.
+        for f in lot.into_iter().rev() {
+            let espace = f.onglet.espace.clone();
+            let ici = self.liste.iter().enumerate();
+            let ici: Vec<_> = ici.filter(|(_, o)| o.espace == espace).collect();
+            let groupe_de =
+                |rang: Option<usize>| rang.and_then(|r| ici.get(r)).and_then(|(_, o)| o.groupe);
+            let mut place = ici.get(f.rang).map_or(self.liste.len(), |(i, _)| *i);
+            let (gauche, droite) = (groupe_de(f.rang.checked_sub(1)), groupe_de(Some(f.rang)));
+            // Un groupe ne se coupe pas, et le sien a pu changer de place.
+            let groupe = f.onglet.groupe;
+            if groupe != gauche && groupe != droite {
+                let suite = groupe.or(gauche.filter(|_| gauche == droite));
+                place = self.apres_le_groupe(suite).unwrap_or(place);
+            } else if groupe.is_none() && gauche == droite {
+                place = self.apres_le_groupe(gauche).unwrap_or(place);
+            }
+            if let Some(g) = f.groupe
+                && !self.groupes.iter().any(|x| x.id == g.id)
+            {
+                self.groupes.push(Groupe { plie: false, ..g });
+            }
+            let id = self.inserer(place, espace, groupe);
+            if let Some(o) = self.trouver(id) {
+                *o = Onglet {
+                    id,
+                    veille: true,
+                    vu: maintenant,
+                    repos: false,
+                    charge: false,
+                    retour: false,
+                    avance: false,
+                    erreur: None,
+                    bloques: 0,
+                    ..f.onglet
+                };
+            }
+        }
+        if !seul {
+            self.activer(actif);
+        }
+    }
+
+    /// Avec l'historique d'un espace, ou l'espace lui-même.
+    pub fn oublier_les_fermes(&mut self, espace: &str) {
+        for lot in &mut self.fermes {
+            lot.retain(|f| f.onglet.espace != espace);
+        }
+        self.fermes.retain(|lot| !lot.is_empty());
     }
 
     /// Dans n'importe quel espace.
@@ -1131,5 +1239,74 @@ mod tests {
                 assert_eq!(&vus(&o), etat, "{repos:?}");
             }
         }
+    }
+
+    #[test]
+    fn les_onglets_fermes_reviennent_a_leur_place() {
+        let mut o = trois();
+        (0..3).for_each(|_| _ = o.ouvrir(true));
+        for id in 1..=6 {
+            o.trouver(id).unwrap().adresse = format!("https://{id}.fr/");
+        }
+        let adresses = |o: &Onglets| -> Vec<(u32, u32)> {
+            let numero = |a: &str| a[8..9].parse().unwrap();
+            let liste = o.liste().into_iter();
+            liste
+                .map(|x| (numero(&x.adresse), x.groupe.unwrap_or(0)))
+                .collect()
+        };
+        o.grouper(&[2, 3], None);
+        o.changer_groupe(1, |g| g.nom = "Voyage".into());
+        o.activer(6);
+        let avant = adresses(&o);
+
+        // Un seul : il s'affiche.
+        o.fermer(3);
+        assert_eq!(o.a_rouvrir(), 1);
+        o.rouvrir(50);
+        assert_eq!(adresses(&o), avant);
+        assert_eq!(o.actif().unwrap().adresse, "https://3.fr/");
+        assert_eq!((o.a_rouvrir(), o.actif().unwrap().vu), (0, 50));
+
+        // Tous sauf un, avec le groupe : tout revient d'un coup, sans quitter la page.
+        o.activer(6);
+        let autres: Vec<Id> = ids(&o).into_iter().filter(|id| *id != 6).collect();
+        let deja = o.nombre_de_fermes();
+        autres.iter().for_each(|id| o.fermer(*id));
+        o.reunir_les_fermes(deja);
+        assert!(o.groupes().is_empty());
+        assert_eq!(o.a_rouvrir(), 5);
+        o.rouvrir(60);
+        assert_eq!((adresses(&o), o.id_actif()), (avant, 6));
+        assert_eq!(o.groupes()[0].nom, "Voyage");
+        assert_eq!(o.a_rouvrir(), 0);
+
+        // Un onglet hors groupe ne revient pas au milieu d'un groupe.
+        let un = ids(&o)[0];
+        let suivants = [ids(&o)[1], ids(&o)[2]];
+        o.fermer(un);
+        o.deplacer(&suivants[..1], None, None);
+        o.grouper(&[suivants[1], ids(&o)[1]], None);
+        o.rouvrir(70);
+        let g: Vec<_> = groupes(&o).iter().map(|x| x.1).collect();
+        let mut suites = g.clone();
+        suites.dedup();
+        suites.retain(|x| *x != 0);
+        let mut uniques = suites.clone();
+        uniques.dedup();
+        assert_eq!(suites, uniques, "{g:?}");
+
+        // L'accueil ne se rouvre pas ; chaque espace a les siens, et ils s'oublient.
+        let vide = o.ouvrir(true);
+        o.fermer(vide);
+        assert_eq!(o.a_rouvrir(), 0);
+        o.fermer(6);
+        o.changer_d_espace("travail");
+        assert_eq!(o.a_rouvrir(), 0);
+        o.changer_d_espace("");
+        assert_eq!(o.a_rouvrir(), 1);
+        o.oublier_les_fermes("");
+        assert_eq!(o.a_rouvrir(), 0);
+        o.rouvrir(80);
     }
 }

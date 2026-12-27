@@ -375,6 +375,7 @@ impl Navigateur {
             self.veilles.remove(&onglet);
             self.a_defiler.remove(&onglet);
         }
+        self.onglets.oublier_les_fermes(id);
         // Seule une vue du profil peut l'effacer.
         if vues.is_empty() {
             let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
@@ -569,6 +570,7 @@ impl Navigateur {
             Evenement::Raccourci(_) if !self.profil.fait => return,
             Evenement::Raccourci(r) => match r {
                 Raccourci::Nouveau => self.commander(Commande::Nouveau),
+                Raccourci::Rouvrir => self.commander(Commande::Rouvrir),
                 Raccourci::Fermer => self.commander(Commande::Fermer {
                     id: self.id_actif(),
                 }),
@@ -718,6 +720,7 @@ impl Navigateur {
             }
             Commande::EffacerHistorique => {
                 signaler_echec(self.historique().effacer());
+                self.onglets.oublier_les_fermes(self.espaces.actif());
                 // Le moteur garde le sien par profil : il faut une vue de cet espace.
                 let ici = self.onglets.liste();
                 let vue = ici.iter().find_map(|o| self.vues.get(&o.id));
@@ -872,8 +875,17 @@ impl Navigateur {
                 if self.id_actif() != actif {
                     self.changer_d_onglet();
                 }
+                let avant = self.onglets.nombre_de_fermes();
                 for id in ids {
                     self.commander(Commande::Fermer { id });
+                }
+                self.onglets.reunir_les_fermes(avant);
+            }
+            Commande::Rouvrir => {
+                self.onglets.rouvrir(maintenant());
+                self.montrer_icones();
+                if self.id_actif() != actif {
+                    self.changer_d_onglet();
                 }
             }
             Commande::MontrerPanneau {
@@ -1254,6 +1266,7 @@ impl Navigateur {
             "groupes": self.onglets.groupes(),
             "espaces": self.espaces.liste(),
             "espace": self.espaces.actif(),
+            "aRouvrir": self.onglets.a_rouvrir(),
             "volet": self.volet,
             "enCours": self.telechargements.nombre_en_cours(),
             "prevenue": self.prevenue,

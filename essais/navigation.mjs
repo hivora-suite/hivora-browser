@@ -962,6 +962,27 @@ const groupes = {
     await quand("il ne reste que lui", (e) => e.onglets.join() === "Page /a" && e.actif === "Page /a" && e.site);
     assert.equal((await js(ui, `choixOnglets([dernier.actif])`)).filter((c) => c.commande?.action === "fermerOnglets").length, 1, "plus d'autres à fermer");
     assert.equal(chargements.ferme, 1, "jamais rechargé");
+    // Tout revient d'un coup, à sa place, sans se charger ni quitter la page ; puis les deux d'avant.
+    const rouvrir = async (texte) => { const m = await js(ui, `choixOnglets([dernier.actif])`), n = m.findIndex((c) => c.commande?.action === "rouvrir"); assert.equal(m[n]?.texte, texte); await choisir(m, n); };
+    await rouvrir("Rouvrir les 2 onglets fermés");
+    await quand("les autres", (e) => e.onglets.join() === "Page /a,Page /n,Page /icone" && e.actif === "Page /a");
+    await attendre("leurs icônes", () => js(ui, `!!document.querySelectorAll("#onglets .fav")[2].querySelector("img")`));
+    await rouvrir("Rouvrir les 2 onglets fermés");
+    await quand("les cinq", (e) => e.onglets.length === 5 && e.actif === "Page /a" && e.onglets[1] === "Page /b");
+    assert.equal(chargements.ferme, 1, "pas chargé tant qu'on n'y va pas");
+    await cliquer(1);
+    await quand("/b", (e) => e.actif === "Page /b" && e.site && !e.charge);
+    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await quand("fermé", (e) => e.onglets.length === 4);
+    await rouvrir("Rouvrir l'onglet fermé");
+    await quand("un seul s'affiche", (e) => e.onglets.length === 5 && e.actif === "Page /b" && e.site);
+    // Effacer l'historique les oublie aussi.
+    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await attendre("à rouvrir", () => js(ui, "dernier.aRouvrir === 1"));
+    await js(ui, `envoyer("effacerHistorique")`);
+    await attendre("oublié", () => js(ui, "dernier.aRouvrir === 0"));
+    await js(ui, `envoyer("fermerOnglets", { ids: dernier.onglets.slice(1).map((o) => o.id) })`);
+    await quand("il ne reste que /a", (e) => e.onglets.join() === "Page /a" && e.site);
     for (const p of ["/b", "/n"]) { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); await taper(site + p); await quand(p, (e) => e.actif === `Page ${p}` && !e.charge); }
   },
   async "à la souris, pas de contour dans l'onglet ; au clavier, il revient"() {

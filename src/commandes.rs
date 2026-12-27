@@ -130,6 +130,8 @@ pub enum Commande {
         id: u32,
         couleur: Couleur,
     },
+    /// Les derniers fermés.
+    Rouvrir,
     FermerOnglets {
         ids: Vec<Id>,
     },
@@ -246,6 +248,7 @@ pub fn accepter(source: &str, corps: &str) -> Option<Commande> {
 pub enum Raccourci {
     Nouveau,
     Fermer,
+    Rouvrir,
     OngletSuivant,
     OngletPrecedent,
     /// L'onglet change de place.

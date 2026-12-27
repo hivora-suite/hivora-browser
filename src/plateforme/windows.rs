@@ -287,6 +287,7 @@ fn raccourci(touche: u32, ctrl: bool, maj: bool, alt: bool) -> Option<Raccourci>
         (true, false, true) if touche == 0x21 || touche == 0x22 => Some(Raccourci::Decaler {
             en_avant: touche == 0x22,
         }),
+        (true, false, true) if lettre == 'T' => Some(Raccourci::Rouvrir),
         // Ctrl et Alt ensemble, c'est AltGr : du texte.
         (true, false, false) => match lettre {
             'T' => Some(Raccourci::Nouveau),
@@ -1172,6 +1173,7 @@ mod tests {
     fn les_raccourcis_sont_reconnus() {
         let t = |c: char, ctrl, maj, alt| raccourci(c as u32, ctrl, maj, alt);
         assert_eq!(t('T', true, false, false), Some(Raccourci::Nouveau));
+        assert_eq!(t('T', true, true, false), Some(Raccourci::Rouvrir));
         assert_eq!(t('W', true, false, false), Some(Raccourci::Fermer));
         assert_eq!(t('D', true, false, false), Some(Raccourci::Favori));
         assert_eq!(
@@ -1214,7 +1216,7 @@ mod tests {
     fn la_saisie_n_est_pas_prise_pour_un_raccourci() {
         assert_eq!(raccourci('T' as u32, false, false, false), None);
         assert_eq!(raccourci('T' as u32, true, false, true), None, "AltGr");
-        assert_eq!(raccourci('T' as u32, true, true, false), None);
+        assert_eq!(raccourci('W' as u32, true, true, false), None);
         assert_eq!(raccourci(0x25, false, false, false), None);
         assert_eq!(raccourci(0x25, true, false, false), None, "mot précédent");
         assert_eq!(raccourci(0x09, false, false, false), None);

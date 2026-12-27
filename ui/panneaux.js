@@ -307,7 +307,7 @@ $("espace").onclick = () => panneau(sousLui($("espace")), "", T.espaceEtFavoris,
 });
 
 // ---- Les listes : clic droit, « ⋯ », vue scindée. Une ligne a une commande, un sous-menu, un simple titre, ou rien : un trait.
-const IMAGES = { nommerGroupe: "crayon", nommerFavori: "crayon", nommerDossier: "crayon", grouper: "groupe", degrouper: "croix", fermerGroupe: "croix", accoler: "duo", separer: "duo", echanger: "duo", permuter: "duo", reposer: "lune", fermerOnglets: "croix", retirerFavori: "corbeille", supprimerDossier: "corbeille", creerDossier: "plus", montrerFavori: "eclair", rangerFavori: "dossier" };
+const IMAGES = { nommerGroupe: "crayon", nommerFavori: "crayon", nommerDossier: "crayon", grouper: "groupe", degrouper: "croix", fermerGroupe: "croix", accoler: "duo", separer: "duo", echanger: "duo", permuter: "duo", reposer: "lune", fermerOnglets: "croix", rouvrir: "retour", retirerFavori: "corbeille", supprimerDossier: "corbeille", creerDossier: "plus", montrerFavori: "eclair", rangerFavori: "dossier" };
 function panneauListe(ou, choix) {
   panneau(ou, "liste", T.menu, (mettre) => {
     const montrer = (liste, titre) => mettre(titre && teteRetour(titre, () => montrer(choix)), liste.map((c) =>
