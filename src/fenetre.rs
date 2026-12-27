@@ -24,6 +24,8 @@ use crate::adresse;
 use crate::bilan::Bilan;
 use crate::blocage::{self, Bloqueur, Page};
 use crate::commandes::{self, Commande, Raccourci, Volet};
+use crate::droits::{Droits, origine};
+use crate::empreinte::Empreinte;
 use crate::espaces::{Espaces, PERSONNEL};
 use crate::favoris::{Favori, Favoris};
 use crate::historique::{Historique, Visite};
@@ -34,6 +36,7 @@ use crate::plateforme::{self, Fin, INTERFACE, PANNEAU, Signal};
 use crate::profil::Profil;
 use crate::reglages::Reglages;
 use crate::session::Session;
+use crate::suggestions::{Ouvert, proposer};
 use crate::telechargements::{Suivi, Telechargements};
 use crate::veille::{Delais, Geste, Veille};
 
@@ -132,6 +135,15 @@ pub struct Navigateur {
     profil: Profil,
     meteo: Meteo,
     favoris: Favoris,
+    /// Ceux de l'espace affiché.
+    droits: Droits,
+    empreinte: Empreinte,
+    /// Celui du dernier site examiné.
+    certificat: Vec<u8>,
+    /// Une vue sans page, le temps d'effacer les données d'un espace qui n'en a pas d'autre.
+    menage: Option<WebView>,
+    /// Le script posé dans chaque vue, et de quoi l'enlever.
+    scripts: HashMap<Id, (String, String)>,
     bloqueur: Rc<Bloqueur>,
     pages: HashMap<Id, Rc<Page>>,
     /// Les sites qui n'ont encore rien dessiné, et quand les montrer quand même.
@@ -232,6 +244,11 @@ impl Navigateur {
             profil: Profil::lire(&plateforme::dossier_donnees()),
             meteo: Meteo::lire(plateforme::dossier_donnees()),
             favoris: Favoris::lire(&espaces.dossier(espaces.actif())),
+            droits: Droits::lire(&espaces.dossier(espaces.actif())),
+            empreinte: Empreinte::nouvelle(),
+            certificat: Vec::new(),
+            menage: None,
+            scripts: HashMap::new(),
             bloqueur,
             pages: HashMap::new(),
             attentes: HashMap::new(),
@@ -336,6 +353,7 @@ impl Navigateur {
             self.onglets.ouvrir(true);
         }
         self.favoris = Favoris::lire(&self.espaces.dossier(id));
+        self.droits = Droits::lire(&self.espaces.dossier(id));
         self.montrer_favoris();
         self.changer_d_onglet();
         self.montrer_icones();
@@ -549,6 +567,13 @@ impl Navigateur {
     pub fn traiter(&mut self, evenement: Evenement) {
         match evenement {
             Evenement::Image => return self.glisser(),
+            Evenement::Efface => {
+                self.menage = None;
+                for id in self.regardes() {
+                    noter(self.vues.get(&id).map(WebView::reload));
+                }
+                return noter(Some(self.interface.evaluate_script("donneesEffacees()")));
+            }
             Evenement::Villes(texte, villes) => {
                 let script = format!("afficherVilles({}, {})", json!(texte), json!(villes));
                 return noter(Some(self.interface.evaluate_script(&script)));
@@ -717,6 +742,29 @@ impl Navigateur {
             Commande::RetirerVisite { adresse } => {
                 signaler_echec(self.historique().retirer(&adresse));
                 noter(Some(self.interface.evaluate_script("chercherVisites()")));
+            }
+            Commande::Suggerer { texte } => {
+                let visites = self.historique().lire().unwrap_or_default();
+                let liste = self.onglets.liste().into_iter();
+                let ouverts: Vec<_> = liste
+                    .filter(|o| o.id != actif && !o.adresse.is_empty())
+                    .map(|o| Ouvert {
+                        id: o.id,
+                        titre: &o.titre,
+                        adresse: &o.adresse,
+                    })
+                    .collect();
+                let favoris = self.favoris.liste();
+                let liste = proposer(&texte, &visites, favoris, &ouverts, maintenant());
+                let reponse = json!({
+                    "adresse": adresse::comme_adresse(texte.trim()).is_some(),
+                    "texte": texte,
+                    "liste": liste,
+                });
+                noter(Some(
+                    self.interface
+                        .evaluate_script(&format!("suggestions({reponse})")),
+                ));
             }
             Commande::EffacerHistorique => {
                 signaler_echec(self.historique().effacer());
@@ -893,6 +941,7 @@ impl Navigateur {
                 y,
                 largeur,
                 hauteur,
+                sans_clavier,
             } => {
                 let Some(vue) = self.panneau.vue.get() else {
                     return;
@@ -913,11 +962,16 @@ impl Navigateur {
                 ));
                 if !f.is_visible() {
                     noter(Some(vue.set_visible(true)));
-                    f.set_visible(true); // Windows lui donne aussi le clavier
+                    if sans_clavier {
+                        plateforme::montrer_sans_clavier(f);
+                    } else {
+                        f.set_visible(true); // Windows lui donne aussi le clavier
+                    }
                 }
             }
             Commande::CacherPanneau => {
                 self.panneau.fenetre.set_visible(false);
+                plateforme::cacher_fenetre(&self.panneau.fenetre);
                 if let Some(vue) = self.panneau.vue.get() {
                     noter(Some(vue.set_visible(false)));
                 }
@@ -942,7 +996,65 @@ impl Navigateur {
                     }
                 }));
                 self.bloqueur.exclure(self.reglages.sans_blocage.clone());
+                self.tenir_les_scripts();
+                let vue = self.vues.get(&self.id_actif());
                 noter(vue.map(WebView::reload));
+            }
+            Commande::Examiner => {
+                let id = self.id_actif();
+                self.certificat.clear();
+                if let Some(vue) = self.vues.get(&id) {
+                    let vers = self.canal.clone();
+                    signaler_echec(plateforme::examiner(vue, move |s| {
+                        _ = vers.send_event(Evenement::Moteur(id, s))
+                    }));
+                }
+            }
+            Commande::VoirCertificat => {
+                if !self.certificat.is_empty() {
+                    plateforme::voir_certificat(&self.fenetre, self.certificat.clone());
+                }
+            }
+            Commande::OublierSite => {
+                let site = self.onglets.actif().and_then(|o| origine(&o.adresse));
+                if let (Some(vue), Some(site)) = (self.vues.get(&self.id_actif()), site) {
+                    signaler_echec(plateforme::oublier_site(vue, &site));
+                }
+            }
+            Commande::EffacerDonnees => {
+                let ici = self.onglets.liste();
+                let vue = ici.iter().find_map(|o| self.vues.get(&o.id));
+                let personnel = self.espaces.actif() == PERSONNEL;
+                let vue = vue.or(personnel.then_some(&self.interface));
+                if vue.is_none() {
+                    let vue = plateforme::regler(WebViewBuilder::new_with_web_context(
+                        &mut self.contexte,
+                    ));
+                    match plateforme::dans_le_profil(vue, self.espaces.actif())
+                        .with_visible(false)
+                        .with_focused(false)
+                        .build_as_child(&self.fenetre)
+                    {
+                        Ok(vue) => self.menage = Some(vue),
+                        Err(e) => return eprintln!("données : {e}"),
+                    }
+                }
+                let vers = self.canal.clone();
+                if let Some(vue) = vue.or(self.menage.as_ref()) {
+                    signaler_echec(plateforme::effacer_donnees(vue, move || {
+                        _ = vers.send_event(Evenement::Efface)
+                    }));
+                }
+            }
+            Commande::Autoriser { site, droit, oui } => {
+                signaler_echec(self.droits.changer(&site, droit, oui));
+                if !oui {
+                    // Une caméra déjà ouverte ne se coupe qu'en rechargeant ses pages.
+                    let onglets = self.onglets.liste().into_iter();
+                    for o in onglets.filter(|o| origine(&o.adresse) == origine(&site)) {
+                        noter(self.vues.get(&o.id).map(WebView::reload));
+                    }
+                }
             }
             Commande::Profil(changement) => {
                 let avant = self.profil.fait;
@@ -977,6 +1089,7 @@ impl Navigateur {
                 sombre,
                 accueil,
                 moteur,
+                empreinte,
             } => {
                 let dossier = plateforme::dossier_donnees();
                 signaler_echec(self.reglages.changer(&dossier, |r| {
@@ -986,7 +1099,9 @@ impl Navigateur {
                     r.sombre = sombre.unwrap_or(r.sombre);
                     r.accueil = accueil.unwrap_or(r.accueil);
                     r.moteur = moteur.unwrap_or(r.moteur);
+                    r.empreinte = empreinte.unwrap_or(r.empreinte);
                 }));
+                self.tenir_les_scripts();
                 if let Some(theme) = theme {
                     plateforme::mettre_theme_fenetre(&self.fenetre, theme);
                     for vue in self.vues.values().chain([&self.interface]) {
@@ -1035,6 +1150,24 @@ impl Navigateur {
                 (o.retour, o.avance) = (retour, avance);
                 if adresse != "about:blank" {
                     o.situer(adresse);
+                }
+            }
+            Signal::Connexion(c) => {
+                if id == self.id_actif() {
+                    let script = format!("afficherConnexion({})", json!(c));
+                    noter(Some(self.interface.evaluate_script(&script)));
+                    self.certificat = c.certificat;
+                }
+            }
+            Signal::Cookies(nombre) => {
+                if id == self.id_actif() {
+                    let script = format!("afficherCookies({nombre})");
+                    noter(Some(self.interface.evaluate_script(&script)));
+                }
+            }
+            Signal::Refus(droit) => {
+                if !o.demandes.contains(&droit) {
+                    o.demandes.push(droit);
                 }
             }
             // Trop tard si l'onglet est revenu entre-temps.
@@ -1219,6 +1352,11 @@ impl Navigateur {
         })?;
         self.pages.insert(id, page);
         let vers = self.canal.clone();
+        let dossier = self.espaces.dossier(espace.as_deref().unwrap_or(PERSONNEL));
+        plateforme::brancher_droits(&vue, dossier, move |d| {
+            _ = vers.send_event(Evenement::Moteur(id, Signal::Refus(d)))
+        })?;
+        let vers = self.canal.clone();
         plateforme::brancher_telechargements(&vue, self.operations.clone(), move |n, suivi| {
             _ = vers.send_event(Evenement::Telechargement(id, n, suivi))
         })?;
@@ -1231,10 +1369,40 @@ impl Navigateur {
         plateforme::brancher_dessin(&vue, move |s| _ = vers.send_event(Evenement::Moteur(id, s)))?;
         plateforme::guetter_le_dessin(&vue)?;
         self.attentes.insert(id, Instant::now() + ATTENTE);
+        self.scripts.remove(&id);
+        self.tenir_le_script(id, &vue);
         // Après les branchements, pour ne manquer aucun signal.
         vue.load_url(url)?;
         self.vues.insert(id, vue);
         Ok(())
+    }
+
+    /// Les vues regardées seulement : les autres peuvent être figées, et s'accordent quand on y revient.
+    fn tenir_les_scripts(&mut self) {
+        for id in self.regardes() {
+            if let Some(vue) = self.vues.remove(&id) {
+                self.tenir_le_script(id, &vue);
+                self.vues.insert(id, vue);
+            }
+        }
+    }
+
+    /// Vaut dès la prochaine page de cet onglet.
+    fn tenir_le_script(&mut self, id: Id, vue: &WebView) {
+        let espace = self.onglets.trouver(id).map(|o| o.espace.clone());
+        let voulu = match espace.filter(|_| self.reglages.empreinte) {
+            Some(e) => self.empreinte.script(&e, &self.reglages.sans_blocage),
+            None => String::new(),
+        };
+        let (pose, cle) = self.scripts.remove(&id).unwrap_or_default();
+        if pose == voulu {
+            self.scripts.insert(id, (pose, cle));
+            return;
+        }
+        match plateforme::poser_script(vue, &cle, &voulu) {
+            Ok(cle) => _ = self.scripts.insert(id, (voulu, cle)),
+            Err(e) => eprintln!("empreinte : {e}"),
+        }
     }
 
     pub fn actualiser(&self) {
@@ -1272,6 +1440,7 @@ impl Navigateur {
             "prevenue": self.prevenue,
             // Rien tant que les listes ne sont pas arrivées.
             "blocage": self.bloqueur.pret().then(|| self.bloqueur.actif_sur(&actif.adresse)),
+            "droits": self.droits.sites(),
             "bloquesAujourdhui": self.bilan.bloques(&plateforme::aujourd_hui()),
             "agrandie": self.fenetre.is_maximized(),
         });
@@ -1479,6 +1648,7 @@ impl Navigateur {
         }
         self.tenir_les_veilles();
         self.placer();
+        self.tenir_les_scripts();
         self.donner_clavier();
     }
 
@@ -1562,6 +1732,9 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (etat, genre, corps) = match demande.uri().path() {
         "/" => fichier!("text/html; charset=utf-8", "index.html"),
         "/panneau" => fichier!("text/html; charset=utf-8", "panneau.html"),
+        "/suggestions.js" => {
+            fichier!("text/javascript; charset=utf-8", "suggestions.js")
+        }
         "/panneaux.js" => fichier!("text/javascript; charset=utf-8", "panneaux.js"),
         "/style.css" => fichier!("text/css; charset=utf-8", "style.css"),
         "/textes.js" => fichier!("text/javascript; charset=utf-8", "textes.js"),

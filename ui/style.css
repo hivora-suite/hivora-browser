@@ -260,6 +260,14 @@ input::placeholder { color: var(--doux); opacity: 1; }
 #bouclier[aria-pressed="true"] .barre { display: none; }
 #bouclier[aria-pressed="false"] { background: color-mix(in oklch, var(--texte), transparent 88%); color: var(--doux); font-weight: 500; }
 .joue#bouclier .i { animation: eclore 0.55s var(--ressort); }
+#cadenas { flex: none; width: 28px; height: 28px; margin: 0 -4px 0 3px; color: var(--doux); } #cadenas .i { width: 16px; height: 16px; } #cadenas.non { color: var(--danger); } #cadenas.non .anse { transform: translateY(-2.500px); }
+#effacer-donnees.sur { border-color: var(--danger); color: var(--danger); }
+#droits { width: 28px; height: 28px; margin-right: 3px; } #droits .i { width: 17px; height: 17px; }
+#droits.refus { color: var(--doux); } #droits.accord { background: color-mix(in oklch, var(--miel), transparent 78%); }
+.aide-reglage { flex: none; margin: 5px 14px 10px; font-size: 13px; line-height: 1.45; color: var(--doux); }
+#sites-autorises { margin: 0; padding: 0; list-style: none; } #sites-autorises li { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; border-top: 1px solid var(--trait); }
+#sites-autorises li div { flex: 1; min-width: 0; } #sites-autorises li :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; } #sites-autorises li b { font-weight: 500; white-space: nowrap; } #sites-autorises li small { font-size: 12.5px; color: var(--doux); }
+#sites-autorises li button { flex: none; padding: 6px 11px; border-radius: 9px; font-size: 13px; } #sites-autorises li button:hover { background: color-mix(in oklch, var(--texte), transparent 90%); }
 #etoile { width: 28px; height: 28px; margin-right: 3px; }
 #etoile .i { width: 17px; height: 17px; }
 #etoile[aria-pressed="true"] .i { fill: var(--miel); stroke: var(--miel); }
@@ -474,6 +482,14 @@ body.flottant { display: block; background: none; } html:has(> .flottant) { back
   .crayon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; color: var(--doux); } .crayon:hover { background: color-mix(in oklch, var(--texte), transparent 92%); color: var(--texte); }
   .teinte { flex: none; width: 14px; height: 14px; margin: 0 2px; border-radius: 5px; background: var(--c); }
   .trait { height: 1px; margin: 6px 10px; background: var(--trait); }
+  /* Le cadenas. */
+  .connexion { display: flex; gap: 11px; padding: 4px 11px 10px; line-height: 1.4; } .connexion .i { flex: none; margin-top: 1px; color: var(--c-vert); } .connexion.non .i { color: var(--danger); } .connexion b { display: block; font-weight: 600; } .connexion small { font-size: 12.5px; color: var(--doux); }
+  dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; margin: 0; padding: 2px 11px 8px; font-size: 13px; } dt { color: var(--doux); } dd { margin: 0; text-align: right; overflow-wrap: anywhere; user-select: text; } dd.non { color: var(--danger); font-weight: 600; }
+  .titre-droits { padding: 8px 11px 8px; } .titre-droits :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .titre-droits b { font-size: 15px; font-weight: 600; } .titre-droits small { font-size: 12.5px; color: var(--doux); }
+  /* Les suggestions, sous l'adresse. */
+  &.suggestions { padding: 6px; border-radius: 14px; .rang { min-height: 36px; } .rang > span:not(.fav) { display: flex; align-items: baseline; gap: 9px; }
+    .rang b { flex: 0 1 auto; min-width: 30%; max-width: max-content; font-weight: 500; overflow: hidden; text-overflow: ellipsis; } .rang span small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .fav { flex: none; } .fav img { width: 18px; height: 18px; } em { flex: none; padding: 2px 9px; border-radius: 9px; background: color-mix(in oklch, var(--texte), transparent 90%); font-size: 11.5px; font-style: normal; color: var(--doux); } .marque { width: 15px; height: 15px; } }
   /* L'étoile. */
   .carte-page { display: flex; align-items: center; gap: 12px; padding: 8px 8px 10px; } .carte-page .vignette { width: 44px; height: 44px; border-radius: 13px; }
   .carte-page div { flex: 1; min-width: 0; } .carte-page input { width: 100%; height: 30px; margin: 0 0 1px -8px; padding: 0 8px; border: 1px solid transparent; border-radius: 9px; background: none; font-size: 15.5px; font-weight: 600; user-select: text; text-overflow: ellipsis; }

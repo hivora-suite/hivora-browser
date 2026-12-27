@@ -95,7 +95,7 @@ impl Historique {
     }
 
     /// Une ligne abîmée est ignorée, les autres restent.
-    fn lire(&self) -> io::Result<Vec<Visite>> {
+    pub fn lire(&self) -> io::Result<Vec<Visite>> {
         let texte = match fs::read(self.dossier.join(FICHIER)) {
             Ok(t) => t,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),

@@ -570,6 +570,8 @@ function afficher(etat) {
   $("logo-barre").hidden = o.adresse !== "";
   afficherEtoile();
   afficherBlocage(etat, o);
+  afficherDroits(etat, o);
+  afficherCadenas(o);
   afficherEspaces(etat);
   afficherVolet(etat, o);
   afficherDuo(etat);

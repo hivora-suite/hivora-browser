@@ -1,11 +1,12 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo|repos]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo|repos|suggestions|droits|empreinte|donnees]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import assert from "node:assert/strict";
 
 const [exe, captures, suite = "navigation"] = process.argv.slice(2);
@@ -73,7 +74,7 @@ function lancer() {
   sortie = undefined;
   programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -754,6 +755,295 @@ const espaces = {
   },
 };
 
+const suggestions = {
+  async "la frappe propose, le clavier reste dans le champ, et Entrée fait ce qui est tapé"() {
+    for (const [i, p] of ["/a", "/b", "/icone"].entries()) {
+      if (i) { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); }
+      await taper(site + p);
+      await quand(p, (e) => e.actif === `Page ${p}` && !e.charge && e.site);
+    }
+    await js(ui, `envoyer("basculerFavori")`);
+    await attendre("le favori", () => js(ui, "favoris.length === 1"));
+    // La liste ne prend jamais le clavier : sinon, tout ce qui est tapé après la première lettre se perd.
+    await js(ui, "viserAdresse()");
+    await ecrire("page");
+    await attendre("trois pages", async () => (await lignes()).length === 4);
+    assert.equal((await lignes())[0], "*Rechercher « page »");
+    await pause(300);
+    assert.equal(auClavier(), "Page /icone — Hivora Browser");
+    await cdp(ui, "Input.insertText", { text: " icone" });
+    await attendre("une page", async () => (await lignes()).length === 2);
+    assert.match((await lignes())[1], /^Page \/icone/);
+    await capturePanneau("suggestions");
+    await ecrire("page");
+    await attendre("trois pages", async () => (await lignes()).length === 4);
+    await touche("Escape");
+    await panneauFerme();
+    assert.equal(await js(ui, "adresse.value"), "page", "Échap ferme la liste et garde le texte");
+    await touche("Escape");
+    assert.equal(await js(ui, "adresse.value"), `${site}/icone`);
+    // Une adresse tapée : Entrée y va, même si une suggestion lui ressemble.
+    await ecrire(`${site}/n`);
+    await attendre("aller à", async () => (await lignes())[0] === `*Aller à ${site}/n`);
+    await js(ui, "barre.requestSubmit()");
+    await quand("/n", (e) => e.actif === "Page /n" && e.site);
+    await panneauFerme();
+  },
+  async "aux flèches ou au clic : la page s'ouvre, ou son onglet s'il est déjà ouvert"() {
+    // Aux flèches : /a est ouvert ailleurs, on y va sans rien rouvrir.
+    await ecrire("page /a");
+    await attendre("/a", async () => (await lignes()).some((l) => l.startsWith("Page /a") && l.endsWith("Déjà ouvert")));
+    await touche("ArrowDown");
+    assert.equal(await js(ui, "adresse.value"), `${site}/a`);
+    assert.match((await lignes())[1], /^\*/);
+    await js(ui, "barre.requestSubmit()");
+    await quand("l'onglet /a", (e) => e.actif === "Page /a" && e.onglets.length === 3);
+    // Au vrai clic, dans la liste : /icone n'est plus ouvert, c'est un favori.
+    await ecrire("icone");
+    await attendre("/icone", async () => (await lignes()).length === 2);
+    const page = (await pages()).find((p) => p.url.endsWith("/panneau"));
+    const [x, y] = await js(page, `(() => { const r = document.querySelectorAll(".rang")[1].getBoundingClientRect(); return [r.left + 60, r.top + 15]; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await cdp(page, "Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+    await quand("/icone", (e) => e.adresse === `${site}/icone` && e.site && e.onglets.length === 3);
+    await panneauFerme();
+  },
+  async "sur l'accueil aussi, et rien n'est proposé d'un autre espace"() {
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await ecrire("page", "recherche.elements[0]");
+    await attendre("des pages", async () => (await lignes()).length > 2);
+    await capture("suggestions-accueil");
+    const [l, a] = await js(ui, `[flottante.document.querySelector(".panneau").offsetWidth, recherche.getBoundingClientRect().width]`);
+    assert.ok(Math.abs(l - a) <= 1, "aussi large que le champ");
+    await js(ui, `(() => { const c = recherche.elements[0]; c.value = ""; c.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await panneauFerme();
+    await js(ui, `envoyer("changerEspace", { id: espaces.find((e) => e.id !== espace).id })`);
+    await quand("l'autre espace", (e) => e.accueil && e.onglets.length === 1);
+    await ecrire("page", "recherche.elements[0]");
+    await attendre("la recherche seule", async () => (await lignes()).length === 1);
+    await js(ui, "fermerListe()");
+  },
+};
+const ecrire = async (texte, champ = "adresse") => { await js(ui, `(() => { const c = ${champ}; c.focus(); c.select(); })()`); await cdp(ui, "Input.insertText", { text: texte }); };
+const auClavier = () => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(import.meta.dirname, "clavier.ps1"), String(programme.pid)], { encoding: "utf8" }).trim();
+const micro = (page) => js(page, `navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { s.getTracks().forEach((t) => t.stop()); return "oui"; }, (e) => e.name)`);
+const position = (page) => js(page, `new Promise((r) => navigator.geolocation.getCurrentPosition(() => r(0), (e) => r(e.code), { timeout: 2500 }))`);
+const lignes = async () => (await js(ui, `propose && ouvert?.e === propose.e ? [...ouvert.e.querySelectorAll(".rang")].map((b) => (b.classList.contains("ici") ? "*" : "") + b.innerText.replace(/\s+/g, " ").trim()) : []`));
+const touche = (key) => js(ui, `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", bubbles: true, cancelable: true }))`);
+const droits = {
+  async "tout est refusé d'office, et le bouton n'apparaît que si le site demande"() {
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    assert.equal(await js(ui, `document.getElementById("droits").hidden`), true);
+    const page = await vue("/a");
+    assert.equal(await micro(page), "NotAllowedError");
+    assert.equal(await js(page, `navigator.mediaDevices.getUserMedia({ video: true }).then(() => "oui", (e) => e.name)`), "NotAllowedError");
+    assert.equal(await position(page), 1);
+    assert.equal(await js(page, "Notification.requestPermission()"), "denied");
+    assert.equal(await js(page, `navigator.clipboard.readText().then(() => "oui", (e) => e.name)`), "NotAllowedError");
+    await attendre("les demandes", () => js(ui, `["micro", "camera", "position", "notifications", "pressePapiers"].every((d) => dernier.onglets[0].demandes.includes(d)) && !document.getElementById("droits").hidden`));
+    await ouvrirPanneau("droits");
+    await pause(350);
+    await capturePanneau("droits");
+    assert.equal(await dansPanneau(`p.querySelectorAll('[aria-checked="false"]').length`), 5);
+  },
+  async "un droit donné vaut pour ce site seul, dans cet espace, et se retire"() {
+    await dansPanneau(`[...p.querySelectorAll("[role=switch]")].find((b) => b.textContent.startsWith(T.droits.micro)).click()`);
+    await attendre("autorisé", () => dansPanneau(`p.querySelectorAll('[aria-checked="true"]').length === 1`));
+    const garde = () => JSON.parse(fs.readFileSync(path.join(donnees, "droits.json"), "utf8"));
+    assert.deepEqual(garde(), { [site]: ["micro"] });
+    await js(ui, "fermerPanneau()");
+    const page = await vue("/a");
+    assert.equal(await micro(page), "oui");
+    assert.equal(await position(page), 1, "la position reste refusée");
+    // Un cadre d'un autre site n'a le micro que si la page le lui prête.
+    for (const [prete, attendu] of [["", "NotAllowedError"], ["microphone", "oui"]]) {
+      await js(page, `new Promise((r) => { const f = document.createElement("iframe"); f.allow = "${prete}"; f.src = "http://localhost:${port}/n"; f.onload = r; document.body.append(f); }).then(() => 1)`);
+      const cadre = await attendre("le cadre", async () => (await (await fetch(`http://127.0.0.1:${debogage}/json`)).json()).find((p) => p.type === "iframe" && p.url.endsWith("/n")));
+      assert.equal(await micro(cadre), attendu);
+      await js(page, `document.querySelector("iframe").remove()`);
+      await attendre("le cadre parti", async () => !(await (await fetch(`http://127.0.0.1:${debogage}/json`)).json()).some((p) => p.type === "iframe"));
+    }
+    // Le même serveur sous un autre nom est un autre site.
+    await taper(`http://localhost:${port}/b`);
+    await quand("/b", (e) => e.actif === "Page /b" && e.site);
+    assert.equal(await js(ui, `document.getElementById("droits").hidden`), true);
+    assert.equal(await micro(await attendre("la page", async () => (await pages()).find((p) => p.url === `http://localhost:${port}/b`))), "NotAllowedError");
+    await js(ui, `document.querySelector('#autres [data-espace="travail"]').click()`);
+    await quand("l'autre espace", (e) => e.accueil && e.onglets.length === 1);
+    await taper(`${site}/n`);
+    await quand("/n", (e) => e.actif === "Page /n" && e.site);
+    assert.equal(await micro(await vue("/n")), "NotAllowedError", "un autre espace ne partage rien");
+    await js(ui, `document.querySelector('#autres [data-espace="personnel"]').click()`);
+    await quand("le retour", (e) => e.actif === "Page /b");
+    await clic("menu");
+    await clic("m-reglages");
+    await attendre("dans les réglages", () => js(ui, `document.querySelectorAll("#sites-autorises li").length === 1`));
+    await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.reglagesCourt`));
+    await js(ui, `document.querySelector("#sites-autorises li").scrollIntoView({ block: "end" })`);
+    await pause(400);
+    await capture("droits-reglages");
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    await js(await vue("/a"), "window.avant = true");
+    await js(ui, `document.querySelector("#sites-autorises li button").click()`);
+    await attendre("retiré", () => js(ui, `!document.querySelector("#sites-autorises li")`));
+    assert.deepEqual(garde(), {});
+    await attendre("la page rechargée, micro coupé", async () => !(await js(await vue("/a"), "window.avant")) && (await micro(await vue("/a"))) === "NotAllowedError");
+  },
+  async "une petite fenêtre de connexion ne demande rien et n'obtient rien"() {
+    const page = await vue("/a");
+    await js(page, `void (window.petite = window.open("/connexion", "c", "width=420,height=320"))`);
+    const petite = await vue("/connexion");
+    const reponse = await Promise.race([micro(petite), pause(3000).then(() => "une question reste posée")]);
+    await js(page, "petite.close()");
+    assert.equal(reponse, "NotAllowedError");
+  },
+};
+const garder = (page) => js(page, `(async () => { document.cookie = "a=1; max-age=9999"; localStorage.b = 2; sessionStorage.c = 3; const o = indexedDB.open("d"); await new Promise((r) => { o.onsuccess = r; }); o.result.close(); return 1; })()`);
+const restes = (page) => js(page, `(async () => [document.cookie, localStorage.length, sessionStorage.length, (await indexedDB.databases()).length].join())()`);
+const donneesSites = {
+  async "le cadenas montre une connexion claire et le nombre de cookies"() {
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    await garder(await vue("/a"));
+    assert.equal(await restes(await vue("/a")), "a=1,1,1,1");
+    await ouvrirPanneau("cadenas");
+    await attendre("les cookies", () => dansPanneau(`p.innerText.includes(T.connexionClaire[0]) && p.innerText.includes(T.nombreCookies(1))`));
+    await pause(350);
+    await capturePanneau("site-clair");
+  },
+  async "les données du site s'effacent après confirmation, sans toucher à un autre site"() {
+    const autre = `http://localhost:${port}`;
+    await js(ui, "fermerPanneau()");
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await taper(`${autre}/b`);
+    await quand("/b", (e) => e.actif === "Page /b" && e.site);
+    const b = await attendre("b", async () => (await pages()).find((p) => p.url === `${autre}/b`));
+    await garder(b);
+    await cliquer(0);
+    await quand("/a", (e) => e.actif === "Page /a");
+    await ouvrirPanneau("cadenas");
+    await attendre("la réponse", () => dansPanneau(`p.innerText.includes(T.nombreCookies(1))`));
+    await appuyerSur("danger");
+    assert.equal(await restes(await vue("/a")), "a=1,1,1,1", "un seul clic n'efface rien");
+    await appuyerSur("danger");
+    await attendre("tout effacé", async () => (await restes(await vue("/a"))) === ",0,0,0");
+    assert.equal(await restes(b), "a=1,1,1,1");
+  },
+  async "tout s'efface dans cet espace, pas dans l'autre"() {
+    const effacer = async () => {
+      await clic("menu");
+      await clic("m-reglages");
+      await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.reglagesCourt`));
+      await clic("effacer-donnees");
+      await clic("effacer-donnees");
+      await attendre("effacé", () => js(ui, `document.getElementById("effacer-donnees").textContent === T.donneesEffacees`));
+    };
+    await garder(await vue("/a"));
+    await js(ui, `document.querySelector('#autres [data-espace="travail"]').click()`);
+    await quand("l'autre espace", (e) => e.accueil && e.onglets.length === 1);
+    await effacer(); // aucune page ouverte ici
+    await clic("volet-fermer");
+    assert.equal(await restes(await vue("/a")), "a=1,1,1,1", "l'autre espace n'est pas touché");
+    await taper(`${site}/n`);
+    await quand("/n", (e) => e.actif === "Page /n" && e.site);
+    await garder(await vue("/n"));
+    await js(ui, `document.querySelector('#autres [data-espace="personnel"]').click()`);
+    await quand("le retour", (e) => e.actif === "Page /a");
+    await effacer();
+    await js(ui, `document.getElementById("effacer-donnees").scrollIntoView({ block: "center" })`);
+    await pause(400);
+    await capture("donnees-reglages");
+    await clic("volet-fermer");
+    await attendre("vide", async () => /^,0,\d,0$/.test(await restes(await vue("/a"))));
+    assert.equal(await restes(await vue("/n")), "a=1,1,1,1");
+  },
+  async "le certificat d'un site chiffré est décrit"() {
+    // Fait pour l'essai, jamais gardé. `openssl` vient avec Git.
+    const [cle, cert] = ["cle.pem", "cert.pem"].map((n) => path.join(donnees, n));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", cle, "-out", cert, "-days", "30", "-subj", "/CN=essai.hivora", "-addext", "subjectAltName=DNS:localhost"], { stdio: "ignore", env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
+    const sur = https.createServer({ key: fs.readFileSync(cle), cert: fs.readFileSync(cert) }, (q, r) => r.writeHead(200, { "Content-Type": "text/html" }).end("<title>Chiffre</title>ok"));
+    await taper(`https://localhost:${await ecouter(sur)}/`);
+    await quand("la page", (e) => e.actif === "Chiffre" && e.site);
+    await ouvrirPanneau("cadenas");
+    await attendre("le certificat", () => dansPanneau(`p.innerText.includes("essai.hivora") && p.innerText.includes("TLS") && p.innerText.includes(T.voirCertificat)`));
+    await pause(350);
+    await capturePanneau("site-chiffre");
+    await js(ui, "fermerPanneau()");
+    sur.closeAllConnections();
+    sur.close();
+  },
+};
+const appuyerSur = (classe) => dansPanneau(`p.querySelector(".rang.${classe}").click()`);
+// Ce que lisent les scripts d'empreinte courants, et ce qui doit rester exact.
+const RELEVE = `(async () => {
+  const c = document.createElement("canvas"); [c.width, c.height] = [220, 60];
+  const x = c.getContext("2d"), g = x.createLinearGradient(0, 0, 220, 60);
+  g.addColorStop(0, "#f60"); g.addColorStop(1, "#069"); x.fillStyle = g; x.fillRect(0, 0, 220, 60);
+  x.font = "18px Arial"; x.fillStyle = "#123"; x.fillText("Empreinte \u{1F600}", 4, 30);
+  const court = async (t) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", t))].slice(0, 6).join(".");
+  const image = async () => court(x.getImageData(0, 0, 220, 60).data), url = async () => court(new TextEncoder().encode(c.toDataURL()));
+  const a = new OfflineAudioContext(1, 5000, 44100), o = a.createOscillator(); o.type = "triangle"; o.frequency.value = 10000; o.connect(a.destination); o.start();
+  const son = (await a.startRendering()).getChannelData(0);
+  const w = document.createElement("canvas").getContext("webgl"), e = w?.getExtension("WEBGL_debug_renderer_info");
+  const u = document.createElement("canvas"); [u.width, u.height] = [64, 64];
+  const y = u.getContext("2d"); y.fillStyle = "rgb(200, 100, 50)"; y.fillRect(0, 0, 64, 64);
+  const f = document.createElement("iframe"); document.body.append(f);
+  const vide = f.contentWindow.navigator.hardwareConcurrency; f.remove();
+  return { image: await image(), encore: await image(), url: await url(), encoreUrl: await url(), son: await court(son.buffer.slice()), carte: e && w.getParameter(e.UNMASKED_RENDERER_WEBGL),
+    coeurs: navigator.hardwareConcurrency, vide, pipette: [...x.getImageData(9, 9, 1, 1).data].join(), uni: y.getImageData(0, 0, 64, 64).data.every((v, i) => v === [200, 100, 50, 255][i % 4]),
+    texte: HTMLCanvasElement.prototype.toDataURL.toString(), nom: HTMLCanvasElement.prototype.toDataURL.name, soi: Function.prototype.toString.toString() };
+})()`;
+const empreinte = {
+  async "désactivée d'origine : rien n'est modifié"() {
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    vraie = await js(await vue("/a"), RELEVE);
+    assert.equal(vraie.image, vraie.encore);
+  },
+  async "activée : stable sur un site, différente ailleurs, et le reste reste exact"() {
+    const lire = async (hote, page) => {
+      await taper(`http://${hote}:${port}${page}`);
+      await quand(page, (e) => e.actif === `Page ${page}` && e.site && !e.charge);
+      return js(await attendre("la page", async () => (await pages()).find((p) => p.url === `http://${hote}:${port}${page}`)), RELEVE);
+    };
+    await regler("empreinte", "true");
+    await attendre("gardé", () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8")).empreinte);
+    const ici = await lire("127.0.0.1", "/b"), encore = await lire("127.0.0.1", "/n"), ailleurs = await lire("localhost", "/b");
+    for (const quoi of ["image", "url", "son"]) {
+      assert.notEqual(ici[quoi], vraie[quoi], `${quoi} : pas la vraie`);
+      assert.equal(ici[quoi], encore[quoi], `${quoi} : stable sur le site`);
+      assert.notEqual(ici[quoi], ailleurs[quoi], `${quoi} : autre ailleurs`);
+    }
+    for (const r of [ici, ailleurs]) {
+      assert.deepEqual([r.image, r.url], [r.encore, r.encoreUrl], "deux lectures identiques");
+      assert.ok(r.coeurs <= vraie.coeurs && r.vide === r.coeurs, "un cadre vide ne trahit rien");
+      assert.deepEqual([r.pipette, r.uni, r.texte, r.nom, r.soi], [vraie.pipette, true, vraie.texte, vraie.nom, vraie.soi]);
+      if (vraie.carte) assert.equal(r.carte, "ANGLE (Direct3D11)");
+    }
+    await clic("menu");
+    await clic("m-reglages");
+    await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.reglagesCourt`));
+    await js(ui, `document.querySelector('[data-regle="empreinte"]').scrollIntoView({ block: "center" })`);
+    await pause(400);
+    await capture("empreinte");
+    await clic("volet-fermer");
+    // Le bouclier la coupe sur ce site, et sur lui seul.
+    await js(ui, `envoyer("basculerBlocage")`);
+    await attendre("la vraie empreinte", async () => (await js((await pages()).find((p) => p.url === `http://localhost:${port}/b`), RELEVE)).image === vraie.image);
+    assert.equal((await lire("127.0.0.1", "/a")).image, ici.image);
+  },
+  async "désactivée de nouveau : tout redevient vrai"() {
+    await regler("empreinte", "false");
+    await pause(300);
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b" && e.site && !e.charge);
+    assert.deepEqual(await js(await vue("/b"), RELEVE), vraie);
+  },
+};
+let vraie;
 const repos = {
   async "un onglet oublié descend quand on change d'onglet, et la page garde sa place"() {
     for (const [i, p] of ["/a", "/b", "/n"].entries()) {
@@ -1720,7 +2010,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos, suggestions, droits, empreinte, donnees: donneesSites }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

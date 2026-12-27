@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::adresse;
+use crate::droits::{Droit, origine};
 use crate::espaces::Couleur;
 use crate::session::{Contenu, GroupeGarde, OngletGarde};
 
@@ -35,6 +36,8 @@ pub struct Onglet {
     pub notee: String,
     /// Pubs et traqueurs bloqués sur la page.
     pub bloques: u32,
+    /// Ce que le site a demandé et qui lui a été refusé.
+    pub demandes: Vec<Droit>,
     /// Figé ou fermé pour rendre sa mémoire.
     pub veille: bool,
     /// Dernière fois qu'on l'a regardé, en secondes depuis 1970.
@@ -57,6 +60,9 @@ impl Onglet {
         };
         if hote(&self.adresse) != hote(&adresse) {
             self.icone.clear();
+        }
+        if origine(&self.adresse) != origine(&adresse) {
+            self.demandes.clear();
         }
         self.adresse = adresse;
     }

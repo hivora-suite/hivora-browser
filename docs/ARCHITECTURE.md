@@ -48,7 +48,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 2. **Un site ne peut pas ouvrir nos pages internes**, ni une adresse `file:` ou `javascript:` par la barre.
 3. **SmartScreen reste actif** (protection contre le phishing). `wry` le coupe par défaut : il faut le remettre. Réglage pour le désactiver plus tard.
 4. **Aucune télémétrie.** Toute connexion faite par le navigateur lui-même est listée dans ce fichier. Aujourd'hui, deux. La météo (`api.open-meteo.com` et `geocoding-api.open-meteo.com`), seulement si une ville est cherchée ou choisie : une demande pour toutes les villes, quand l'accueil est affiché, une par demi-heure au plus (deux minutes après un échec) ; le service reçoit les villes et l'adresse IP, sans compte ni cookie. Et les listes de filtres (`easylist.to` et `easylist-downloads.adblockplus.org`), au premier lancement puis une fois par jour. Leurs serveurs voient l'adresse IP, jamais les sites visités.
-5. **Autorisations** (caméra, micro, position) : demandées à l'utilisateur, jamais accordées d'office.
+5. **Autorisations** (`droits.rs`, `brancher_droits`) : caméra, micro, position, notifications, presse-papiers… tout est refusé d'office, sans question. Un droit se donne par site exact (protocole, nom, port) et par espace, dans `droits.json` ; le moteur ne retient rien. Un cadre d'un autre site dépend de la page qui le contient. Retirer un droit recharge les pages du site. Pas couvert : le partage d'écran, où le moteur demande quoi montrer.
 6. Le code hors de `plateforme/` compile sans appel propre à Windows.
 
 ## Comment chaque fonction marchera
@@ -80,13 +80,18 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - `cargo test -- --ignored` : le vrai téléchargement des listes et le vrai service météo.
 
 - `cargo test` : logique et règles de sécurité.
-- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages`, `profil`, `scindee`, `meteo` ou `repos` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages`, `profil`, `scindee`, `meteo`, `repos`, `suggestions`, `droits`, `empreinte` ou `donnees` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
 
 ## Données
 
 - Windows : `%LOCALAPPDATA%\Hivora Browser`. Jamais dans le kDrive.
 - Accès rapide : les favoris hors dossier dont `montre` est vrai. Supprimer un dossier en sort ses favoris, sans les retirer. Groupes (`src/onglets.rs`) : les onglets d'un groupe se suivent toujours dans la liste ; un groupe vide disparaît.
 - Un site neuf reste visible mais derrière l'interface (`attentes`) : le moteur le dessine sans qu'on le voie vide. Au premier contenu dessiné (`Page.lifecycleEvent`), l'interface finit sa transition puis envoie `MontrerSite`. Au plus 5 s, et tout de suite si le site demande un mot de passe.
+- Empreinte (`empreinte.rs`, `empreinte.js`), au choix dans les réglages : un script lancé avant chaque page et chaque cadre modifie très peu les images relues, le son fabriqué, la carte graphique, le processeur et la mémoire. Toujours pareil pour un site (dans un espace) jusqu'à la fermeture, différent ailleurs. Coupé avec le bouclier. Mesuré : environ 1 ms par page, rien quand elle est désactivée. Pas couverts : les « workers », les polices, la taille de l'écran ; un site qui cherche peut la repérer.
+- Cadenas : `examiner` demande au moteur l'état de la connexion (`Security.visibleSecurityStateChanged`) et le nombre de cookies, seulement à l'ouverture du panneau. Le certificat complet s'ouvre dans la fenêtre de Windows, dans son propre fil.
+- Données des sites : `oublier_site` pour le site affiché, `effacer_donnees` pour tout l'espace. Un espace sans page ouverte passe par une vue provisoire (`menage`).
+- Droits d'un site : ce qui a été refusé est gardé sur l'onglet (`demandes`) jusqu'au changement de site.
+- Suggestions (`suggestions.rs`, `ui/suggestions.js`) : classées sur place, rien n'est envoyé. La liste est dans la fenêtre des panneaux, montrée sans lui donner le clavier (`montrer_sans_clavier`) ; `essais/clavier.ps1` le vérifie auprès de Windows, car la page croit toujours l'avoir.
 - Onglets fermés : gardés en mémoire seulement (50 gestes), par espace ; oubliés avec l'historique ou l'espace. Les pages précédentes et la vue scindée ne reviennent pas.
 - Ligne de repos : `repos` et `vu` sur chaque onglet (`onglets.rs`), qui garde son rang dans la liste ; l'interface le dessine ailleurs et `zone` descend le site de 33 px. `tenir_les_veilles` range quand l'onglet affiché change. Jamais l'onglet affiché d'un espace, un groupe replié, ni la moitié d'une paire. Le temps où Hivora est fermé ne compte pas.
 - Vue scindée : une `Paire` d'onglets voisins dans `onglets.rs`, qui en garde l'ordre et le groupe. `placer` pose les deux sites ; l'interface dessine derrière le tour, la séparation et ce qui n'est pas un site. Un clic dans la page d'à côté arrive par `Signal::Clavier`. Seul l'actif est montré en plein écran ou si la zone fait moins de 502 px.

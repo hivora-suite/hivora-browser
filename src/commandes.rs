@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::adresse::Moteur;
+use crate::droits::Droit;
 use crate::espaces::Couleur;
 use crate::meteo::Ville;
 use crate::onglets::Id;
@@ -144,8 +145,15 @@ pub enum Commande {
         y: f64,
         largeur: f64,
         hauteur: f64,
+        /// Le clavier reste dans l'interface.
+        #[serde(rename = "sansClavier")]
+        sans_clavier: bool,
     },
     CacherPanneau,
+    /// Pendant la frappe d'une adresse.
+    Suggerer {
+        texte: String,
+    },
     OuvrirACote {
         adresse: String,
     },
@@ -194,6 +202,19 @@ pub enum Commande {
     },
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
+    /// La connexion, le certificat et les cookies du site affiché.
+    Examiner,
+    VoirCertificat,
+    /// Efface les cookies et données du site affiché.
+    OublierSite,
+    /// Pareil pour tous les sites de l'espace affiché.
+    EffacerDonnees,
+    /// Donne ou retire un droit à un site, dans l'espace affiché.
+    Autoriser {
+        site: String,
+        droit: Droit,
+        oui: bool,
+    },
     Profil(Changement),
     ChercherVille {
         texte: String,
@@ -213,6 +234,7 @@ pub enum Commande {
         sombre: Option<Sombre>,
         accueil: Option<bool>,
         moteur: Option<Moteur>,
+        empreinte: Option<bool>,
     },
     // La fenêtre n'a pas de barre de titre : l'interface en tient lieu.
     Deplacer,

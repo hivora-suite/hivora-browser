@@ -45,7 +45,9 @@ pub struct Reglages {
     /// Démarrer sur l'accueil plutôt qu'avec les onglets de la dernière fois.
     pub accueil: bool,
     pub moteur: Moteur,
-    /// Sites où le bloqueur est désactivé.
+    /// Protection contre l'empreinte. Désactivée d'origine : elle peut gêner des sites.
+    pub empreinte: bool,
+    /// Sites où le bloqueur est désactivé, et cette protection avec lui.
     pub sans_blocage: Vec<String>,
 }
 

@@ -13,19 +13,27 @@ use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtW
 use tao::window::{Icon, Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, BasicAuthenticationRequestedEventHandler,
-    BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler,
+    AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    BasicAuthenticationRequestedEventHandler, BytesReceivedChangedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler,
     DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
-    FocusChangedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
+    FocusChangedEventHandler, GetCookiesCompletedHandler, GetFaviconCompletedHandler,
+    GetNonDefaultPermissionSettingsCompletedHandler, HistoryChangedEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler, SetPermissionStateCompletedHandler,
     SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Networking::WinHttp::*;
+use windows::Win32::Security::Cryptography::UI::CryptUIDlgViewContext;
+use windows::Win32::Security::Cryptography::{
+    CERT_STORE_CERTIFICATE_CONTEXT, CertCreateCertificateContext, CertFreeCertificateContext,
+    X509_ASN_ENCODING,
+};
 use windows::Win32::System::Com::IStream;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -35,20 +43,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS,
-    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, SystemParametersInfoW,
-    WM_NCCALCSIZE, WS_THICKFRAME,
+    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 use wry::{
     NewWindowFeatures, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
-use super::{Fin, Signal, SurRaccourci};
+use super::{Connexion, Fin, Signal, SurRaccourci};
 use crate::Evenement;
 use crate::adresse;
 use crate::blocage::{Bloqueur, Page};
 use crate::commandes::{Raccourci, Volet};
+use crate::droits::{Droit, Droits};
 use crate::espaces::PERSONNEL;
 use crate::listes::Reponse;
 use crate::reglages::Theme;
@@ -148,6 +157,17 @@ pub fn fenetre_flottante(
         .with_visible(false)
         .with_focused(false)
         .build(boucle)
+}
+
+/// Au-dessus de la fenêtre, qui garde le clavier. À refermer par `cacher_fenetre` : tao ne la sait pas montrée.
+pub fn montrer_sans_clavier(fenetre: &Window) {
+    // SAFETY: la fenêtre est vivante et appartient à ce fil.
+    _ = unsafe { ShowWindow(HWND(fenetre.hwnd() as _), SW_SHOWNOACTIVATE) };
+}
+
+pub fn cacher_fenetre(fenetre: &Window) {
+    // SAFETY: la fenêtre est vivante et appartient à ce fil.
+    _ = unsafe { ShowWindow(HWND(fenetre.hwnd() as _), SW_HIDE) };
 }
 
 /// La vue ouverte par l'interface avec `open` : même moteur et même processus, elle peut la remplir.
@@ -962,6 +982,257 @@ pub fn mettre_theme(vue: &WebView, theme: Theme) -> wry::Result<()> {
         Theme::Sombre => wry::Theme::Dark,
         Theme::Auto => wry::Theme::Auto,
     })
+}
+
+/// Remplace le script lancé avant chaque page et chaque cadre ; vide, il n'y en a plus. Rend de quoi l'enlever.
+/// Attend le moteur : la page chargée juste après l'a forcément. Pas sur une vue figée, qui ne répondrait pas.
+pub fn poser_script(vue: &WebView, ancien: &str, script: &str) -> Result<String> {
+    let page = vue.webview();
+    if !ancien.is_empty() {
+        // SAFETY: la vue est vivante et appartient à ce fil.
+        unsafe { page.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(ancien))? };
+    }
+    if script.is_empty() {
+        return Ok(String::new());
+    }
+    let (script, rendu) = (HSTRING::from(script), Rc::new(RefCell::new(String::new())));
+    let r = rendu.clone();
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
+        // SAFETY: comme ci-dessus.
+        Box::new(move |fini| unsafe {
+            page.AddScriptToExecuteOnDocumentCreated(&script, &fini)
+                .map_err(Into::into)
+        }),
+        Box::new(move |resultat, id| {
+            *r.borrow_mut() = id;
+            resultat
+        }),
+    )
+    .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("{e:?}")))?;
+    Ok(rendu.take())
+}
+
+/// Décide de chaque demande d'un site d'après `droits.json`, sans jamais laisser le moteur poser la question.
+pub fn brancher_droits(
+    vue: &WebView,
+    dossier: PathBuf,
+    refus: impl Fn(Droit) + 'static,
+) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil ; les arguments sont valides pendant l'appel.
+    unsafe {
+        vue.webview().add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |page, args| {
+                let (Some(page), Some(args)) = (page, args) else {
+                    return Ok(());
+                };
+                let mut genre = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut genre)?;
+                let Some(droit) = droit(genre) else {
+                    return Ok(());
+                };
+                // Refusé d'abord : une erreur ensuite ne doit rien ouvrir.
+                args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                // Le moteur ne retient rien : nous seuls décidons, à chaque fois.
+                args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?
+                    .SetSavesInProfile(false)?;
+                // Un cadre d'un autre site ne demande que si la page le lui permet : la page répond de lui.
+                let mut source = PWSTR::null();
+                page.Source(&mut source)?;
+                if Droits::lire(&dossier).permet(&take_pwstr(source), droit) {
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                } else {
+                    refus(droit);
+                }
+                Ok(())
+            })),
+            &mut Default::default(),
+        )?;
+    }
+    oublier_les_reponses(vue)
+}
+
+/// Une réponse déjà gardée par le moteur (anciennes versions) passerait avant la nôtre.
+fn oublier_les_reponses(vue: &WebView) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        let profil = vue
+            .webview()
+            .cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .cast::<ICoreWebView2Profile4>()?;
+        let p = profil.clone();
+        profil.GetNonDefaultPermissionSettings(
+            &GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |_, liste| {
+                let Some(liste) = liste else { return Ok(()) };
+                let mut nombre = 0;
+                liste.Count(&mut nombre)?;
+                for i in 0..nombre {
+                    let reponse = liste.GetValueAtIndex(i)?;
+                    let mut genre = COREWEBVIEW2_PERMISSION_KIND::default();
+                    let mut site = PWSTR::null();
+                    reponse.PermissionKind(&mut genre)?;
+                    reponse.PermissionOrigin(&mut site)?;
+                    p.SetPermissionState(
+                        genre,
+                        &HSTRING::from(take_pwstr(site)),
+                        COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                        &SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(()))),
+                    )?;
+                }
+                Ok(())
+            })),
+        )
+    }
+}
+
+/// `None` : la lecture automatique des vidéos, que le moteur règle déjà.
+fn droit(genre: COREWEBVIEW2_PERMISSION_KIND) -> Option<Droit> {
+    Some(match genre {
+        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => return None,
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA => Droit::Camera,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Droit::Micro,
+        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => Droit::Position,
+        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => Droit::Notifications,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => Droit::PressePapiers,
+        COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => Droit::Fichiers,
+        COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => Droit::Telechargements,
+        COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS => Droit::Capteurs,
+        COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => Droit::Polices,
+        COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => Droit::Midi,
+        COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => Droit::Fenetres,
+        _ => Droit::Autre,
+    })
+}
+
+/// Demande au moteur, une seule fois, l'état de la connexion de la page et le nombre de ses cookies.
+pub fn examiner(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static) -> Result<()> {
+    let page = vue.webview();
+    // SAFETY: la vue est vivante et appartient à ce fil ; `take_pwstr` libère les textes.
+    unsafe {
+        let recepteur =
+            page.GetDevToolsProtocolEventReceiver(w!("Security.visibleSecurityStateChanged"))?;
+        let jeton = Rc::new(Cell::new(0));
+        let (site, r, j, e) = (
+            page.clone(),
+            recepteur.clone(),
+            jeton.clone(),
+            envoyer.clone(),
+        );
+        let mut nouveau = 0;
+        recepteur.add_DevToolsProtocolEventReceived(
+            &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut texte = PWSTR::null();
+                args.ParameterObjectAsJson(&mut texte)?;
+                e(Signal::Connexion(Box::new(Connexion::lire(&take_pwstr(
+                    texte,
+                )))));
+                r.remove_DevToolsProtocolEventReceived(j.get())?;
+                site.CallDevToolsProtocolMethod(w!("Security.disable"), w!("{}"), None)
+            })),
+            &mut nouveau,
+        )?;
+        jeton.set(nouveau);
+        // Éteint d'abord : déjà allumé, il ne redirait rien.
+        page.CallDevToolsProtocolMethod(w!("Security.disable"), w!("{}"), None)?;
+        page.CallDevToolsProtocolMethod(w!("Security.enable"), w!("{}"), None)?;
+
+        let mut adresse = PWSTR::null();
+        page.Source(&mut adresse)?;
+        page.cast::<ICoreWebView2_2>()?.CookieManager()?.GetCookies(
+            &HSTRING::from(take_pwstr(adresse)),
+            &GetCookiesCompletedHandler::create(Box::new(move |_, liste| {
+                let mut nombre = 0;
+                if let Some(liste) = liste {
+                    liste.Count(&mut nombre)?;
+                }
+                envoyer(Signal::Cookies(nombre));
+                Ok(())
+            })),
+        )
+    }
+}
+
+/// La fenêtre de Windows, avec toute la chaîne. Dans son propre fil : elle attend qu'on la ferme.
+pub fn voir_certificat(fenetre: &Window, certificat: Vec<u8>) {
+    let parent = fenetre.hwnd();
+    std::thread::spawn(move || {
+        // SAFETY: Windows copie les octets ; le contexte est libéré après la fermeture de la fenêtre.
+        unsafe {
+            let contexte = CertCreateCertificateContext(X509_ASN_ENCODING, &certificat);
+            if contexte.is_null() {
+                return eprintln!("certificat : illisible");
+            }
+            _ = CryptUIDlgViewContext(
+                CERT_STORE_CERTIFICATE_CONTEXT,
+                contexte.cast(),
+                Some(HWND(parent as _)),
+                None,
+                0,
+                std::ptr::null(),
+            );
+            _ = CertFreeCertificateContext(Some(contexte));
+        }
+    });
+}
+
+/// Cookies (aussi ceux partagés avec ses sous-domaines) et données gardées par ce site, puis recharge la page.
+pub fn oublier_site(vue: &WebView, origine: &str) -> Result<()> {
+    let page = vue.webview();
+    // SAFETY: la vue est vivante et appartient à ce fil ; `take_pwstr` libère les textes.
+    unsafe {
+        let gestion = page.cast::<ICoreWebView2_2>()?.CookieManager()?;
+        let mut adresse = PWSTR::null();
+        page.Source(&mut adresse)?;
+        let demande = serde_json::json!({ "origin": origine, "storageTypes": "all" }).to_string();
+        let g = gestion.clone();
+        gestion.GetCookies(
+            &HSTRING::from(take_pwstr(adresse)),
+            &GetCookiesCompletedHandler::create(Box::new(move |_, liste| {
+                if let Some(liste) = liste {
+                    let mut nombre = 0;
+                    liste.Count(&mut nombre)?;
+                    for i in 0..nombre {
+                        g.DeleteCookie(&liste.GetValueAtIndex(i)?)?;
+                    }
+                }
+                let p = page.clone();
+                page.CallDevToolsProtocolMethod(
+                    w!("Storage.clearDataForOrigin"),
+                    &HSTRING::from(&demande),
+                    &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                        move |resultat, _| {
+                            resultat?;
+                            p.ExecuteScript(
+                                w!("try { sessionStorage.clear() } catch {} location.reload()"),
+                                None,
+                            )
+                        },
+                    )),
+                )
+            })),
+        )
+    }
+}
+
+/// Cookies, connexions, données et cache de tous les sites du profil de cette vue.
+pub fn effacer_donnees(vue: &WebView, fini: impl FnOnce() + 'static) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.webview()
+            .cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .cast::<ICoreWebView2Profile2>()?
+            .ClearBrowsingData(
+                COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE
+                    | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
+                &ClearBrowsingDataCompletedHandler::create(Box::new(|resultat| {
+                    resultat?;
+                    fini();
+                    Ok(())
+                })),
+            )
+    }
 }
 
 /// L'historique que le moteur garde de son côté (liens déjà visités).

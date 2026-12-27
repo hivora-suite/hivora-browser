@@ -4,7 +4,8 @@
 const TRACES = {
   coche: "M5 12.500l4.500 4.500L19 7.500", dossier: IMAGE_DOSSIER, plus: "M12 5v14M5 12h14", etoile: "M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z",
   corbeille: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12", retour: "M15 6l-6 6 6 6", suite: "M9 6l6 6-6 6", eclair: "M13 3L5 13.500h6L11 21l8-10.500h-6z", reglage: "M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4", crayon: "M5 19l1-4L16 5l3 3L9 18z", liste: "M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01",
-  duo: "M4 6h16v12H4zM12 6v12", lune: "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z", groupe: "M4 9h16v9H4zM4 9l1.500-3h5L12 9", croix: "M6.500 6.500l11 11M17.500 6.500l-11 11",
+  cadenas: "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3", alerte: "M12 4l9 16H3zM12 10v4.500M12 17.300v.2", diplome: "M5 4h14v12H5zM8 8h8M8 11.500h5M14 16v5l2-1.500 2 1.500v-5",
+  duo: "M4 6h16v12H4zM12 6v12", loupe: "M17.500 11a6.500 6.500 0 1 1-13 0 6.500 6.500 0 0 1 13 0zM16 16l4 4", lune: "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z", groupe: "M4 9h16v9H4zM4 9l1.500-3h5L12 9", croix: "M6.500 6.500l11 11M17.500 6.500l-11 11",
 };
 function trace(nom, classe = "") {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -22,7 +23,7 @@ const preparer = () => prete ??= new Promise((fini) => {
   const voir = () => {
     if (flottante?.location.pathname !== "/panneau" || flottante.document.readyState !== "complete") return setTimeout(voir, 20);
     flottante.document.documentElement.lang = LANGUE;
-    flottante.addEventListener("blur", () => fermerPanneau());
+    flottante.addEventListener("blur", () => { if (!ouvert?.sansClavier) fermerPanneau(); }); // les suggestions suivent leur champ
     flottante.addEventListener("mousedown", (e) => { if (!e.target.closest(".panneau")) fermerPanneau(); });
     flottante.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
     flottante.addEventListener("keydown", auClavier);
@@ -67,9 +68,10 @@ async function panneau(ou, classe, nom, remplir) {
   e.setAttribute("role", "dialog");
   e.setAttribute("aria-label", nom);
   e.tabIndex = -1;
+  if (ou.largeur) e.style.width = `${ou.largeur}px`;
   d.body.replaceChildren(e);
   bouton?.setAttribute("aria-expanded", "true");
-  ouvert = { e, bouton };
+  ouvert = { e, bouton, sansClavier: ou.sansClavier };
   let place = "";
   const poser = () => {
     e.style.maxHeight = "none";
@@ -81,14 +83,14 @@ async function panneau(ou, classe, nom, remplir) {
     const x = Math.max(10, Math.min(ou.x - (ou.centre ? l / 2 : 0), innerWidth - l - 10));
     [e.style.left, e.style.top] = [`${COTES}px`, `${DESSUS}px`];
     e.style.setProperty("--ou", `${ou.x - x}px`);
-    const neuve = { x: x - COTES, y: y - DESSUS, largeur: l + 2 * COTES, hauteur: haut + DESSUS + DESSOUS };
+    const neuve = { x: x - COTES, y: y - DESSUS, largeur: l + 2 * COTES, hauteur: haut + DESSUS + DESSOUS, sansClavier: !!ou.sansClavier };
     if (place !== (place = JSON.stringify(neuve))) envoyer("montrerPanneau", neuve);
   };
   ouvert.redessiner = remplir((...enfants) => {
     const rang = [...e.querySelectorAll("button, input")].indexOf(d.activeElement);
     e.replaceChildren(...enfants.flat().filter(Boolean));
     poser();
-    (rang < 0 ? e : e.querySelectorAll("button, input")[rang] ?? e).focus({ preventScroll: true });
+    if (!ou.sansClavier) (rang < 0 ? e : e.querySelectorAll("button, input")[rang] ?? e).focus({ preventScroll: true });
   });
 }
 const sousLui = (b, centre) => { const r = b.getBoundingClientRect(); return { x: centre ? r.left + r.width / 2 : r.left, y: r.bottom + 7, haut: r.top, bouton: b, centre }; };
@@ -322,3 +324,111 @@ function ouvrirMenu(e, choix) {
   e.preventDefault();
   panneauListe({ x: e.clientX, y: e.clientY }, choix);
 }
+
+// ---- Ce qu'un site peut utiliser. Le bouton n'est là que si le site a demandé quelque chose, ou a déjà un droit.
+const siteDe = (adresse) => { try { return new URL(adresse).origin; } catch { return ""; } };
+const nomSite = (site) => site.replace(/^https:\/\//, "");
+function afficherDroits({ droits }, o) {
+  const b = $("droits"), site = siteDe(o.adresse), permis = droits[site] ?? [];
+  b.hidden = !!o.erreur || !(permis.length || o.demandes.length);
+  b.classList.toggle("accord", permis.length > 0);
+  b.classList.toggle("refus", !permis.length);
+  b.title = permis.length ? T.droitsDonnes(permis.map((d) => T.droits[d]).join(", ")) : T.droitsRefuses(o.demandes.map((d) => T.droits[d]).join(", "));
+  b.setAttribute("aria-label", b.title);
+  if (ouvert?.bouton === b) (b.hidden || ouvert.site !== site) ? fermerPanneau() : ouvert.redessiner();
+  const cle = JSON.stringify(droits), zone = $("sites-autorises");
+  if (zone.dataset.cle === cle) return;
+  zone.dataset.cle = cle;
+  zone.replaceChildren(...Object.entries(droits).map(([site, d]) => {
+    const li = element("li"), qui = element("div"), non = element("button", "b", T.toutRefuser);
+    qui.append(element("b", "", nomSite(site)), element("small", "", d.map((d) => T.droits[d]).join(", ")));
+    non.setAttribute("aria-label", `${T.toutRefuser} : ${nomSite(site)}`);
+    non.onclick = () => { for (const droit of d) envoyer("autoriser", { site, droit, oui: false }); };
+    li.append(qui, non);
+    return li;
+  }));
+}
+$("droits").onclick = async () => {
+  const actif = () => dernier.onglets.find((o) => o.id === dernier.actif), site = siteDe(actif().adresse);
+  await panneau(sousLui($("droits"), true), "droits", T.droitsSite, (mettre) => {
+    const vus = new Set(); // une ligne coupée reste là, pour pouvoir changer d'avis
+    const dessiner = () => {
+      const permis = dernier.droits[site] ?? [];
+      for (const d of [...permis, ...actif().demandes]) vus.add(d);
+      const tete = element("div", "titre-droits");
+      tete.append(element("b", "", nomSite(site)), element("small", "", T.droitsSite));
+      mettre(tete, ...[...vus].map((droit) => {
+        const oui = permis.includes(droit), r = rang(null, T.droits[droit], () => envoyer("autoriser", { site, droit, oui: !oui }), { fin: element("i", "inter") });
+        r.querySelector("span").after(element("small", "", oui ? T.autorise : T.refuse));
+        r.setAttribute("role", "switch");
+        r.setAttribute("aria-checked", oui);
+        return r;
+      }), element("p", "vide-ici", T.droitsAide));
+    };
+    dessiner();
+    return dessiner;
+  });
+  if (ouvert?.bouton === $("droits")) ouvert.site = site;
+};
+
+// ---- Le cadenas : la connexion, le certificat et les cookies du site affiché. Rust répond en deux fois.
+let connexion = null, cookies = null;
+function afficherCadenas(o) {
+  const b = $("cadenas"), chiffre = o.adresse.startsWith("https:");
+  b.hidden = !o.adresse || !!o.erreur;
+  b.classList.toggle("non", !chiffre);
+  b.title = T.infosSite;
+  b.setAttribute("aria-label", T.infosSite);
+  if (ouvert?.bouton === b && ouvert.adresse !== o.adresse) fermerPanneau();
+}
+function afficherConnexion(c) { connexion = c; if (ouvert?.bouton === $("cadenas")) ouvert.redessiner(); }
+function afficherCookies(n) { cookies = n; if (ouvert?.bouton === $("cadenas")) ouvert.redessiner(); }
+$("cadenas").onclick = async () => {
+  const { adresse } = dernier.onglets.find((o) => o.id === dernier.actif), date = (s) => new Date(s * 1000).toLocaleDateString(LANGUE, { day: "numeric", month: "long", year: "numeric" });
+  let sur = false;
+  connexion = cookies = null;
+  envoyer("examiner");
+  await panneau(sousLui($("cadenas")), "site", T.infosSite, (mettre) => {
+    const dessiner = () => {
+    const tete = element("div", "titre-droits"), c = connexion, chiffre = adresse.startsWith("https:");
+    tete.append(element("b", "", nomSite(siteDe(adresse))));
+    if (!c) return mettre(tete, element("p", "vide-ici", T.verification));
+    const bon = chiffre && c.sure, etat = element("div", `connexion${bon ? "" : " non"}`), mots = element("div");
+    const [titre, detail] = bon ? T.connexionSure : chiffre ? T.connexionDouteuse : T.connexionClaire;
+    mots.append(element("b", "", titre), element("small", "", detail));
+    etat.append(trace(bon ? "cadenas" : "alerte"), mots);
+    const fiche = element("dl");
+    const ligne = (nom, valeur, non) => valeur && fiche.append(element("dt", "", nom), element("dd", non ? "non" : "", valeur));
+    if (c.nom || c.emetteur) {
+      const fini = c.au * 1000 < Date.now();
+      ligne(T.delivreA, c.nom);
+      ligne(T.delivrePar, c.emetteur);
+      ligne(T.valableDu, date(c.du));
+      ligne(fini ? T.expireDepuis : T.valableAu, date(c.au), fini);
+      ligne(T.protocole, c.protocole);
+      ligne(T.probleme, c.erreur.replace(/^net::ERR_/, ""), true);
+    }
+    mettre(tete, etat, fiche.children.length && [fiche, rang("diplome", T.voirCertificat, faire("voirCertificat"))], filet(),
+      rang("corbeille", sur ? T.confirmerSite : T.oublierSite, () => {
+        if (!sur) { sur = true; return dessiner(); }
+        fermerPanneau();
+        envoyer("oublierSite");
+      }, { danger: true, fin: sur || cookies === null ? undefined : element("small", "", T.nombreCookies(cookies)) }),
+      element("p", "vide-ici", T.oublierNote));
+    };
+    dessiner(); // la réponse a pu arriver avant le panneau
+    return dessiner;
+  });
+  if (ouvert?.bouton === $("cadenas")) ouvert.adresse = adresse;
+};
+
+// ---- Dans les réglages : les données de tous les sites de l'espace.
+function confirmerDonnees(oui) { $("effacer-donnees").classList.toggle("sur", oui); $("effacer-donnees").textContent = oui ? T.confirmerDonnees : T.effacerDonnees; }
+function donneesEffacees() { $("effacer-donnees").textContent = T.donneesEffacees; }
+confirmerDonnees(false);
+$("effacer-donnees").onblur = () => confirmerDonnees(false);
+$("effacer-donnees").onclick = () => {
+  if (!$("effacer-donnees").classList.contains("sur")) return confirmerDonnees(true);
+  confirmerDonnees(false);
+  envoyer("effacerDonnees");
+};

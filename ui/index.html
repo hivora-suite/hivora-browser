@@ -9,6 +9,7 @@
 <script src="fonds.js" defer></script>
 <script src="app.js" defer></script>
 <script src="panneaux.js" defer></script>
+<script src="suggestions.js" defer></script>
 <script src="meteo.js" defer></script>
 <script src="accueil.js" defer></script>
 </head>
@@ -43,11 +44,13 @@
 <div class="z-adresse" data-glisser>
   <form id="barre" class="champ">
     <img id="logo-barre" src="logo.svg" alt="" width="18" height="18">
+    <button type="button" id="cadenas" class="ic b" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6z"/><path class="anse" d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></button>
     <span id="danger" data-texte="nonSecurise" hidden></span>
     <span class="saisie">
       <input id="adresse" autocomplete="off" autocapitalize="off" spellcheck="false" data-aide="adresse">
       <span id="lisible" aria-hidden="true"></span>
     </span>
+    <button type="button" id="droits" class="ic b" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"/></svg></button>
     <button type="button" id="bouclier" class="b" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path class="barre" d="M4 4l16 16"/></svg><span></span></button>
     <button type="button" id="etoile" class="ic b" aria-haspopup="menu" hidden><svg class="i g-etoile" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z"/></svg></button>
   </form>
@@ -80,6 +83,15 @@
     <div class="duo" role="group" data-aide="demarrage"><button class="b" data-regle="accueil" data-valeur="false"><span data-texte="mesOnglets"></span></button><button class="b" data-regle="accueil" data-valeur="true"><span data-texte="accueil"></span></button></div>
     <h3 data-texte="moteur"></h3>
     <div class="tri"><select id="moteur" class="champ" data-aide="moteur"><option value="duckDuckGo">DuckDuckGo</option><option value="brave">Brave Search</option><option value="google">Google</option><option value="bing">Bing</option><option value="qwant">Qwant</option><option value="ecosia">Ecosia</option></select></div>
+    <h3 data-texte="empreinte"></h3>
+    <p class="aide-reglage" data-texte="empreinteNote"></p>
+    <div class="duo" role="group" data-aide="empreinte"><button class="b" data-regle="empreinte" data-valeur="false" data-texte="desactivee"></button><button class="b" data-regle="empreinte" data-valeur="true" data-texte="activee"></button></div>
+    <h3 data-texte="droitsSites"></h3>
+    <p class="aide-reglage" data-texte="droitsNote"></p>
+    <ul id="sites-autorises"></ul>
+    <h3 data-texte="donneesSites"></h3>
+    <p class="aide-reglage" data-texte="donneesNote"></p>
+    <div class="duo"><button id="effacer-donnees" class="b"></button></div>
     <footer><button id="m-apropos" class="b" data-texte="apropos"></button></footer>
   </section>
   <section data-nom="apropos">

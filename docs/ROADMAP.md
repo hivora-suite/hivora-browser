@@ -50,7 +50,10 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 10. [x] Profil (nom, couleur, photo) demandé au premier lancement sur toute la fenêtre ; accueil avec bonjour, recherche et quatre fonds animés
 11. [x] Vue scindée : deux onglets côte à côte, largeur au choix, gardée au démarrage. Pas encore : glisser un onglet sur le bord, plus de deux pages
 12. [x] Météo sur l'accueil : jusqu'à six villes, heures et jours à venir
-13. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
+13. [x] Droits des sites : tout refusé d'office, choix par site et par espace
+14. [x] Protection contre l'empreinte, désactivée d'origine. À décider après essai : l'activer pour tous
+15. [x] Cadenas : connexion, certificat, cookies ; données effacées par site ou pour tout l'espace. Pas encore : liste des cookies un par un, effacement à la fermeture
+16. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
 
 ### Étape 1 en détail
 
@@ -65,7 +68,7 @@ Compris :
 
 Ajouté avec le nouveau design : onglets sur la ligne de titre ou sur le côté, icônes des sites, animations.
 
-Pas compris : suggestions.
+Ajouté ensuite : suggestions pendant la frappe (favoris, onglets ouverts, historique).
 
 Limites connues : un site qui n'existe qu'en `http` doit être tapé avec `http://` ; les erreurs de certificat et les avertissements SmartScreen gardent la page du moteur (voulu : ils ne doivent jamais être masqués).
 

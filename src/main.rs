@@ -4,6 +4,8 @@ mod adresse;
 mod bilan;
 mod blocage;
 mod commandes;
+mod droits;
+mod empreinte;
 mod espaces;
 mod favoris;
 mod fenetre;
@@ -16,6 +18,7 @@ mod plateforme;
 mod profil;
 mod reglages;
 mod session;
+mod suggestions;
 mod telechargements;
 mod veille;
 
@@ -44,6 +47,8 @@ pub enum Evenement {
     /// Les villes trouvées pour ce texte ; rien si le service n'a pas répondu.
     Villes(String, Option<Vec<Ville>>),
     Meteo(Option<Vec<Prevision>>),
+    /// Cookies et données des sites de l'espace effacés.
+    Efface,
     /// Les listes du bloqueur sont prêtes ou ont changé.
     Filtres(Vec<u8>),
 }
