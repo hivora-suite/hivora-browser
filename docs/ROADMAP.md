@@ -1,0 +1,73 @@
+# Hivora Browser : feuille de route
+
+Navigateur grand public, léger, au style Hivora.
+
+## Décisions
+
+| Date | Décision | Raison |
+|---|---|---|
+| 2026-12-27 | De zéro, en Rust, avec `wry` et `tao` | Code petit et maîtrisé ; la même base sert à Windows et à Mac |
+| 2026-12-27 | Moteur du système : WebView2 sous Windows, WebKit sous Mac | Le système publie les correctifs de sécurité ; CEF nous en laisserait la charge |
+| 2026-12-27 | Windows d'abord, Mac ensuite | Un seul moteur à fiabiliser au début |
+| 2026-12-27 | Ne pas promettre la 4K sur les services protégés | Chaque service décide des navigateurs qu'il accepte |
+| 2026-12-27 | Design refait d'après une maquette validée ; fenêtre sans barre de titre ; onglets en haut ou sur le côté | L'utilisateur trouvait le premier trop vide et peu moderne |
+| 2026-12-27 | Moteur de blocage de Brave plutôt qu'une extension intégrée | Mesuré : +0,35 ms par requête (extension : +0,15), mais listes complètes, compteur et exceptions sans convertisseur à entretenir ; +3 Mo, environ 8 Mo de mémoire |
+
+## Prévoir Mac dès maintenant
+
+- Le code propre à un système reste dans un module à part (`plateforme/windows.rs`, plus tard `plateforme/mac.rs`).
+- Avant de valider une fonction, vérifier que WebKit a un équivalent, et noter ici les écarts.
+- Pas de raccourci clavier ni de chemin écrit en dur pour Windows.
+- À étudier sur Mac : bloqueur de pub (règles WebKit, pas de filtrage requête par requête), espaces séparés, mise en veille, signature et notarisation Apple.
+
+## Version 1 (Windows)
+
+1. [x] Fenêtre, onglets, barre d'adresse (détail ci-dessous)
+2. [x] Favoris : étoile ou Ctrl+D, accueil, colonne, renommer, retirer. Pas encore : dossiers, ordre à la souris, import d'un autre navigateur
+3. [x] Bloqueur de pub et de traqueurs : EasyList, EasyPrivacy, Liste FR ; compteur, arrêt par site, bilan du jour
+4. [ ] Espaces séparés (cookies et sessions isolés)
+5. [ ] Onglets en veille
+6. [x] Historique, téléchargements et menu, dans un volet
+7. [ ] Avant de publier : mentions de licence (MPL-2.0 du moteur `adblock`, polices), réglages, installateur signé, mises à jour
+
+### Étape 1 en détail
+
+Compris :
+- ouvrir, fermer, changer d'onglet ; titre du site ; `target="_blank"` ouvre un onglet ;
+- précédent, suivant, recharger ;
+- barre d'adresse : adresse ou recherche (DuckDuckGo par défaut, modifiable plus tard) ;
+- raccourcis : Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+L, Ctrl+R ou F5, Alt+← et Alt+→, y compris quand le site a le focus ;
+- page d'accueil et page d'erreur Hivora, thèmes clair et sombre, français et anglais ;
+- plein écran des vidéos ;
+- téléchargements : ceux du moteur, sans interface à nous.
+
+Ajouté avec le nouveau design : onglets sur la ligne de titre ou sur le côté, icônes des sites, animations.
+
+Pas compris : suggestions.
+
+Limites connues : un site qui n'existe qu'en `http` doit être tapé avec `http://` ; les erreurs de certificat et les avertissements SmartScreen gardent la page du moteur (voulu : ils ne doivent jamais être masqués).
+
+Reste à essayer à la main : les raccourcis clavier quand un site a le focus ; déplacer, étirer et ancrer la fenêtre à la souris. Le menu d'ancrage de Windows 11 au survol d'« Agrandir » n'est pas géré.
+
+Terminée quand :
+- les tests de `onglets.rs` et `adresse.rs` passent ;
+- un essai automatique ouvre, change et ferme des onglets sur des pages locales ;
+- un site de test ne peut ni lancer une commande, ni ouvrir une page interne ;
+- les deux thèmes sont contrôlés sur captures.
+
+## Plus tard
+
+- [ ] Version Mac
+- [ ] Autres fonctions à choisir
+
+## Essai du moteur (`essais/moteur`)
+
+`cargo run` dans ce dossier affiche les formats 4K et les protections vidéo du moteur. Avec `-- --quitter`, il écrit le résultat et se ferme.
+
+Windows, 2026-12-27, WebView2 159, RTX 5080, écran 2560x1440 :
+- réponses identiques à celles d'Edge 159 ;
+- 4K 60 images/s annoncée fluide et décodée par la carte graphique en H.264, HEVC, VP9 et AV1 ;
+- PlayReady 3000 (protection matérielle) disponible ;
+- HDCP 2.2 refusé par l'affichage de ce PC, dans Edge aussi.
+
+Non testé : lecture réelle sur Netflix ou un autre service ; Mac.

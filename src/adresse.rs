@@ -1,0 +1,139 @@
+//! Ce que l'on tape dans la barre : une adresse ou une recherche.
+
+use url::{Host, Url};
+
+const RECHERCHE: &str = "https://duckduckgo.com/";
+
+/// L'adresse à ouvrir, toujours en `http` ou `https`. `None` si le texte est vide.
+/// Un « ? » au début force la recherche.
+pub fn resoudre(texte: &str) -> Option<String> {
+    let texte = texte.trim();
+    if let Some(force) = texte.strip_prefix('?') {
+        let force = force.trim();
+        return (!force.is_empty()).then(|| recherche(force));
+    }
+    if texte.is_empty() {
+        return None;
+    }
+    Some(comme_adresse(texte).unwrap_or_else(|| recherche(texte)))
+}
+
+/// Les seules adresses qu'un onglet peut ouvrir de lui-même.
+pub fn est_web(adresse: &str) -> bool {
+    Url::parse(adresse).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+}
+
+fn recherche(texte: &str) -> String {
+    let mut url = Url::parse(RECHERCHE).expect("adresse fixe valide");
+    url.query_pairs_mut().append_pair("q", texte);
+    url.into()
+}
+
+fn comme_adresse(texte: &str) -> Option<String> {
+    if texte.contains(char::is_whitespace) {
+        return None;
+    }
+    if est_web(texte) {
+        return Url::parse(texte).ok().map(Into::into);
+    }
+    let url = Url::parse(&format!("https://{texte}")).ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return None; // une adresse mail
+    }
+    let local = match url.host()? {
+        Host::Domain(nom) if nom == "localhost" || nom.ends_with(".localhost") => true,
+        Host::Domain(nom) => {
+            let (avant, fin) = nom.trim_end_matches('.').rsplit_once('.')?;
+            let extension = fin.len() >= 2
+                && (fin.starts_with("xn--") || fin.bytes().all(|b| b.is_ascii_alphabetic()));
+            if avant.is_empty() || !extension {
+                return None;
+            }
+            false
+        }
+        // « 3.14 » est aussi une adresse IP valide pour la norme : on veut les quatre nombres.
+        Host::Ipv4(ip) if !texte.starts_with(&ip.to_string()) => return None,
+        Host::Ipv4(_) | Host::Ipv6(_) => true,
+    };
+    // Les serveurs locaux ont rarement un certificat.
+    if local {
+        Url::parse(&format!("http://{texte}")).ok().map(Into::into)
+    } else {
+        Some(url.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(texte: &str) -> String {
+        resoudre(texte).unwrap()
+    }
+
+    #[test]
+    fn les_adresses_s_ouvrent() {
+        assert_eq!(r(" exemple.fr "), "https://exemple.fr/");
+        assert_eq!(
+            r("fr.wikipedia.org/wiki/Abeille?a=1#b"),
+            "https://fr.wikipedia.org/wiki/Abeille?a=1#b"
+        );
+        assert_eq!(r("http://exemple.fr"), "http://exemple.fr/");
+        assert_eq!(r("HTTPS://Exemple.fr"), "https://exemple.fr/");
+        assert_eq!(r("exemple.fr:8443/a"), "https://exemple.fr:8443/a");
+        assert_eq!(r("café.fr"), "https://xn--caf-dma.fr/");
+    }
+
+    #[test]
+    fn les_serveurs_locaux_sont_en_http() {
+        assert_eq!(r("localhost:3000"), "http://localhost:3000/");
+        assert_eq!(r("192.168.1.1"), "http://192.168.1.1/");
+        assert_eq!(r("[::1]:80/a"), "http://[::1]/a");
+    }
+
+    #[test]
+    fn le_reste_est_une_recherche() {
+        assert_eq!(
+            r("miel & abeilles"),
+            "https://duckduckgo.com/?q=miel+%26+abeilles"
+        );
+        assert_eq!(r("?exemple.fr"), "https://duckduckgo.com/?q=exemple.fr");
+        for texte in [
+            "miel",
+            "3.14",
+            "1.2.3",
+            "moi@exemple.fr",
+            "c++",
+            "a.b",
+            ".fr",
+            "définition: miel",
+        ] {
+            assert!(
+                r(texte).starts_with("https://duckduckgo.com/?q="),
+                "{texte} -> {}",
+                r(texte)
+            );
+        }
+        assert_eq!(resoudre("  "), None);
+        assert_eq!(resoudre(" ? "), None);
+    }
+
+    #[test]
+    fn rien_d_autre_que_le_web_ne_s_ouvre() {
+        for texte in [
+            "javascript:alert(1)",
+            "file:///C:/Windows",
+            "data:text/html,a",
+            "edge://settings",
+            "hivora://localhost/",
+            "about:blank",
+        ] {
+            assert!(!est_web(texte), "{texte}");
+            assert!(
+                r(texte).starts_with("https://duckduckgo.com/?q="),
+                "{texte} -> {}",
+                r(texte)
+            );
+        }
+    }
+}

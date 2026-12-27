@@ -1,0 +1,10 @@
+[package]
+name = "essai-moteur"
+description = "Affiche les formats 4K et les protections vidéo du moteur web du système"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tao = "0.38"
+wry = "0.58"

@@ -1,0 +1,439 @@
+// Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures]
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+
+const [exe, captures] = process.argv.slice(2);
+const INTERFACE = "http://hivora.localhost/";
+const HAUT = 88, BANDE = 41, COLONNE = 256, VOLET = 340; // src/fenetre.rs
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function attendre(quoi, test, ms = 8000) {
+  const fin = Date.now() + ms;
+  let vu;
+  while (Date.now() < fin) {
+    try { vu = await test(); if (vu) return vu; } catch (e) { vu = e.message; }
+    await pause(60);
+  }
+  throw new Error(`attendu : ${quoi} (dernier résultat : ${vu})`);
+}
+
+const passees = []; // les pubs qui atteignent le serveur
+const serveur = http.createServer((q, r) => {
+  if (q.url.startsWith("/pub-essai/")) { passees.push(q.url.slice(11)); return r.writeHead(200, { "Content-Type": "text/html" }).end("PUB"); }
+  if (q.url === "/journal") return r.writeHead(200, { "Content-Type": "text/html", "Content-Security-Policy": "style-src 'none'" }).end(`<title>Journal</title><p id="texte">texte</p>
+    <div id="pub-fixe">pub</div><div class="pub-generale">pub</div><img src="/pub-essai/image"><script src="/pub-essai/script"></script>
+    <iframe id="cadre" src="/pub-essai/cadre"></iframe><iframe src="http://localhost:${port}/cadre-pub"></iframe><script>fetch("/pub-essai/fetch").catch(() => {})</script>`);
+  if (q.url === "/cadre-pub") return r.writeHead(200, { "Content-Type": "text/html" }).end(`<img src="/pub-essai/dans-un-cadre">`);
+  if (q.url === "/gros") { // 3 Mo en 3 secondes
+    r.writeHead(200, { "Content-Disposition": "attachment; filename=gros.bin", "Content-Length": 3e6 });
+    let n = 0;
+    const envoi = setInterval(() => { r.write(Buffer.alloc(1e5)); if (++n === 30) { clearInterval(envoi); r.end(); } }, 100);
+    return q.on("close", () => clearInterval(envoi));
+  }
+  if (q.url === "/fichier") return r.writeHead(200, { "Content-Disposition": "attachment; filename=essai.txt" }).end("essai");
+  r.writeHead(["/404", "/favicon.ico"].includes(q.url) ? 404 : 200, { "Content-Type": "text/html; charset=utf-8" });
+  const icone = q.url === "/icone" ? `<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><rect width='8' height='8' fill='red'/></svg>">` : "";
+  r.end(`<title>Page ${q.url}</title>${icone}<h1>${q.url}</h1><a id="b" href="/b">b</a><a id="n" href="/n" target="_blank">n</a><a id="f" href="/fichier">f</a><a id="g" href="/gros">g</a>`);
+});
+const ecouter = (s) => new Promise((r) => s.listen(0, "127.0.0.1", () => r(s.address().port)));
+const port = await ecouter(serveur);
+const reserve = http.createServer();
+const debogage = await ecouter(reserve);
+await new Promise((r) => reserve.close(r));
+const site = `http://127.0.0.1:${port}`;
+
+const donnees = fs.mkdtempSync(path.join(os.tmpdir(), "hivora-essai-"));
+// Des listes à nous, déjà « vérifiées » : l'essai ne télécharge rien.
+fs.mkdirSync(path.join(donnees, "filtres"));
+fs.writeFileSync(path.join(donnees, "filtres", "easylist.txt"), "/pub-essai/\n##.pub-generale\n###pub-fixe\n");
+fs.writeFileSync(path.join(donnees, "filtres", "etat.json"), JSON.stringify({ verifie: Math.floor(Date.now() / 1000), etags: {} }));
+const programme = spawn(exe, [], {
+  stdio: "inherit",
+  env: { ...process.env, HIVORA_DONNEES: donnees, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debogage}` },
+});
+let sortie;
+programme.on("exit", (code) => { sortie = code; });
+const secours = setTimeout(() => { console.error("trop long"); programme.kill(); process.exit(1); }, 100000);
+
+const pages = async () => (await (await fetch(`http://127.0.0.1:${debogage}/json`)).json()).filter((p) => p.type === "page");
+const liens = new Map();
+async function cdp(page, methode, params = {}) {
+  let l = liens.get(page.id);
+  if (!l) {
+    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((ok, non) => { ws.onopen = ok; ws.onerror = non; });
+    l = { ws, n: 0, attente: new Map() };
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); l.attente.get(d.id)?.(d); l.attente.delete(d.id); };
+    liens.set(page.id, l);
+  }
+  const id = ++l.n;
+  const rep = new Promise((r) => l.attente.set(id, r));
+  l.ws.send(JSON.stringify({ id, method: methode, params }));
+  const d = await Promise.race([rep, pause(5000).then(() => ({ error: { message: `${methode} sans réponse` } }))]);
+  if (d.error) throw new Error(d.error.message);
+  return d.result;
+}
+async function js(page, expression) {
+  const r = await cdp(page, "Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result.value;
+}
+let ui;
+const etat = () => js(ui, `({
+  onglets: [...document.querySelectorAll("#onglets li")].map((l) => l.querySelector(".titre b").textContent),
+  actif: document.querySelector("#onglets [aria-current] b")?.textContent,
+  adresse: document.getElementById("adresse").value, site: document.body.classList.contains("site"),
+  accueil: !document.getElementById("accueil").hidden,
+  erreur: document.getElementById("erreur").hidden ? "" : document.getElementById("erreur-titre").textContent,
+  retour: !document.getElementById("precedent").disabled, danger: !document.getElementById("danger").hidden,
+})`);
+const taper = (texte) => js(ui, `adresse.focus(); adresse.value = ${JSON.stringify(texte)}; barre.requestSubmit()`);
+const clic = (id) => js(ui, `document.getElementById("${id}").click()`);
+const vue = (fin) => attendre(`une vue sur ${fin}`, async () => (await pages()).find((p) => p.url === site + fin));
+const taille = (page) => js(page, "[innerWidth, innerHeight]");
+const place = (page, x, y) => attendre(`le site à ${x}, ${y}`, async () => {
+  const [[l, h], [tl, th]] = [await taille(page), await taille(ui)];
+  if (Math.abs(tl - x - l) <= 1 && Math.abs(th - y - h) <= 1) return true;
+  throw new Error(JSON.stringify({ site: [l, h], fenetre: [tl, th] }));
+});
+const quand = (quoi, test) => attendre(quoi, async () => { const e = await etat(); return test(e) ? e : (() => { throw new Error(JSON.stringify(e)); })(); });
+async function capture(nom) {
+  if (!captures) return;
+  fs.mkdirSync(captures, { recursive: true });
+  for (const theme of ["light", "dark"]) {
+    await cdp(ui, "Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    await pause(400);
+    const { data } = await cdp(ui, "Page.captureScreenshot");
+    fs.writeFileSync(path.join(captures, `${nom}-${theme}.png`), Buffer.from(data, "base64"));
+  }
+}
+
+const essais = {
+  async "démarre sur l'accueil"() {
+    ui = await attendre("l'interface", async () => (await pages()).find((p) => p.url === INTERFACE), 20000);
+    await quand("l'accueil", (e) => e.accueil && e.onglets.length === 1 && !e.site);
+    assert.ok(await js(ui, `document.activeElement === document.getElementById("recherche").elements[0]`), "le clavier est dans le grand champ");
+    await capture("accueil");
+  },
+  async "ouvre une page, son titre et son adresse"() {
+    await taper(`${site}/a`);
+    await vue("/a");
+    const e = await quand("la page", (e) => e.actif === "Page /a" && e.site);
+    assert.equal(e.adresse, `${site}/a`);
+    assert.ok(e.danger, "http est signalé");
+  },
+  async "suit un lien, revient, avance"() {
+    await js(await vue("/a"), `document.getElementById("b").click()`);
+    await quand("/b", (e) => e.actif === "Page /b" && e.retour);
+    await clic("precedent");
+    await quand("/a", (e) => e.actif === "Page /a" && !e.retour);
+    await clic("suivant");
+    await quand("/b", (e) => e.actif === "Page /b");
+  },
+  async "target=_blank ouvre un onglet voisin"() {
+    await js(await vue("/b"), `document.getElementById("n").click()`);
+    const e = await quand("deux onglets", (e) => e.onglets.length === 2 && e.actif === "Page /n");
+    assert.deepEqual(e.onglets, ["Page /b", "Page /n"]);
+  },
+  async "change et ferme les onglets"() {
+    await clic("nouveau");
+    await quand("trois onglets", (e) => e.onglets.length === 3 && e.accueil && e.adresse === "");
+    await capture("onglets");
+    await js(ui, `document.querySelector("#onglets li .titre").click()`);
+    await quand("/b", (e) => e.actif === "Page /b" && e.site);
+    assert.equal(await js(ui, "document.hasFocus()"), false, "le clavier va au site");
+    await capture("site");
+    for (let i = 0; i < 2; i++) {
+      await js(ui, `document.querySelector("#onglets li:last-child .fermer").click()`);
+      await quand("un onglet de moins", (e) => e.onglets.length === 2 - i);
+    }
+    await attendre("la vue fermée", async () => !(await pages()).some((p) => p.url === `${site}/n`));
+  },
+  async "les onglets passent sur le côté, et le choix est gardé"() {
+    const page = await vue("/b");
+    await place(page, 0, HAUT);
+    await clic("disposer");
+    await place(page, COLONNE, BANDE);
+    const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8")).cote;
+    assert.equal(lu(), true);
+    await capture("cote-site");
+    await clic("disposer");
+    await place(page, 0, HAUT);
+    assert.equal(lu(), false);
+  },
+  async "la fenêtre s'agrandit et revient"() {
+    const page = await vue("/b");
+    const avant = await taille(ui);
+    await clic("agrandir");
+    await attendre("agrandie", () => js(ui, `document.body.classList.contains("agrandie") && innerWidth >= screen.availWidth - 1 && innerHeight <= screen.availHeight`));
+    await place(page, 0, HAUT);
+    await clic("agrandir");
+    await attendre("la taille d'avant", async () => String(await taille(ui)) === String(avant));
+    await place(page, 0, HAUT);
+  },
+  async "l'icône du site remplace sa lettre"() {
+    const src = () => js(ui, `document.querySelector("#onglets [aria-current] .fav img")?.src.slice(0, 22) ?? ""`);
+    assert.equal(await src(), "");
+    await taper(`${site}/icone`);
+    await attendre("l'icône", async () => (await src()) === "data:image/png;base64,");
+    await taper(`http://localhost:${port}/b`); // autre site, sans icône
+    await quand("/b", (e) => e.actif === "Page /b");
+    await attendre("la lettre", async () => (await src()) === "");
+    await taper(`${site}/icone`);
+    await attendre("l'icône revenue", async () => (await src()) === "data:image/png;base64,");
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b" && e.adresse === `${site}/b`);
+  },
+  async "l'étoile ajoute un favori, l'accueil l'ouvre, le renomme et le retire"() {
+    const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8")).favoris;
+    const etoile = () => js(ui, `document.getElementById("etoile").getAttribute("aria-pressed")`);
+    const noms = () => js(ui, `[...document.querySelectorAll("#favoris b")].map((b) => b.textContent)`);
+    for (const p of ["/b", "/icone"]) {
+      await taper(site + p);
+      await quand(p, (e) => e.actif === `Page ${p}` && !e.charge);
+      if (p === "/icone") await attendre("son icône", () => js(ui, `!!document.querySelector("#onglets .fav img")`));
+      assert.equal(await etoile(), "false");
+      await clic("etoile");
+      await attendre("l'étoile pleine", async () => (await etoile()) === "true");
+    }
+    assert.deepEqual(lu().map((f) => [f.adresse, f.icone.slice(0, 15)]), [[`${site}/b`, ""], [`${site}/icone`, "data:image/png;"]]);
+    await clic("disposer");
+    await attendre("les raccourcis de la colonne", () => js(ui, `document.querySelectorAll("#epingles button").length === 2 && document.getElementById("epingles").offsetHeight > 30`));
+    await capture("cote-favoris");
+    await clic("disposer");
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    assert.deepEqual(await noms(), ["Page /b", "Page /icone"]);
+    await capture("favoris");
+    await js(ui, `document.querySelector("#favoris button").click()`);
+    await quand("le favori ouvert ici", (e) => e.actif === "Page /b" && e.onglets.length === 2);
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await js(ui, `document.querySelector("#favoris button").dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }))`);
+    await quand("le favori à côté", (e) => e.onglets.length === 4 && e.actif === "Page /b");
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await clic("modifier");
+    await capture("favoris-modifier");
+    await js(ui, `(() => { const n = document.querySelector("#favoris input"); n.focus(); n.value = "<b>Mon nom</b>"; n.dispatchEvent(new Event("change")); })()`);
+    await attendre("le nom gardé", async () => lu()[0].titre === "<b>Mon nom</b>");
+    await js(ui, `document.querySelector("#favoris li:last-child .fermer").click()`);
+    await attendre("le retrait", async () => lu().length === 1);
+    await clic("modifier");
+    assert.deepEqual(await noms(), ["<b>Mon nom</b>"]);
+    // On retrouve un seul onglet, sur /b, et l'étoile y retire le favori.
+    for (let n = 4; n >= 1; n--) {
+      await js(ui, `document.querySelector("#onglets li:last-child .fermer").click()`);
+      await quand("un onglet de moins", (e) => e.onglets.length === n);
+    }
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b");
+    assert.equal(await etoile(), "true");
+    await clic("etoile");
+    await attendre("l'étoile vide", async () => (await etoile()) === "false" && lu().length === 0);
+  },
+  async "les pubs sont bloquées, cachées et comptées, sauf si on le coupe sur le site"() {
+    const bouclier = () => js(ui, `document.getElementById("bouclier").innerText.trim()`);
+    const vus = async () => js(await vue("/journal"), `["#texte", "#pub-fixe", ".pub-generale"].map((s) => document.querySelector(s).offsetHeight > 0)`);
+    await taper(`${site}/journal`);
+    await quand("le journal", (e) => e.actif === "Journal" && !e.charge);
+    await attendre("5 blocages", async () => (await bouclier()) === "5");
+    assert.deepEqual(passees, []);
+    await attendre("les emplacements cachés", async () => String(await vus()) === "true,false,false");
+    await capture("bouclier");
+    await clic("bouclier");
+    await attendre("tout revient", async () => new Set(passees).size === 5 && String(await vus()) === "true,true,true");
+    assert.match(await bouclier(), /Désactivé|Off/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8")).sans_blocage, ["127.0.0.1"]);
+    passees.length = 0;
+    await clic("bouclier");
+    await attendre("de nouveau 5", async () => (await bouclier()) === "5");
+    assert.deepEqual(passees, []);
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    assert.equal(await js(ui, `document.getElementById("bloques").textContent`), "10");
+    await capture("bilan");
+    await js(ui, `document.querySelector("#onglets li:last-child .fermer").click()`);
+    await quand("un onglet", (e) => e.onglets.length === 1);
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b");
+  },
+  async "un site ne commande pas le navigateur"() {
+    const page = await vue("/b");
+    assert.equal(await js(page, "typeof window.ipc"), "undefined");
+    await js(page, `for (const m of ['{"action":"nouveau"}', '{"action":"fermer","id":1}']) { window.chrome?.webview?.postMessage(m); window.chrome?.webview?.postMessage(JSON.parse(m)); }`);
+    assert.equal(await js(page, `fetch("${INTERFACE}app.js").then(() => "lue", () => "refusée")`), "refusée");
+    await js(page, `for (const u of ["file:///C:/Windows/win.ini", "edge://settings", "javascript:1"]) { try { window.open(u) } catch {} }`);
+    await js(page, `try { location.href = "file:///C:/Windows/win.ini" } catch {}`);
+    await pause(600);
+    const e = await etat();
+    assert.deepEqual([e.onglets, e.adresse], [["Page /b"], `${site}/b`]);
+    // Aller sur l'adresse de l'interface ne donne pas l'interface.
+    await js(page, `setTimeout(() => location.href = "${INTERFACE}")`);
+    await quand("une erreur", (e) => e.erreur || e.actif !== "Page /b");
+    const intrus = (await pages()).filter((p) => p.url === INTERFACE && p.id !== ui.id);
+    for (const p of intrus) assert.equal(await js(p, `!!document.getElementById("barre")`), false);
+  },
+  async "une vidéo peut passer en plein écran"() {
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b" && !e.erreur && e.site);
+    const page = await vue("/b");
+    await js(page, "document.documentElement.requestFullscreen()");
+    await attendre("tout l'écran", () => js(page, "innerHeight >= screen.height - 1"));
+    await js(page, "document.exitFullscreen()");
+    await attendre("la fenêtre normale", () => js(page, `innerHeight < screen.height - ${HAUT}`));
+  },
+  async "une fenêtre de connexion garde le lien avec sa page"() {
+    const page = await vue("/b");
+    await js(page, `void (window.petite = window.open("/connexion", "c", "width=420,height=320"))`);
+    const petite = await vue("/connexion");
+    assert.equal(await js(petite, "!!window.opener"), true);
+    assert.equal(await js(petite, "typeof window.ipc"), "undefined");
+    assert.equal((await etat()).onglets.length, 1);
+    await js(page, "petite.close()");
+    await attendre("sa fermeture", async () => !(await pages()).some((p) => p.url === `${site}/connexion`));
+  },
+  async "un titre piégé reste du texte"() {
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a");
+    await js(await vue("/a"), `document.title = '<img src=x onerror="document.title=1">"); alert(1); ("\\u2028'`);
+    await quand("le titre tel quel", (e) => e.actif.startsWith("<img src=x"));
+    assert.equal(await js(ui, `document.querySelectorAll('img[src="x"]').length`), 0);
+  },
+  async "un téléchargement et une 404 ne sont pas des pannes"() {
+    const page = await vue("/a");
+    await js(page, `document.getElementById("f").click()`);
+    await pause(800);
+    let e = await etat();
+    assert.deepEqual([e.erreur, e.site], ["", true]);
+    await taper(`${site}/404`);
+    e = await quand("la page 404 du site", (e) => e.actif === "Page /404");
+    assert.equal(e.erreur, "");
+  },
+  async "les pannes montrent notre page, puis réessaient"() {
+    const coupe = http.createServer((q, r) => r.setHeader("Content-Type", "text/html").end("<title>Revenu</title>"));
+    const p = await ecouter(coupe);
+    await new Promise((r) => coupe.close(r));
+    await taper(`http://127.0.0.1:${p}/`);
+    await quand("connexion refusée", (e) => /impossible|connect/i.test(e.erreur) && !e.site);
+    await capture("erreur");
+    await new Promise((r) => coupe.listen(p, "127.0.0.1", r));
+    await clic("reessayer");
+    await quand("la page revenue", (e) => e.actif === "Revenu" && !e.erreur);
+    coupe.closeAllConnections();
+    coupe.close();
+    await taper("http://n-existe-pas.invalid/");
+    await quand("nom introuvable", (e) => /introuvable|not found/i.test(e.erreur));
+  },
+  async "les volets s'ouvrent à côté du site"() {
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b" && !e.charge);
+    const page = await vue("/b");
+    const large = async (l) => attendre(`un site large de ${l}`, async () => Math.abs((await taille(page))[0] - l) <= 1);
+    const [l] = await taille(ui);
+    await clic("menu");
+    await large(l - VOLET);
+    assert.equal(await js(ui, `document.activeElement.id`), "m-nouveau");
+    await capture("volet-menu");
+    await clic("menu");
+    await large(l);
+    await clic("menu");
+    await large(l - VOLET);
+    await js(ui, `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    await large(l);
+    await clic("disposer");
+    await clic("menu");
+    await large(l - COLONNE - VOLET);
+    await capture("volet-cote");
+    await clic("m-disposer");
+    await large(l - VOLET);
+    await clic("volet-fermer");
+    await large(l);
+  },
+  async "l'historique se cherche, s'ouvre et s'efface"() {
+    const noms = () => js(ui, `[...document.querySelectorAll("#visites b")].map((b) => b.textContent)`);
+    await clic("historique");
+    await attendre("les pages", async () => (await noms())[0] === "Page /b");
+    const tous = await noms();
+    const adresses = await js(ui, `[...document.querySelectorAll("#visites .page")].map((p) => p.title.split("\\n").at(-1))`);
+    assert.equal(new Set(adresses).size, adresses.length, "chaque page une fois");
+    assert.ok(tous.includes("Journal") && tous.some((n) => n.startsWith("<img src=x")) === false);
+    await capture("volet-historique");
+    await js(ui, `chercher.value = "PAGE icone"; chercher.oninput()`);
+    await attendre("une seule page", async () => String(await noms()) === "Page /icone");
+    await js(ui, `document.querySelector("#visites .page").click()`);
+    await quand("la page ouverte", (e) => e.actif === "Page /icone");
+    // Une page qui change d'adresse sans se recharger compte aussi.
+    await js(await vue("/icone"), `history.pushState(0, "", "/suite"); document.title = "La suite"`);
+    await js(ui, `chercher.value = "suite"; chercher.oninput()`);
+    await attendre("la suite", async () => { await js(ui, "chercherVisites()"); return String(await noms()) === "La suite"; });
+    await js(ui, `document.querySelector("#visites .fermer").click()`);
+    await attendre("son retrait", async () => (await noms()).length === 0);
+    await js(ui, `chercher.value = ""; chercher.oninput()`);
+    await attendre("les autres", async () => (await noms()).length > 3);
+    await clic("effacer");
+    await pause(200);
+    assert.ok((await noms()).length > 3, "le premier clic demande confirmation");
+    await clic("effacer");
+    await attendre("plus rien", async () => (await noms()).length === 0);
+    assert.equal(fs.existsSync(path.join(donnees, "historique.jsonl")), false);
+    await clic("historique");
+  },
+  async "un téléchargement se suit et survit à son onglet"() {
+    const lignes = () => js(ui, `[...document.querySelectorAll("#fichiers li")].map((l) => l.innerText.replace(/\\s+/g, " "))`);
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await taper(`${site}/n`);
+    await quand("/n", (e) => e.actif === "Page /n" && !e.charge);
+    await js(await vue("/n"), `document.getElementById("g").click()`);
+    await clic("telechargements");
+    await attendre("sa progression", () => js(ui, `document.querySelector("#fichiers progress")?.value > 0`));
+    await capture("volet-telechargements");
+    await js(ui, `document.querySelector("#onglets [aria-current]").nextSibling.click()`);
+    await quand("l'onglet fermé", (e) => !e.onglets.includes("Page /n"));
+    await attendre("la fin", async () => !(await js(ui, `!!document.querySelector("#fichiers progress")`)) && /gros.*3 (Mo|MB)/.test((await lignes())[0]));
+    assert.equal(fs.statSync(path.join(donnees, "gros.bin")).size, 3e6);
+    await attendre("la vue cachée partie", async () => !(await pages()).some((p) => p.url === "about:blank"));
+    await js(ui, `document.querySelector("#fichiers .fermer").click()`);
+    await attendre("le retrait", async () => !/gros/.test(String(await lignes())));
+    assert.ok(fs.existsSync(path.join(donnees, "gros.bin")), "le fichier reste");
+    await clic("telechargements");
+  },
+  async "quitter pendant un téléchargement demande confirmation"() {
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b" && !e.charge);
+    await js(await vue("/b"), `document.getElementById("g").click()`);
+    await attendre("le début", () => js(ui, `document.getElementById("telechargements").classList.contains("actif")`));
+    await clic("quitter");
+    await attendre("l'avertissement", () => js(ui, `document.getElementById("avis").offsetHeight > 0`));
+    await pause(300);
+    assert.equal(sortie, undefined);
+    await capture("volet-quitter");
+    await js(ui, `document.querySelector("#fichiers .actions button").click()`);
+    await attendre("l'annulation", () => js(ui, `/Annulé|Canceled/.test(document.getElementById("fichiers").innerText) && document.getElementById("avis").hidden`));
+    await clic("volet-fermer");
+  },
+  async "fermer le dernier onglet quitte"() {
+    await js(ui, `setTimeout(() => document.querySelector("#onglets .fermer").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    assert.equal(sortie, 0);
+  },
+};
+
+let rates = 0;
+for (const [nom, essai] of Object.entries(essais)) {
+  try { await essai(); console.log("ok   ", nom); }
+  catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
+}
+clearTimeout(secours);
+if (sortie === undefined) programme.kill();
+for (const l of liens.values()) l.ws.close();
+serveur.closeAllConnections();
+serveur.close();
+await pause(1500); // le moteur libère ses fichiers après la fenêtre
+try { fs.rmSync(donnees, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { console.log("dossier d'essai à effacer :", donnees); }
+process.exit(rates ? 1 : 0);

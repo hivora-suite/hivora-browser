@@ -1,0 +1,778 @@
+//! La fenêtre : l'interface, et une vue web par onglet ouvert sur un site.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use serde_json::json;
+use tao::dpi::LogicalSize as TailleFenetre;
+use tao::event_loop::{EventLoop, EventLoopProxy};
+use tao::window::{Fullscreen, ResizeDirection, Window, WindowBuilder};
+use wry::dpi::{LogicalPosition, LogicalSize};
+use wry::http::{Request, Response};
+use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
+
+use crate::Evenement;
+use crate::adresse;
+use crate::bilan::Bilan;
+use crate::blocage::{self, Bloqueur, Page};
+use crate::commandes::{self, Commande, Raccourci, Volet};
+use crate::favoris::{Favori, Favoris};
+use crate::historique::{Historique, Visite};
+use crate::listes;
+use crate::onglets::{Erreur, Id, Onglet, Onglets};
+use crate::plateforme::{self, Fin, INTERFACE, Signal};
+use crate::reglages::Reglages;
+use crate::telechargements::{Suivi, Telechargements};
+
+/// Place prise par l'interface autour du site. Les mêmes valeurs sont dans `ui/style.css`.
+const HAUT: f64 = 88.0;
+const BANDE: f64 = 41.0;
+const COLONNE: f64 = 256.0;
+const VOLET: f64 = 340.0;
+/// Moins large que ça, le site laisse toute la place au volet.
+const SITE_MIN: f64 = 240.0;
+const TITRE_MAX: usize = 200;
+
+type Resultat<T> = Result<T, Box<dyn std::error::Error>>;
+
+pub struct Navigateur {
+    // Les vues avant la fenêtre : elles doivent disparaître les premières.
+    vues: HashMap<Id, WebView>,
+    interface: WebView,
+    contexte: WebContext,
+    fenetre: Window,
+    onglets: Onglets,
+    canal: EventLoopProxy<Evenement>,
+    reglages: Reglages,
+    favoris: Favoris,
+    bloqueur: Rc<Bloqueur>,
+    pages: HashMap<Id, Rc<Page>>,
+    bilan: Bilan,
+    historique: Historique,
+    telechargements: Telechargements,
+    operations: Rc<plateforme::Operations>,
+    /// Onglets fermés dont un téléchargement continue : fermer la vue le couperait.
+    en_sursis: HashMap<Id, WebView>,
+    volet: Option<Volet>,
+    /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
+    prevenue: bool,
+    plein_ecran: bool,
+    quitter: bool,
+}
+
+impl Navigateur {
+    pub fn nouveau(boucle: &EventLoop<Evenement>) -> Resultat<Self> {
+        let fenetre = plateforme::habiller(WindowBuilder::new())
+            .with_title("Hivora Browser")
+            .with_inner_size(TailleFenetre::new(1280.0, 820.0))
+            .with_min_inner_size(TailleFenetre::new(560.0, 360.0))
+            .build(boucle)?;
+        plateforme::retirer_titre(&fenetre)?;
+        let canal = boucle.create_proxy();
+        let mut contexte = WebContext::new(Some(plateforme::dossier_donnees()));
+
+        let vers = canal.clone();
+        let interface = plateforme::regler(WebViewBuilder::new_with_web_context(&mut contexte))
+            .with_custom_protocol("hivora".into(), |_, demande| servir(&demande))
+            .with_ipc_handler(move |message: Request<String>| {
+                if let Some(c) = commandes::accepter(&message.uri().to_string(), message.body()) {
+                    let _ = vers.send_event(Evenement::Commande(c));
+                }
+            })
+            .with_navigation_handler(|url| url == INTERFACE)
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_devtools(cfg!(debug_assertions))
+            .with_url(INTERFACE)
+            .build_as_child(&fenetre)?;
+        let vers = canal.clone();
+        plateforme::brancher_raccourcis(
+            &interface,
+            Box::new(move |r| _ = vers.send_event(Evenement::Raccourci(r))),
+        )?;
+
+        let reglages = Reglages::lire(&plateforme::dossier_donnees());
+        let bloqueur = Rc::new(Bloqueur::default());
+        bloqueur.exclure(reglages.sans_blocage.clone());
+        let pret = listes::deja_pret().is_some_and(|m| bloqueur.charger(&m));
+        let vers = canal.clone();
+        listes::suivre(!pret, move |m| _ = vers.send_event(Evenement::Filtres(m)));
+
+        let mut onglets = Onglets::default();
+        onglets.ouvrir(true);
+        let navigateur = Self {
+            vues: HashMap::new(),
+            interface,
+            contexte,
+            fenetre,
+            onglets,
+            canal,
+            reglages,
+            favoris: Favoris::lire(&plateforme::dossier_donnees()),
+            bloqueur,
+            pages: HashMap::new(),
+            bilan: Bilan::lire(plateforme::dossier_donnees()),
+            historique: Historique::ouvrir(plateforme::dossier_donnees(), maintenant())?,
+            telechargements: Telechargements::nouveau(plateforme::dossier_donnees()),
+            operations: Rc::new(plateforme::Operations::depuis(maintenant() * 1000)),
+            en_sursis: HashMap::new(),
+            volet: None,
+            prevenue: false,
+            plein_ecran: false,
+            quitter: false,
+        };
+        navigateur.placer();
+        Ok(navigateur)
+    }
+
+    /// Le dernier onglet est fermé, ou la croix a été cliquée.
+    pub fn est_fini(&self) -> bool {
+        self.quitter || self.onglets.liste().is_empty()
+    }
+
+    /// Quitter coupe les téléchargements : la première demande les montre, la seconde quitte.
+    pub fn demander_a_quitter(&mut self) {
+        if self.telechargements.nombre_en_cours() == 0 || self.prevenue {
+            self.quitter = true;
+            return;
+        }
+        self.prevenue = true;
+        self.ouvrir_volet(Some(Volet::Telechargements));
+        self.actualiser();
+    }
+
+    fn ouvrir_volet(&mut self, volet: Option<Volet>) {
+        self.volet = volet;
+        self.placer();
+        match volet {
+            None => {
+                self.prevenue = false;
+                self.donner_clavier();
+            }
+            Some(v) => {
+                noter(Some(self.interface.focus()));
+                if v == Volet::Telechargements {
+                    self.montrer_telechargements();
+                }
+            }
+        }
+    }
+
+    fn montrer_telechargements(&self) {
+        if self.volet != Some(Volet::Telechargements) {
+            return;
+        }
+        let liste: Vec<_> = self
+            .telechargements
+            .liste()
+            .into_iter()
+            .map(|t| {
+                json!({
+                    "id": t.id,
+                    "nom": t.chemin.file_name().map(|n| n.to_string_lossy()),
+                    "site": blocage::site(&t.adresse),
+                    "etat": t.etat,
+                    "recus": t.recus,
+                    "total": t.total,
+                    "present": t.chemin.exists(),
+                })
+            })
+            .collect();
+        noter(Some(self.interface.evaluate_script(&format!(
+            "afficherTelechargements({})",
+            json!(liste)
+        ))));
+    }
+
+    /// Une page compte une fois chargée, ou quand elle change d'adresse et de titre sans se recharger.
+    fn noter_visite(&mut self, id: Id) {
+        let Some(o) = self.onglets.trouver(id) else {
+            return;
+        };
+        let page = o.adresse.split('#').next().unwrap_or_default();
+        if o.charge || o.erreur.is_some() || page.is_empty() || o.notee == page {
+            return;
+        }
+        o.notee = page.into();
+        signaler_echec(self.historique.ajouter(&Visite {
+            quand: maintenant(),
+            adresse: page.into(),
+            titre: if o.titre.is_empty() { page } else { &o.titre }.into(),
+        }));
+        if self.volet == Some(Volet::Historique) {
+            noter(Some(self.interface.evaluate_script("chercherVisites()")));
+        }
+    }
+
+    /// Ferme la vue, sauf si elle télécharge encore : elle attend alors, cachée.
+    fn lacher_vue(&mut self, id: Id) {
+        if let Some(vue) = self.vues.remove(&id)
+            && self.telechargements.occupe(id)
+        {
+            noter(Some(vue.set_visible(false)));
+            noter(Some(vue.load_url("about:blank"))); // plus de son ni de travail inutile
+            self.en_sursis.insert(id, vue);
+        }
+    }
+
+    /// Avant de quitter.
+    pub fn enregistrer(&mut self) {
+        signaler_echec(self.bilan.enregistrer());
+    }
+
+    pub fn deplacee(&self) {
+        for vue in self.vues.values().chain([&self.interface]) {
+            signaler_echec(plateforme::fenetre_deplacee(vue));
+        }
+    }
+
+    /// Au retour dans la fenêtre, Windows donne le clavier au cadre : le rendre au site ou à l'adresse.
+    pub fn reprendre_clavier(&self) {
+        if plateforme::clavier_perdu(&self.fenetre) {
+            self.donner_clavier();
+        }
+    }
+
+    pub fn traiter(&mut self, evenement: Evenement) {
+        match evenement {
+            Evenement::Commande(c) => self.commander(c),
+            Evenement::Raccourci(r) => match r {
+                Raccourci::Nouveau => self.commander(Commande::Nouveau),
+                Raccourci::Fermer => self.commander(Commande::Fermer {
+                    id: self.id_actif(),
+                }),
+                Raccourci::Recharger => self.commander(Commande::Recharger),
+                Raccourci::Precedent => self.commander(Commande::Precedent),
+                Raccourci::Suivant => self.commander(Commande::Suivant),
+                Raccourci::Favori => self.commander(Commande::BasculerFavori),
+                Raccourci::Volet(nom) => self.commander(Commande::Volet { nom }),
+                Raccourci::Adresse => return self.viser_adresse(),
+                Raccourci::OngletSuivant | Raccourci::OngletPrecedent => {
+                    self.onglets.tourner(r == Raccourci::OngletSuivant);
+                    self.changer_d_onglet();
+                }
+            },
+            Evenement::Moteur(id, signal) => self.signaler(id, signal),
+            Evenement::Titre(id, titre) => {
+                if let Some(o) = self.onglets.trouver(id) {
+                    o.titre = titre.chars().take(TITRE_MAX).collect();
+                }
+                self.noter_visite(id);
+            }
+            Evenement::Telechargement(onglet, id, suivi) => {
+                let fin = matches!(suivi, Suivi::Fin { .. });
+                signaler_echec(self.telechargements.suivre(onglet, id, suivi, maintenant()));
+                if fin && !self.telechargements.occupe(onglet) {
+                    self.en_sursis.remove(&onglet);
+                }
+                self.montrer_telechargements();
+            }
+            Evenement::Filtres(moteur) => {
+                if !self.bloqueur.charger(&moteur) {
+                    eprintln!("échec : filtres refusés");
+                }
+            }
+            Evenement::Lien(url) => {
+                let id = self.onglets.ouvrir(false);
+                self.aller(id, url);
+            }
+        }
+        self.actualiser();
+    }
+
+    fn commander(&mut self, commande: Commande) {
+        let actif = self.id_actif();
+        let vue = self.vues.get(&actif);
+        match commande {
+            Commande::Pret => {
+                self.montrer_favoris();
+                self.viser_adresse();
+            }
+            Commande::Nouveau => {
+                self.onglets.ouvrir(true);
+                self.changer_d_onglet();
+            }
+            Commande::Fermer { id } => {
+                self.onglets.fermer(id);
+                self.lacher_vue(id);
+                // Le dernier onglet quitte, mais pas en coupant un téléchargement sans le dire.
+                if self.onglets.liste().is_empty() && self.telechargements.nombre_en_cours() > 0 {
+                    self.onglets.ouvrir(true);
+                    self.demander_a_quitter();
+                }
+                self.pages.remove(&id);
+                if id == actif {
+                    self.changer_d_onglet();
+                }
+            }
+            Commande::Activer { id } => {
+                self.onglets.activer(id);
+                self.changer_d_onglet();
+            }
+            Commande::Naviguer { texte } => {
+                if let Some(url) = adresse::resoudre(&texte) {
+                    self.aller(actif, url);
+                }
+            }
+            Commande::Precedent => noter(vue.map(WebView::go_back)),
+            Commande::Suivant => noter(vue.map(WebView::go_forward)),
+            Commande::Recharger => match self.onglets.actif().and_then(|o| o.erreur.clone()) {
+                Some(erreur) => self.aller(actif, erreur.adresse),
+                None => noter(vue.map(WebView::reload)),
+            },
+            Commande::BasculerFavori => {
+                let Some(o) = self.onglets.actif().filter(|o| o.montre_le_site()) else {
+                    return;
+                };
+                let titre = if o.titre.is_empty() {
+                    &o.adresse
+                } else {
+                    &o.titre
+                };
+                signaler_echec(self.favoris.basculer(Favori {
+                    adresse: o.adresse.clone(),
+                    titre: titre.clone(),
+                    icone: o.icone.clone(),
+                }));
+                self.montrer_favoris();
+            }
+            Commande::RetirerFavori { adresse } => {
+                signaler_echec(self.favoris.retirer(&adresse));
+                self.montrer_favoris();
+            }
+            Commande::RenommerFavori { adresse, titre } => {
+                signaler_echec(self.favoris.renommer(&adresse, &titre));
+                self.montrer_favoris();
+            }
+            Commande::OuvrirACote { adresse } => {
+                if adresse::est_web(&adresse) {
+                    let id = self.onglets.ouvrir(false);
+                    self.aller(id, adresse);
+                }
+            }
+            Commande::Volet { nom } => {
+                self.ouvrir_volet(Some(nom).filter(|v| self.volet != Some(*v)))
+            }
+            Commande::FermerVolet => self.ouvrir_volet(None),
+            Commande::ChercherHistorique { texte } => match self.historique.chercher(&texte) {
+                Ok(liste) => noter(Some(
+                    self.interface
+                        .evaluate_script(&format!("afficherHistorique({})", json!(liste))),
+                )),
+                Err(e) => eprintln!("historique : {e}"),
+            },
+            Commande::RetirerVisite { adresse } => {
+                signaler_echec(self.historique.retirer(&adresse));
+                noter(Some(self.interface.evaluate_script("chercherVisites()")));
+            }
+            Commande::EffacerHistorique => {
+                signaler_echec(self.historique.effacer());
+                signaler_echec(plateforme::effacer_historique(&self.interface));
+                noter(Some(self.interface.evaluate_script("chercherVisites()")));
+            }
+            Commande::OuvrirFichier { id } => {
+                if let Some(t) = self.telechargements.trouver(id) {
+                    signaler_echec(plateforme::ouvrir_fichier(&t.chemin));
+                }
+            }
+            Commande::MontrerFichier { id } => {
+                if let Some(t) = self.telechargements.trouver(id) {
+                    signaler_echec(plateforme::montrer_fichier(&t.chemin));
+                }
+            }
+            Commande::AnnulerTelechargement { id } => signaler_echec(self.operations.annuler(id)),
+            Commande::OublierTelechargement { id } => {
+                signaler_echec(self.telechargements.oublier(id));
+                self.montrer_telechargements();
+            }
+            Commande::Imprimer => noter(vue.map(WebView::print)),
+            Commande::BasculerBlocage => {
+                let Some(o) = self.onglets.actif().filter(|o| o.montre_le_site()) else {
+                    return;
+                };
+                let Some(site) = blocage::site(&o.adresse) else {
+                    return;
+                };
+                let actif = self.bloqueur.actif_sur(&o.adresse);
+                let dossier = plateforme::dossier_donnees();
+                signaler_echec(self.reglages.changer(&dossier, |r| {
+                    // Aussi le site parent, s'il a été exclu depuis une autre de ses pages.
+                    r.sans_blocage
+                        .retain(|e| site != *e && !site.ends_with(&format!(".{e}")));
+                    if actif {
+                        r.sans_blocage.push(site);
+                    }
+                }));
+                self.bloqueur.exclure(self.reglages.sans_blocage.clone());
+                noter(vue.map(WebView::reload));
+            }
+            Commande::Disposer { cote } => {
+                let dossier = plateforme::dossier_donnees();
+                signaler_echec(self.reglages.changer(&dossier, |r| r.cote = cote));
+            }
+            Commande::Deplacer => signaler_echec(self.fenetre.drag_window()),
+            Commande::EtirerEnHaut => {
+                signaler_echec(self.fenetre.drag_resize_window(ResizeDirection::North))
+            }
+            Commande::Reduire => self.fenetre.set_minimized(true),
+            Commande::Agrandir => self.fenetre.set_maximized(!self.fenetre.is_maximized()),
+            Commande::Quitter => self.demander_a_quitter(),
+        }
+    }
+
+    fn signaler(&mut self, id: Id, signal: Signal) {
+        let actif = self.id_actif() == id;
+        let Some(o) = self.onglets.trouver(id) else {
+            return;
+        };
+        match signal {
+            Signal::Debut => {
+                o.charge = true;
+                o.erreur = None;
+            }
+            Signal::Adresse {
+                adresse,
+                retour,
+                avance,
+            } => {
+                (o.retour, o.avance) = (retour, avance);
+                if adresse != "about:blank" {
+                    o.situer(adresse);
+                }
+            }
+            Signal::Blocage => {
+                if let Some(page) = self.pages.get(&id) {
+                    page.signale.set(false);
+                    o.bloques = page.bloques.get();
+                    let nouveaux = page.a_compter.take();
+                    let jour = plateforme::aujourd_hui();
+                    signaler_echec(self.bilan.ajouter(nouveaux, &jour));
+                }
+            }
+            Signal::Fin(fin) => {
+                signaler_echec(self.bilan.enregistrer());
+                o.charge = false;
+                match fin {
+                    Fin::Affichee => self.noter_visite(id),
+                    Fin::Erreur(code) => {
+                        o.erreur = Some(Erreur {
+                            code,
+                            adresse: o.adresse.clone(),
+                        })
+                    }
+                    // Un onglet ouvert pour un téléchargement n'a rien à montrer.
+                    Fin::Annulee => {
+                        if self
+                            .vues
+                            .get(&id)
+                            .and_then(|v| v.url().ok())
+                            .is_some_and(|u| u == "about:blank")
+                        {
+                            *o = Onglet {
+                                id,
+                                ..Onglet::default()
+                            };
+                            self.lacher_vue(id);
+                        }
+                    }
+                }
+            }
+            Signal::Icone(png) => {
+                let image = if png.is_empty() {
+                    String::new()
+                } else {
+                    format!("data:image/png;base64,{}", BASE64.encode(png))
+                };
+                o.icone = image.clone();
+                match self.favoris.rafraichir_icone(&o.adresse, &image) {
+                    Ok(true) => self.montrer_favoris(),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("favoris : {e}"),
+                }
+                noter(Some(self.interface.evaluate_script(&format!(
+                    "iconeDuSite({id}, {})",
+                    json!(image)
+                ))));
+            }
+            Signal::Plantage => {
+                o.charge = false;
+                o.erreur = Some(Erreur {
+                    code: "plantage",
+                    adresse: o.adresse.clone(),
+                });
+            }
+            Signal::PleinEcran(plein) => {
+                if actif && plein != self.plein_ecran {
+                    self.plein_ecran = plein;
+                    self.fenetre
+                        .set_fullscreen(plein.then_some(Fullscreen::Borderless(None)));
+                }
+            }
+        }
+    }
+
+    fn aller(&mut self, id: Id, url: String) {
+        let Some(o) = self.onglets.trouver(id) else {
+            return;
+        };
+        o.situer(url.clone());
+        o.erreur = None;
+        o.charge = true;
+        let ouverte = match self.vues.get(&id) {
+            Some(vue) => vue.load_url(&url).map_err(Into::into),
+            None => self.ouvrir_vue(id, &url),
+        };
+        if let Err(e) = ouverte {
+            eprintln!("onglet {id} : {e}");
+            if let Some(o) = self.onglets.trouver(id) {
+                o.charge = false;
+                o.erreur = Some(Erreur {
+                    code: "plantage",
+                    adresse: url,
+                });
+            }
+        }
+        if id == self.id_actif() {
+            if self.volet.is_some() && self.largeur_du_site() < SITE_MIN {
+                self.volet = None; // il cacherait la page demandée
+            }
+            self.placer();
+            noter(self.vues.get(&id).map(WebView::focus));
+        }
+    }
+
+    /// Une vue de site : aucun canal vers nos commandes, aucun protocole à nous.
+    fn ouvrir_vue(&mut self, id: Id, url: &str) -> Resultat<()> {
+        let (titre, lien, moteur, touches) = (
+            self.canal.clone(),
+            self.canal.clone(),
+            self.canal.clone(),
+            self.canal.clone(),
+        );
+        let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte))
+            .with_visible(false)
+            .with_focused(false)
+            .with_devtools(true)
+            .with_document_title_changed_handler(move |t| {
+                _ = titre.send_event(Evenement::Titre(id, t))
+            })
+            .with_new_window_req_handler(move |url, details| {
+                // Une fenêtre avec une taille est en général une connexion (« Se connecter avec… ») :
+                // elle doit pouvoir répondre à sa page, ce qu'un onglet à part ne permet pas.
+                if details.size.is_some() && (adresse::est_web(&url) || url == "about:blank") {
+                    return NewWindowResponse::Allow;
+                }
+                if adresse::est_web(&url) {
+                    let _ = lien.send_event(Evenement::Lien(url));
+                }
+                NewWindowResponse::Deny
+            })
+            .build_as_child(&self.fenetre)?;
+        plateforme::brancher_onglet(&vue, move |s| {
+            _ = moteur.send_event(Evenement::Moteur(id, s))
+        })?;
+        let page = Rc::new(Page::default());
+        let vers = self.canal.clone();
+        plateforme::brancher_blocage(&vue, self.bloqueur.clone(), page.clone(), move || {
+            _ = vers.send_event(Evenement::Moteur(id, Signal::Blocage))
+        })?;
+        self.pages.insert(id, page);
+        let vers = self.canal.clone();
+        plateforme::brancher_telechargements(&vue, self.operations.clone(), move |n, suivi| {
+            _ = vers.send_event(Evenement::Telechargement(id, n, suivi))
+        })?;
+        plateforme::brancher_raccourcis(
+            &vue,
+            Box::new(move |r| _ = touches.send_event(Evenement::Raccourci(r))),
+        )?;
+        // Après les branchements, pour ne manquer aucun signal.
+        vue.load_url(url)?;
+        self.vues.insert(id, vue);
+        Ok(())
+    }
+
+    pub fn actualiser(&self) {
+        self.placer();
+        let Some(actif) = self.onglets.actif() else {
+            return;
+        };
+        let titre = if actif.titre.is_empty() {
+            &actif.adresse
+        } else {
+            &actif.titre
+        };
+        self.fenetre.set_title(&match titre.as_str() {
+            "" => "Hivora Browser".to_string(),
+            t => format!("{t} — Hivora Browser"),
+        });
+        // Du JSON est aussi du JavaScript valide : rien ne peut sortir de la valeur.
+        let etat = json!({
+            "onglets": self.onglets.liste(),
+            "actif": actif.id,
+            "cote": self.reglages.cote,
+            "volet": self.volet,
+            "enCours": self.telechargements.nombre_en_cours(),
+            "prevenue": self.prevenue,
+            // Rien tant que les listes ne sont pas arrivées.
+            "blocage": self.bloqueur.pret().then(|| self.bloqueur.actif_sur(&actif.adresse)),
+            "bloquesAujourdhui": self.bilan.bloques(&plateforme::aujourd_hui()),
+            "agrandie": self.fenetre.is_maximized(),
+        });
+        noter(Some(
+            self.interface.evaluate_script(&format!("afficher({etat})")),
+        ));
+    }
+
+    /// À part de l'état : la liste contient des images et change rarement.
+    fn montrer_favoris(&self) {
+        noter(Some(self.interface.evaluate_script(&format!(
+            "afficherFavoris({})",
+            json!(self.favoris.liste())
+        ))));
+    }
+
+    /// Quand un volet est ouvert.
+    fn largeur_du_site(&self) -> f64 {
+        let fenetre: TailleFenetre<f64> = self
+            .fenetre
+            .inner_size()
+            .to_logical(self.fenetre.scale_factor());
+        let colonne = if self.reglages.cote { COLONNE } else { 0.0 };
+        fenetre.width - colonne - VOLET
+    }
+
+    /// Place l'interface et montre la vue de l'onglet actif par-dessus.
+    fn placer(&self) {
+        let Some(actif) = self.onglets.actif() else {
+            return;
+        };
+        let taille: TailleFenetre<f64> = self
+            .fenetre
+            .inner_size()
+            .to_logical(self.fenetre.scale_factor());
+        if taille.width < 1.0 || taille.height < 1.0 {
+            return; // réduite
+        }
+        let volet = self.volet.is_some() && !self.plein_ecran;
+        let site = self
+            .vues
+            .get(&actif.id)
+            .filter(|_| actif.montre_le_site())
+            .filter(|_| !volet || self.largeur_du_site() >= SITE_MIN);
+        let zone = |x: f64, y: f64| Rect {
+            position: LogicalPosition::new(x, y).into(),
+            size: LogicalSize::new((taille.width - x).max(1.0), (taille.height - y).max(1.0))
+                .into(),
+        };
+        let (x, y) = match (self.plein_ecran, self.reglages.cote) {
+            (true, _) => (0.0, 0.0),
+            (false, true) => (COLONNE, BANDE),
+            (false, false) => (0.0, HAUT),
+        };
+        noter(Some(self.interface.set_bounds(zone(0.0, 0.0))));
+        if let Some(vue) = site {
+            let mut place = zone(x, y);
+            if volet {
+                // Le volet est contre la colonne, ou à droite si les onglets sont en haut.
+                let x = if self.reglages.cote { x + VOLET } else { x };
+                place = Rect {
+                    position: LogicalPosition::new(x, y).into(),
+                    size: LogicalSize::new(self.largeur_du_site(), (taille.height - y).max(1.0))
+                        .into(),
+                };
+            }
+            noter(Some(vue.set_bounds(place)));
+            signaler_echec(plateforme::mettre_devant(vue));
+            noter(Some(vue.set_visible(true)));
+        }
+        for (id, vue) in &self.vues {
+            if site.is_none() || *id != actif.id {
+                noter(Some(vue.set_visible(false)));
+            }
+        }
+    }
+
+    /// L'onglet actif vient de changer : le clavier va au site, ou à l'adresse s'il n'y en a pas.
+    fn changer_d_onglet(&mut self) {
+        if std::mem::take(&mut self.plein_ecran) {
+            self.fenetre.set_fullscreen(None);
+        }
+        self.placer();
+        self.donner_clavier();
+    }
+
+    fn donner_clavier(&self) {
+        match self
+            .onglets
+            .actif()
+            .filter(|o| o.montre_le_site())
+            .and_then(|o| self.vues.get(&o.id))
+        {
+            Some(vue) => noter(Some(vue.focus())),
+            None => self.viser_adresse(),
+        }
+    }
+
+    fn viser_adresse(&self) {
+        noter(Some(self.interface.focus()));
+        noter(Some(self.interface.evaluate_script("viserAdresse()")));
+    }
+
+    fn id_actif(&self) -> Id {
+        self.onglets.actif().map_or(0, |o| o.id)
+    }
+}
+
+/// En secondes depuis 1970.
+fn maintenant() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Une action refusée par le moteur ou le système ne doit pas fermer le navigateur.
+fn signaler_echec<E: std::fmt::Display>(resultat: Result<(), E>) {
+    if let Err(e) = resultat {
+        eprintln!("échec : {e}");
+    }
+}
+
+fn noter(resultat: Option<wry::Result<()>>) {
+    signaler_echec(resultat.unwrap_or(Ok(())));
+}
+
+fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    macro_rules! fichier {
+        ($genre:literal, $chemin:literal) => {
+            (
+                200,
+                $genre,
+                include_bytes!(concat!("../ui/", $chemin)).as_slice(),
+            )
+        };
+    }
+    let (etat, genre, corps) = match demande.uri().path() {
+        "/" => fichier!("text/html; charset=utf-8", "index.html"),
+        "/style.css" => fichier!("text/css; charset=utf-8", "style.css"),
+        "/textes.js" => fichier!("text/javascript; charset=utf-8", "textes.js"),
+        "/app.js" => fichier!("text/javascript; charset=utf-8", "app.js"),
+        "/logo.svg" => fichier!("image/svg+xml", "logo.svg"),
+        "/outfit.woff2" => fichier!("font/woff2", "polices/outfit-latin-wght-normal.woff2"),
+        "/mono.woff2" => fichier!(
+            "font/woff2",
+            "polices/jetbrains-mono-latin-wght-normal.woff2"
+        ),
+        _ => (404, "text/plain", b"".as_slice()),
+    };
+    Response::builder()
+        .status(etat)
+        .header("Content-Type", genre)
+        .header(
+            "Content-Security-Policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
+        )
+        .body(Cow::Borrowed(corps))
+        .expect("réponse fixe valide")
+}

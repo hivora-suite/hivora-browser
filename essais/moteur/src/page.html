@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8"><title>Essai du moteur</title>
+<style>body{font:15px system-ui;margin:24px;background:#f1efeb;color:#1f1a16}pre{white-space:pre-wrap}</style>
+<h1>Essai du moteur</h1><pre id="r">Tests en cours…</pre>
+<script>
+const lignes = [];
+const note = (nom, valeur) => lignes.push(nom + " : " + valeur);
+const limite = (p) => Promise.race([p, new Promise((_, non) => setTimeout(() => non(new Error("sans réponse")), 6000))]);
+
+const HEVC = 'video/mp4; codecs="hvc1.2.4.L153.B0"';
+const FORMATS = {
+  "H.264": 'video/mp4; codecs="avc1.640034"',
+  "HEVC": HEVC,
+  "VP9": 'video/webm; codecs="vp09.00.51.08"',
+  "AV1": 'video/mp4; codecs="av01.0.13M.08"',
+};
+const PROTECTIONS = [
+  ["com.microsoft.playready.recommendation.3000", ["", "3000"]],
+  ["com.microsoft.playready.hardware", [""]],
+  ["com.microsoft.playready.recommendation", ["3000", "2000", "150", ""]],
+  ["com.microsoft.playready", [""]],
+  ["com.widevine.alpha", ["HW_SECURE_ALL", "SW_SECURE_DECODE", "SW_SECURE_CRYPTO"]],
+  ["com.apple.fps", [""]],
+];
+
+async function acces(systeme, robustness, contentType) {
+  const a = await limite(navigator.requestMediaKeySystemAccess(systeme, [{
+    initDataTypes: ["cenc", "sinf", "skd"],
+    videoCapabilities: [{ contentType, robustness }],
+  }]));
+  return a;
+}
+
+(async () => {
+  note("navigateur", navigator.userAgent);
+  note("origine sûre", isSecureContext);
+  note("écran", Math.round(screen.width * devicePixelRatio) + "x" + Math.round(screen.height * devicePixelRatio)
+    + ", HDR " + matchMedia("(dynamic-range: high)").matches);
+  for (const [nom, contentType] of Object.entries(FORMATS)) {
+    try {
+      const i = await limite(navigator.mediaCapabilities.decodingInfo({
+        type: "media-source",
+        video: { contentType, width: 3840, height: 2160, bitrate: 25e6, framerate: 60 },
+      }));
+      note("4K 60 " + nom, `lisible ${i.supported}, fluide ${i.smooth}, matériel ${i.powerEfficient}`);
+    } catch (e) { note("4K 60 " + nom, "erreur " + e.message); }
+  }
+  for (const [systeme, niveaux] of PROTECTIONS) {
+    for (const niveau of niveaux) {
+      for (const [nom, type] of [["HEVC", HEVC], ["H.264", FORMATS["H.264"]]]) {
+        const titre = `${systeme} [${niveau || "sans niveau"}] ${nom}`;
+        try {
+          const a = await acces(systeme, niveau, type);
+          let hdcp = "";
+          try {
+            const cles = await limite(a.createMediaKeys());
+            hdcp = ", HDCP 2.2 " + await limite(cles.getStatusForPolicy({ minHdcpVersion: "2.2" }));
+          } catch (e) { hdcp = ", clés : " + e.message; }
+          note(titre, "OUI" + hdcp);
+        } catch (e) { note(titre, "non (" + (e.name === "Error" ? e.message : e.name) + ")"); }
+      }
+    }
+  }
+  const texte = lignes.join("\n");
+  document.getElementById("r").textContent = texte;
+  window.ipc?.postMessage(texte);
+})();
+</script></html>

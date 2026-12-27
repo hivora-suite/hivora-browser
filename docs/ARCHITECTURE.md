@@ -1,0 +1,83 @@
+# Architecture
+
+État : étapes 1 à 3 faites. Les fichiers des étapes 4 et 5 sont prévus, pas écrits.
+
+## Principe
+
+Une fenêtre contient plusieurs vues web séparées :
+- **la barre** : notre interface (onglets, adresse), en HTML, CSS et JS simples, sans framework ni étape de build ;
+- **une vue par onglet** : le site, sans aucun accès à nos commandes.
+
+L'interface occupe toute la fenêtre et le site est posé par-dessus. L'accueil et les erreurs sont dessinés par l'interface : aucune page à nous n'est chargée dans un onglet.
+
+La fenêtre n'a pas de barre de titre : l'interface la remplace (déplacer, agrandir, fermer). Sous Windows, le reste du cadre est conservé (`plateforme/windows.rs`, `retirer_titre`).
+
+Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
+
+## Fichiers prévus
+
+| Où | Rôle | Étape |
+|---|---|---|
+| `src/main.rs` | Démarrage, boucle d'événements | 1 |
+| `src/fenetre.rs` | Fenêtre, position des vues, création et fermeture des onglets | 1 |
+| `src/onglets.rs` | Liste des onglets et onglet actif ; logique pure, testée | 1 |
+| `src/adresse.rs` | Texte saisi → adresse ou recherche ; logique pure, testée | 1 |
+| `src/commandes.rs` | Actions acceptées de la barre | 1 |
+| `src/plateforme/` | Tout ce qui est propre à un système : `windows.rs`, plus tard `mac.rs` | 1 |
+| `src/reglages.rs` | Réglages, dans `reglages.json` (onglets en haut ou sur le côté) | 1 |
+| `build.rs`, `assets/hivora.ico` | Icône du programme, tirée de `ui/logo.svg` | 1 |
+| `ui/` | Barre, page d'accueil, page d'erreur, textes fr/en | 1 |
+| `src/favoris.rs` | Favoris, dans `favoris.json` | 2 |
+| `src/historique.rs` | Historique, dans `historique.jsonl` : 90 jours, 20 000 visites au plus | 2 |
+| `src/telechargements.rs` | Téléchargements en cours et passés, dans `telechargements.json` | 2 |
+| `src/fichiers.rs` | Écriture sûre des petits fichiers | 2 |
+| `src/blocage.rs` | Bloqueur : décide, et donne ce qu'il faut cacher | 3 |
+| `src/listes.rs` | Listes de filtres : téléchargement et préparation, en arrière-plan | 3 |
+| `src/bilan.rs` | Nombre de blocages du jour | 3 |
+| `src/espaces.rs` | Espaces séparés | 4 |
+| `src/veille.rs` | Mise en veille des onglets | 5 |
+
+## Règles
+
+1. **Un site ne peut jamais lancer une commande.** Seule la barre a un canal vers Rust, et son adresse est vérifiée à chaque message. Les vues des sites n'ont pas de canal.
+2. **Un site ne peut pas ouvrir nos pages internes**, ni une adresse `file:` ou `javascript:` par la barre.
+3. **SmartScreen reste actif** (protection contre le phishing). `wry` le coupe par défaut : il faut le remettre. Réglage pour le désactiver plus tard.
+4. **Aucune télémétrie.** Toute connexion faite par le navigateur lui-même est listée dans ce fichier. Aujourd'hui, une seule : les listes de filtres (`easylist.to` et `easylist-downloads.adblockplus.org`), au premier lancement puis une fois par jour. Leurs serveurs voient l'adresse IP, jamais les sites visités.
+5. **Autorisations** (caméra, micro, position) : demandées à l'utilisateur, jamais accordées d'office.
+6. Le code hors de `plateforme/` compile sans appel propre à Windows.
+
+## Comment chaque fonction marchera
+
+| Fonction | Windows (WebView2) | Mac (WebKit) |
+|---|---|---|
+| Bloqueur de pub | Fait : chaque requête passe par `brancher_blocage` et le moteur `adblock` de Brave (MPL-2.0) ; emplacements cachés par une feuille de style ajoutée à la page | Listes converties en règles WebKit : travail à part, `wry` ne le fait pas |
+| Espaces séparés | Un profil par espace (`with_profile_name`) | Un stockage par espace (`with_data_store_identifier`, macOS 14 ou plus) |
+| Veille | Suspension (`TrySuspend`), puis fermeture et rechargement au retour | Fermeture et rechargement au retour |
+
+La veille épargne les onglets qui jouent du son ou contiennent un formulaire commencé.
+
+## Bloqueur : ce qu'il ne fait pas
+
+- Pubs dans les vidéos (YouTube) : elles viennent des mêmes serveurs que les vidéos.
+- Emplacements ajoutés par la page longtemps après son chargement ; règles avancées des listes (scripts, sélecteurs procéduraux).
+- Fenêtres de connexion : jamais filtrées.
+
+Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA) : elles viennent de leurs auteurs.
+
+## Vérifier
+
+- `cargo test -- --ignored` : le vrai téléchargement des listes.
+
+- `cargo test` : logique et règles de sécurité.
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 25 s).
+
+## Données
+
+- Windows : `%LOCALAPPDATA%\Hivora Browser`. Jamais dans le kDrive.
+- `favoris.json` porte un numéro de version ; chaque changement de format a sa migration et son test. Un fichier abîmé est mis de côté, jamais effacé ; celui d'une version plus récente n'est pas touché.
+- L'historique ajoute une ligne par visite, sans réécrire le fichier. SQLite seulement si ce volume devient lent.
+- « Tout effacer » vide aussi l'historique du moteur, pas les cookies.
+
+## Téléchargements
+
+Le moteur les fait et garde sa bulle, qui porte ses avertissements de sécurité ; nous les suivons. Fermer la vue d'un onglet couperait les siens : elle attend cachée (`en_sursis`).

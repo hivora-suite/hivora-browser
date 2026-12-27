@@ -1,0 +1,928 @@
+//! Windows : WebView2.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
+use tao::window::{Icon, Window, WindowBuilder};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{
+    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
+    ClearBrowsingDataCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    ContentLoadingEventHandler, DOMContentLoadedEventHandler, DownloadStartingEventHandler,
+    ExecuteScriptCompletedHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
+    HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    ProcessFailedEventHandler, SourceChangedEventHandler, StateChangedEventHandler,
+    WebResourceRequestedEventHandler, take_pwstr,
+};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Networking::WinHttp::*;
+use windows::Win32::System::Com::IStream;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetWindowLongW, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
+    SM_CYSIZEFRAME, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetWindowPos, WM_NCCALCSIZE, WS_THICKFRAME,
+};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+
+use super::{Fin, Signal, SurRaccourci};
+use crate::blocage::{Bloqueur, Page};
+use crate::commandes::{Raccourci, Volet};
+use crate::listes::Reponse;
+use crate::telechargements::{Etat, Suivi};
+
+/// Page de l'interface, servie par nous sous le protocole `hivora`.
+pub const INTERFACE: &str = "http://hivora.localhost/";
+
+pub fn dossier_donnees() -> PathBuf {
+    // Les essais ont leur propre dossier.
+    if cfg!(debug_assertions)
+        && let Some(dossier) = std::env::var_os("HIVORA_DONNEES")
+    {
+        return dossier.into();
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("Hivora Browser")
+}
+
+/// Réglages communs à toutes les vues : elles partagent le même moteur, qui les veut identiques.
+/// Sans cette ligne, `wry` coupe SmartScreen.
+pub fn regler(vue: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    vue.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
+}
+
+/// L'icône du programme, ajoutée par `build.rs`.
+pub fn habiller(fenetre: WindowBuilder) -> WindowBuilder {
+    let icone = Icon::from_resource(1, None).ok();
+    fenetre
+        .with_window_icon(icone.clone())
+        .with_taskbar_icon(icone)
+}
+
+fn poignee(fenetre: &Window) -> HWND {
+    HWND(fenetre.hwnd() as _)
+}
+
+/// Retire la barre de titre et garde le reste du cadre de Windows : ombre, coins, bords à étirer,
+/// ancrage sur les côtés de l'écran.
+pub fn retirer_titre(fenetre: &Window) -> Result<()> {
+    let fenetre = poignee(fenetre);
+    // SAFETY: la fenêtre est vivante et appartient à ce fil ; `sans_titre` ne garde aucun pointeur.
+    unsafe {
+        SetWindowSubclass(fenetre, Some(sans_titre), 1, 0).ok()?;
+        let seulement_le_cadre =
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        SetWindowPos(fenetre, None, 0, 0, 0, 0, seulement_le_cadre)
+    }
+}
+
+unsafe extern "system" fn sans_titre(
+    f: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: appelée par Windows ; pour ce message avec `w` non nul, `l` désigne un `NCCALCSIZE_PARAMS`.
+    unsafe {
+        if message != WM_NCCALCSIZE || w.0 == 0 {
+            return DefSubclassProc(f, message, w, l);
+        }
+        let zone = l.0 as *mut NCCALCSIZE_PARAMS;
+        let haut = (*zone).rgrc[0].top;
+        let reponse = DefSubclassProc(f, message, w, l);
+        // Agrandie, la fenêtre dépasse de l'écran de l'épaisseur de son cadre.
+        let cadre = GetWindowLongW(f, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
+        let depasse = if cadre && IsZoomed(f).as_bool() {
+            let ppp = GetDpiForWindow(f);
+            GetSystemMetricsForDpi(SM_CYSIZEFRAME, ppp)
+                + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, ppp)
+        } else {
+            0
+        };
+        (*zone).rgrc[0].top = haut + depasse;
+        reponse
+    }
+}
+
+/// Le site passe devant l'interface, qui occupe toute la fenêtre.
+pub fn mettre_devant(vue: &WebView) -> Result<()> {
+    let mut cadre = HWND::default();
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.controller().ParentWindow(&mut cadre)?;
+        SetWindowPos(
+            cadre,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    }
+}
+
+/// Le moteur doit le savoir pour ouvrir ses listes et menus au bon endroit.
+pub fn fenetre_deplacee(vue: &WebView) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe { vue.controller().NotifyParentWindowPositionChanged() }
+}
+
+/// Le clavier est sur la fenêtre elle-même : ni l'interface ni un site ne reçoit les touches.
+pub fn clavier_perdu(fenetre: &Window) -> bool {
+    // SAFETY: simple lecture.
+    unsafe { GetFocus() == poignee(fenetre) }
+}
+
+pub fn brancher_raccourcis(vue: &WebView, envoyer: SurRaccourci) -> Result<()> {
+    let gestion = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut genre = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        let mut touche = 0;
+        // SAFETY: `args` est valide pendant l'appel.
+        unsafe {
+            args.KeyEventKind(&mut genre)?;
+            args.VirtualKey(&mut touche)?;
+        }
+        if genre != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+            && genre != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+        {
+            return Ok(());
+        }
+        // SAFETY: lecture de l'état du clavier, sans condition.
+        let enfoncee = |t: u16| unsafe { GetKeyState(t.into()) } < 0;
+        if let Some(r) = raccourci(
+            touche,
+            enfoncee(VK_CONTROL.0),
+            enfoncee(VK_SHIFT.0),
+            enfoncee(VK_MENU.0),
+        ) {
+            // SAFETY: comme plus haut.
+            unsafe { args.SetHandled(true)? };
+            envoyer(r);
+        }
+        Ok(())
+    }));
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.controller()
+            .add_AcceleratorKeyPressed(&gestion, &mut Default::default())
+    }
+}
+
+fn raccourci(touche: u32, ctrl: bool, maj: bool, alt: bool) -> Option<Raccourci> {
+    const TAB: u32 = 0x09;
+    const GAUCHE: u32 = 0x25;
+    const DROITE: u32 = 0x27;
+    const F5: u32 = 0x74;
+    let lettre = char::from_u32(touche).unwrap_or('\0');
+    match (ctrl, alt, maj) {
+        (true, false, _) if touche == TAB => Some(if maj {
+            Raccourci::OngletPrecedent
+        } else {
+            Raccourci::OngletSuivant
+        }),
+        // Ctrl et Alt ensemble, c'est AltGr : du texte.
+        (true, false, false) => match lettre {
+            'T' => Some(Raccourci::Nouveau),
+            'W' => Some(Raccourci::Fermer),
+            'L' => Some(Raccourci::Adresse),
+            'R' => Some(Raccourci::Recharger),
+            'D' => Some(Raccourci::Favori),
+            'H' => Some(Raccourci::Volet(Volet::Historique)),
+            'J' => Some(Raccourci::Volet(Volet::Telechargements)),
+            _ => None,
+        },
+        (false, true, false) if touche == GAUCHE => Some(Raccourci::Precedent),
+        (false, true, false) if touche == DROITE => Some(Raccourci::Suivant),
+        (false, false, false) if touche == F5 => Some(Raccourci::Recharger),
+        _ => None,
+    }
+}
+
+pub fn brancher_onglet(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static) -> Result<()> {
+    let page = vue.webview();
+    let jeton = &mut Default::default();
+    // SAFETY: la vue est vivante et appartient à ce fil ; les arguments sont valides pendant chaque appel.
+    unsafe {
+        let e = envoyer.clone();
+        page.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                e(Signal::Debut);
+                Ok(())
+            })),
+            jeton,
+        )?;
+
+        let e = envoyer.clone();
+        page.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |page, args| {
+                let (Some(page), Some(args)) = (page, args) else {
+                    return Ok(());
+                };
+                let mut reussie = BOOL::default();
+                let mut etat = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                let mut http = 0;
+                args.IsSuccess(&mut reussie)?;
+                args.WebErrorStatus(&mut etat)?;
+                if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                    args.HttpStatusCode(&mut http)?;
+                }
+                match fin(reussie.as_bool(), etat, http) {
+                    Some(fin) => e(Signal::Fin(fin)),
+                    // Connexion refusée ou avertissement de SmartScreen : le moteur donne le même état.
+                    // Sa page les distingue, et un avertissement doit rester affiché.
+                    None => {
+                        let e = e.clone();
+                        page.ExecuteScript(
+                            w!("!!document.getElementById('main-frame-error')"),
+                            &ExecuteScriptCompletedHandler::create(Box::new(move |_, reseau| {
+                                e(Signal::Fin(if reseau == "true" {
+                                    Fin::Erreur("connexion")
+                                } else {
+                                    Fin::Affichee
+                                }));
+                                Ok(())
+                            })),
+                        )?;
+                    }
+                }
+                Ok(())
+            })),
+            jeton,
+        )?;
+
+        let e = envoyer.clone();
+        page.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |page, _| {
+                page.map_or(Ok(()), |p| adresse(&p).map(&e))
+            })),
+            jeton,
+        )?;
+        let e = envoyer.clone();
+        page.add_HistoryChanged(
+            &HistoryChangedEventHandler::create(Box::new(move |page, _| {
+                page.map_or(Ok(()), |p| adresse(&p).map(&e))
+            })),
+            jeton,
+        )?;
+
+        let e = envoyer.clone();
+        page.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |page, _| {
+                let Some(page) = page else { return Ok(()) };
+                let mut plein = BOOL::default();
+                page.ContainsFullScreenElement(&mut plein)?;
+                e(Signal::PleinEcran(plein.as_bool()));
+                Ok(())
+            })),
+            jeton,
+        )?;
+
+        if let Ok(page) = page.cast::<ICoreWebView2_15>() {
+            let e = envoyer.clone();
+            page.add_FaviconChanged(
+                &FaviconChangedEventHandler::create(Box::new(move |page, _| {
+                    let Some(page) = page else { return Ok(()) };
+                    let page = page.cast::<ICoreWebView2_15>()?;
+                    let mut lien = PWSTR::null();
+                    page.FaviconUri(&mut lien)?;
+                    if take_pwstr(lien).is_empty() {
+                        e(Signal::Icone(Vec::new())); // sinon le moteur donne son globe
+                        return Ok(());
+                    }
+                    let e = e.clone();
+                    page.GetFavicon(
+                        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                        &GetFaviconCompletedHandler::create(Box::new(move |_, flux| {
+                            e(Signal::Icone(flux.map(|f| lire(&f)).unwrap_or_default()));
+                            Ok(())
+                        })),
+                    )
+                })),
+                jeton,
+            )?;
+        }
+
+        page.add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut genre = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                args.ProcessFailedKind(&mut genre)?;
+                if genre == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    envoyer(Signal::Plantage);
+                }
+                Ok(())
+            })),
+            jeton,
+        )
+    }
+}
+
+/// Le bloqueur : chaque requête du site, de ses cadres et de ses tâches de fond passe par ici.
+/// Rien n'est ouvert au site : c'est nous qui interrogeons la page.
+pub fn brancher_blocage(
+    vue: &WebView,
+    bloqueur: Rc<Bloqueur>,
+    page: Rc<Page>,
+    signaler: impl Fn() + Clone + 'static,
+) -> Result<()> {
+    let site = vue.webview();
+    let moteur = vue.environment();
+    let jeton = &mut Default::default();
+    let prevenir = {
+        let page = page.clone();
+        move || {
+            if !page.signale.replace(true) {
+                signaler();
+            }
+        }
+    };
+    // SAFETY: la vue est vivante et appartient à ce fil ; les arguments sont valides pendant chaque appel.
+    unsafe {
+        let (p, prevenir_debut) = (page.clone(), prevenir.clone());
+        site.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut adresse = PWSTR::null();
+                args.Uri(&mut adresse)?;
+                *p.adresse.borrow_mut() = take_pwstr(adresse);
+                p.bloques.set(0);
+                prevenir_debut();
+                Ok(())
+            })),
+            jeton,
+        )?;
+        // Une navigation abandonnée (téléchargement) laisse la page d'avant ; une page peut aussi changer
+        // d'adresse sans se recharger.
+        let p = page.clone();
+        site.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |site, _| {
+                site.map_or(Ok(()), |s| relire_adresse(&s, &p))
+            })),
+            jeton,
+        )?;
+        let p = page.clone();
+        site.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |site, _| {
+                site.map_or(Ok(()), |s| relire_adresse(&s, &p))
+            })),
+            jeton,
+        )?;
+
+        match site.cast::<ICoreWebView2_22>() {
+            Ok(site) => site.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                w!("*"),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+            )?,
+            // Vieux moteur : sans les tâches de fond.
+            Err(_) => {
+                site.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?
+            }
+        }
+        let (b, p) = (bloqueur.clone(), page.clone());
+        site.add_WebResourceRequested(
+            &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let demande = args.Request()?;
+                let mut texte = PWSTR::null();
+                demande.Uri(&mut texte)?;
+                let url = take_pwstr(texte);
+                let mut contexte = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+                args.ResourceContext(&mut contexte)?;
+                let document = contexte == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
+                let adresse = p.adresse.borrow();
+                // La page demandée par la personne n'est jamais bloquée.
+                if document && url == *adresse {
+                    return Ok(());
+                }
+                let mut texte = PWSTR::null();
+                let source = match demande.Headers()?.GetHeader(w!("Referer"), &mut texte) {
+                    Ok(()) => take_pwstr(texte),
+                    Err(_) => adresse.clone(),
+                };
+                if b.bloque(&adresse, &source, &url, genre(contexte)) {
+                    // Un cadre refusé montrerait une page d'erreur : il est vide à la place.
+                    let etat = if document { 200 } else { 403 };
+                    args.SetResponse(&moteur.CreateWebResourceResponse(
+                        None,
+                        etat,
+                        w!("Bloque"),
+                        w!(""),
+                    )?)?;
+                    p.bloques.set(p.bloques.get() + 1);
+                    p.a_compter.set(p.a_compter.get() + 1);
+                    prevenir();
+                }
+                Ok(())
+            })),
+            jeton,
+        )?;
+
+        let (b, p) = (bloqueur.clone(), page.clone());
+        site.add_ContentLoading(
+            &ContentLoadingEventHandler::create(Box::new(move |site, _| {
+                site.map_or(Ok(()), |s| cacher(&s, &b.a_cacher(&p.adresse.borrow())))
+            })),
+            jeton,
+        )?;
+        // Les emplacements généraux : à l'arrivée du texte, puis une fois tout chargé.
+        let (b, p) = (bloqueur.clone(), page.clone());
+        site.cast::<ICoreWebView2_2>()?.add_DOMContentLoaded(
+            &DOMContentLoadedEventHandler::create(Box::new(move |site, _| {
+                site.map_or(Ok(()), |s| cacher_le_general(&s, &b, &p))
+            })),
+            jeton,
+        )?;
+        site.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |site, _| {
+                site.map_or(Ok(()), |s| cacher_le_general(&s, &bloqueur, &page))
+            })),
+            jeton,
+        )
+    }
+}
+
+fn relire_adresse(site: &ICoreWebView2, page: &Page) -> Result<()> {
+    let mut texte = PWSTR::null();
+    // SAFETY: `site` est vivant ; `take_pwstr` libère le texte.
+    let adresse = unsafe {
+        site.Source(&mut texte)?;
+        take_pwstr(texte)
+    };
+    *page.adresse.borrow_mut() = adresse;
+    Ok(())
+}
+
+/// Le genre de requête, dans les mots des listes de filtres.
+fn genre(contexte: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {
+    match contexte {
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "subdocument",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xmlhttprequest",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+        _ => "other",
+    }
+}
+
+/// Une feuille ajoutée ainsi marche même sur les sites qui interdisent les styles d'ailleurs.
+fn cacher(site: &ICoreWebView2, css: &str) -> Result<()> {
+    if css.is_empty() {
+        return Ok(());
+    }
+    let script = format!(
+        "(()=>{{const s=new CSSStyleSheet();s.replaceSync({});document.adoptedStyleSheets=[...document.adoptedStyleSheets,s]}})()",
+        serde_json::Value::from(css)
+    );
+    // SAFETY: `site` est vivant et le texte vit pendant l'appel.
+    unsafe { site.ExecuteScript(&HSTRING::from(script), None) }
+}
+
+fn cacher_le_general(site: &ICoreWebView2, bloqueur: &Rc<Bloqueur>, page: &Rc<Page>) -> Result<()> {
+    if !bloqueur.pret() || !bloqueur.actif_sur(&page.adresse.borrow()) {
+        return Ok(());
+    }
+    let (b, p, s) = (bloqueur.clone(), page.clone(), site.clone());
+    // SAFETY: `site` est vivant et appartient à ce fil.
+    unsafe {
+        site.ExecuteScript(
+            w!(
+                "(()=>{const c=new Set,i=new Set;for(const e of document.querySelectorAll('[class],[id]')){for(const x of e.classList)c.add(x);const n=e.getAttribute('id');if(n)i.add(n);if(c.size+i.size>20000)break}return[[...c],[...i]]})()"
+            ),
+            &ExecuteScriptCompletedHandler::create(Box::new(move |_, vus| {
+                // Vient de la page : au pire, de mauvais noms qui ne correspondent à aucune règle.
+                let Ok((classes, ids)) = serde_json::from_str::<(Vec<String>, Vec<String>)>(&vus)
+                else {
+                    return Ok(());
+                };
+                cacher(&s, &b.a_cacher_parmi(&p.adresse.borrow(), &classes, &ids))
+            })),
+        )
+    }
+}
+
+/// Les téléchargements en cours, pour pouvoir les annuler.
+#[derive(Default)]
+pub struct Operations {
+    dernier: Cell<u64>,
+    ouvertes: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>>,
+}
+
+impl Operations {
+    /// `depart` : plus grand que tous les numéros des sessions d'avant.
+    pub fn depuis(depart: u64) -> Self {
+        Self {
+            dernier: Cell::new(depart),
+            ..Self::default()
+        }
+    }
+
+    pub fn annuler(&self, id: u64) -> Result<()> {
+        let operation = self.ouvertes.borrow().get(&id).cloned();
+        // SAFETY: l'opération est gardée en vie par `operation`.
+        operation.map_or(Ok(()), |o| unsafe { o.Cancel() })
+    }
+}
+
+/// On observe seulement : la bulle du moteur reste, car elle porte ses avertissements de sécurité.
+pub fn brancher_telechargements(
+    vue: &WebView,
+    operations: Rc<Operations>,
+    envoyer: impl Fn(u64, Suivi) + Clone + 'static,
+) -> Result<()> {
+    const RYTHME: Duration = Duration::from_millis(250);
+    // SAFETY: la vue est vivante et appartient à ce fil ; les arguments sont valides pendant chaque appel.
+    unsafe {
+        // Les essais n'écrivent rien chez la personne.
+        if cfg!(debug_assertions)
+            && let Some(dossier) = std::env::var_os("HIVORA_DONNEES")
+        {
+            let profil = vue.webview().cast::<ICoreWebView2_13>()?.Profile()?;
+            profil.SetDefaultDownloadFolderPath(&HSTRING::from(dossier.as_os_str()))?;
+        }
+        vue.webview()
+            .cast::<ICoreWebView2_4>()?
+            .add_DownloadStarting(
+                &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let operation = args.DownloadOperation()?;
+                    let id = operations.dernier.get() + 1;
+                    operations.dernier.set(id);
+
+                    let (mut adresse, mut chemin, mut total) = (PWSTR::null(), PWSTR::null(), 0);
+                    operation.Uri(&mut adresse)?;
+                    args.ResultFilePath(&mut chemin)?;
+                    operation.TotalBytesToReceive(&mut total)?;
+                    operations
+                        .ouvertes
+                        .borrow_mut()
+                        .insert(id, operation.clone());
+                    envoyer(
+                        id,
+                        Suivi::Debut {
+                            chemin: take_pwstr(chemin).into(),
+                            adresse: take_pwstr(adresse).chars().take(2000).collect(),
+                            total,
+                        },
+                    );
+
+                    let (e, dernier) = (envoyer.clone(), Cell::new(Instant::now()));
+                    operation.add_BytesReceivedChanged(
+                        &BytesReceivedChangedEventHandler::create(Box::new(move |o, _| {
+                            let Some(o) = o.filter(|_| dernier.get().elapsed() >= RYTHME) else {
+                                return Ok(());
+                            };
+                            dernier.set(Instant::now());
+                            let mut recus = 0;
+                            o.BytesReceived(&mut recus)?;
+                            e(id, Suivi::Avance { recus });
+                            Ok(())
+                        })),
+                        &mut 0,
+                    )?;
+                    let (e, ops) = (envoyer.clone(), operations.clone());
+                    operation.add_StateChanged(
+                        &StateChangedEventHandler::create(Box::new(move |o, _| {
+                            let Some(o) = o else { return Ok(()) };
+                            let mut etat = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                            let mut raison = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+                            let (mut chemin, mut recus) = (PWSTR::null(), 0);
+                            o.State(&mut etat)?;
+                            o.InterruptReason(&mut raison)?;
+                            if etat == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS
+                                || raison == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED
+                            {
+                                return Ok(());
+                            }
+                            o.ResultFilePath(&mut chemin)?;
+                            o.BytesReceived(&mut recus)?;
+                            ops.ouvertes.borrow_mut().remove(&id);
+                            e(
+                                id,
+                                Suivi::Fin {
+                                    chemin: take_pwstr(chemin).into(),
+                                    etat: if etat == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                                        Etat::Fini
+                                    } else if raison
+                                        == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED
+                                    {
+                                        Etat::Annule
+                                    } else {
+                                        Etat::Echec
+                                    },
+                                    recus,
+                                },
+                            );
+                            Ok(())
+                        })),
+                        &mut 0,
+                    )
+                })),
+                &mut 0,
+            )
+    }
+}
+
+/// Comme un double-clic dans l'Explorateur : Windows garde ses avertissements.
+pub fn ouvrir_fichier(chemin: &Path) -> io::Result<()> {
+    // SAFETY: les textes vivent pendant l'appel.
+    let reponse = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(chemin),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // D'après Windows, 32 ou moins est une erreur.
+    if reponse.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+pub fn montrer_fichier(chemin: &Path) -> io::Result<()> {
+    // Un chemin Windows ne peut pas contenir de guillemet.
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", chemin.display()))
+        .spawn()
+        .map(drop)
+}
+
+/// L'historique que le moteur garde de son côté (liens déjà visités).
+pub fn effacer_historique(vue: &WebView) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.webview()
+            .cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .cast::<ICoreWebView2Profile2>()?
+            .ClearBrowsingData(
+                COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
+                &ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))),
+            )
+    }
+}
+
+/// La date locale, comme « 2026-12-27 ».
+pub fn aujourd_hui() -> String {
+    // SAFETY: simple lecture.
+    let j = unsafe { GetLocalTime() };
+    format!("{:04}-{:02}-{:02}", j.wYear, j.wMonth, j.wDay)
+}
+
+struct Poignee(*mut core::ffi::c_void);
+impl Poignee {
+    fn nouvelle(p: *mut core::ffi::c_void) -> io::Result<Self> {
+        if p.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(p))
+    }
+}
+impl Drop for Poignee {
+    fn drop(&mut self) {
+        // SAFETY: ouverte par WinHTTP et fermée une seule fois.
+        _ = unsafe { WinHttpCloseHandle(self.0) };
+    }
+}
+
+/// Télécharge un petit fichier en `https`, avec le proxy et les certificats de Windows.
+/// `etag` : la version déjà reçue, ou vide.
+pub fn telecharger(url: &str, etag: &str) -> io::Result<Reponse> {
+    const MAX: usize = 32 * 1024 * 1024;
+    let adresse = url::Url::parse(url).map_err(io::Error::other)?;
+    let hote = adresse
+        .host_str()
+        .filter(|_| adresse.scheme() == "https")
+        .ok_or_else(|| io::Error::other("https seulement"))?;
+    // SAFETY: les textes et tampons vivent pendant chaque appel ; `Poignee` ferme dans l'ordre inverse.
+    unsafe {
+        let session = Poignee::nouvelle(WinHttpOpen(
+            w!("Mozilla/5.0"),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            None,
+            None,
+            0,
+        ))?;
+        WinHttpSetTimeouts(session.0, 15_000, 15_000, 15_000, 30_000)?;
+        let port = adresse.port().unwrap_or(443);
+        let liaison = Poignee::nouvelle(WinHttpConnect(session.0, &HSTRING::from(hote), port, 0))?;
+        let demande = Poignee::nouvelle(WinHttpOpenRequest(
+            liaison.0,
+            w!("GET"),
+            &HSTRING::from(&adresse[url::Position::BeforePath..url::Position::AfterQuery]),
+            None,
+            None,
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        ))?;
+        let gzip_et_deflate = 3u32.to_ne_bytes();
+        WinHttpSetOption(
+            Some(demande.0),
+            WINHTTP_OPTION_DECOMPRESSION,
+            Some(&gzip_et_deflate),
+        )?;
+        let entetes: Option<Vec<u16>> = (!etag.is_empty() && !etag.contains(['\r', '\n']))
+            .then(|| format!("If-None-Match: {etag}").encode_utf16().collect());
+        WinHttpSendRequest(demande.0, entetes.as_deref(), None, 0, 0, 0)?;
+        WinHttpReceiveResponse(demande.0, std::ptr::null_mut())?;
+
+        let (mut etat, mut taille) = (0u32, 4u32);
+        WinHttpQueryHeaders(
+            demande.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some((&raw mut etat).cast()),
+            &mut taille,
+            std::ptr::null_mut(),
+        )?;
+        match etat {
+            200 => {}
+            304 if entetes.is_some() => return Ok(Reponse::Pareille),
+            _ => return Err(io::Error::other(format!("{hote} : réponse {etat}"))),
+        }
+        let mut tampon = [0u16; 256];
+        let mut taille = size_of_val(&tampon) as u32;
+        let etag = WinHttpQueryHeaders(
+            demande.0,
+            WINHTTP_QUERY_ETAG,
+            PCWSTR::null(),
+            Some(tampon.as_mut_ptr().cast()),
+            &mut taille,
+            std::ptr::null_mut(),
+        )
+        .map(|()| String::from_utf16_lossy(&tampon[..taille as usize / 2]))
+        .unwrap_or_default();
+
+        let mut texte = Vec::new();
+        let mut bloc = vec![0u8; 64 * 1024];
+        loop {
+            let mut lus = 0;
+            WinHttpReadData(
+                demande.0,
+                bloc.as_mut_ptr().cast(),
+                bloc.len() as u32,
+                &mut lus,
+            )?;
+            if lus == 0 {
+                return Ok(Reponse::Nouvelle { texte, etag });
+            }
+            texte.extend_from_slice(&bloc[..lus as usize]);
+            if texte.len() > MAX {
+                return Err(io::Error::other(format!("{hote} : fichier trop gros")));
+            }
+        }
+    }
+}
+
+/// Une icône trop lourde est laissée de côté.
+fn lire(flux: &IStream) -> Vec<u8> {
+    const MAX: usize = 128 * 1024;
+    let mut tout = Vec::new();
+    let mut bloc = [0u8; 4096];
+    loop {
+        let mut lus = 0;
+        // SAFETY: `bloc` et `lus` vivent pendant l'appel, et la taille donnée est celle de `bloc`.
+        let etat =
+            unsafe { flux.Read(bloc.as_mut_ptr().cast(), bloc.len() as u32, Some(&mut lus)) };
+        if etat.is_err() || tout.len() + lus as usize > MAX {
+            return Vec::new();
+        }
+        if lus == 0 {
+            return tout;
+        }
+        tout.extend_from_slice(&bloc[..lus as usize]);
+    }
+}
+
+fn adresse(page: &ICoreWebView2) -> Result<Signal> {
+    let mut texte = PWSTR::null();
+    let (mut retour, mut avance) = (BOOL::default(), BOOL::default());
+    // SAFETY: `page` est vivante ; `take_pwstr` libère le texte.
+    let adresse = unsafe {
+        page.Source(&mut texte)?;
+        page.CanGoBack(&mut retour)?;
+        page.CanGoForward(&mut avance)?;
+        take_pwstr(texte)
+    };
+    Ok(Signal::Adresse {
+        adresse,
+        retour: retour.as_bool(),
+        avance: avance.as_bool(),
+    })
+}
+
+/// `None` : l'état ne suffit pas à trancher. Les erreurs de certificat gardent la page du moteur.
+fn fin(reussie: bool, etat: COREWEBVIEW2_WEB_ERROR_STATUS, http: i32) -> Option<Fin> {
+    if reussie || http != 0 && etat != COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED {
+        return Some(Fin::Affichee);
+    }
+    match etat {
+        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED => Some(Fin::Annulee),
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => Some(Fin::Erreur("introuvable")),
+        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => Some(Fin::Erreur("horsLigne")),
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => Some(Fin::Erreur("delai")),
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
+        | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => Some(Fin::Erreur("connexion")),
+        COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN => None,
+        _ => Some(Fin::Affichee),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn les_raccourcis_sont_reconnus() {
+        let t = |c: char, ctrl, maj, alt| raccourci(c as u32, ctrl, maj, alt);
+        assert_eq!(t('T', true, false, false), Some(Raccourci::Nouveau));
+        assert_eq!(t('W', true, false, false), Some(Raccourci::Fermer));
+        assert_eq!(t('D', true, false, false), Some(Raccourci::Favori));
+        assert_eq!(
+            t('H', true, false, false),
+            Some(Raccourci::Volet(Volet::Historique))
+        );
+        assert_eq!(
+            t('J', true, false, false),
+            Some(Raccourci::Volet(Volet::Telechargements))
+        );
+        assert_eq!(t('L', true, false, false), Some(Raccourci::Adresse));
+        assert_eq!(t('R', true, false, false), Some(Raccourci::Recharger));
+        assert_eq!(
+            raccourci(0x74, false, false, false),
+            Some(Raccourci::Recharger)
+        );
+        assert_eq!(
+            raccourci(0x09, true, false, false),
+            Some(Raccourci::OngletSuivant)
+        );
+        assert_eq!(
+            raccourci(0x09, true, true, false),
+            Some(Raccourci::OngletPrecedent)
+        );
+        assert_eq!(
+            raccourci(0x25, false, false, true),
+            Some(Raccourci::Precedent)
+        );
+        assert_eq!(
+            raccourci(0x27, false, false, true),
+            Some(Raccourci::Suivant)
+        );
+    }
+
+    #[test]
+    fn la_saisie_n_est_pas_prise_pour_un_raccourci() {
+        assert_eq!(raccourci('T' as u32, false, false, false), None);
+        assert_eq!(raccourci('T' as u32, true, false, true), None, "AltGr");
+        assert_eq!(raccourci('T' as u32, true, true, false), None);
+        assert_eq!(raccourci(0x25, false, false, false), None);
+        assert_eq!(raccourci(0x25, true, false, false), None, "mot précédent");
+        assert_eq!(raccourci(0x09, false, false, false), None);
+    }
+
+    #[test]
+    fn les_avertissements_ne_sont_jamais_masques() {
+        assert_eq!(fin(false, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 0), None);
+        assert_eq!(
+            fin(false, COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED, 0),
+            Some(Fin::Affichee)
+        );
+        assert_eq!(
+            fin(false, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 404),
+            Some(Fin::Affichee)
+        );
+        assert_eq!(
+            fin(false, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, 200),
+            Some(Fin::Annulee)
+        );
+    }
+}
