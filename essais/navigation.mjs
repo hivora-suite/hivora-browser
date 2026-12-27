@@ -448,8 +448,19 @@ const navigation = {
     const page = await vue("/b");
     const large = async (l) => attendre(`un site large de ${l}`, async () => Math.abs((await taille(page))[0] - l) <= 1);
     const [l] = await taille(ui);
+    // Le site glisse, mais sa page n'est refaite qu'une fois : sinon les pages lourdes saccadent.
+    await js(page, `window.refaites = 0; addEventListener("resize", () => refaites++)`);
     await clic("menu");
     await large(l - RAIL - VOLET);
+    await clic("menu");
+    await large(l - RAIL);
+    await attendre("le volet rangé", () => js(ui, `document.getElementById("volet").hidden`));
+    assert.equal(await js(page, "refaites"), 2, "une fois à l'ouverture, une fois à la fermeture");
+    // Rouvert avant d'être rangé, il reste ouvert.
+    for (let n = 0; n < 3; n++) { await clic("menu"); await pause(90); }
+    await large(l - RAIL - VOLET);
+    await pause(400);
+    assert.equal(await js(ui, `document.getElementById("volet").hidden || document.getElementById("volet").inert`), false);
     assert.equal(await js(ui, `document.activeElement.id`), "m-nouveau");
     await capture("volet-menu");
     await clic("menu");

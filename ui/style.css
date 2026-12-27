@@ -9,7 +9,7 @@
   --c-miel: oklch(0.52 0.13 65); --c-bleu: oklch(0.5 0.11 210); --c-violet: oklch(0.5 0.13 300); --c-rouge: oklch(0.52 0.2 25); --c-vert: oklch(0.52 0.12 160);
   --sur: #fff; --dose: 13%;
   --danger: oklch(0.52 0.2 27); --ombre: oklch(0.35 0.04 60 / 0.16);
-  --net: cubic-bezier(0.22, 1, 0.36, 1); --ressort: cubic-bezier(0.34, 1.7, 0.5, 1);
+  --net: cubic-bezier(0.22, 1, 0.36, 1); --ressort: cubic-bezier(0.34, 1.7, 0.5, 1); --sortie: cubic-bezier(0.215, 0.61, 0.355, 1);
 }
 /* Sombre : propre au navigateur (docs/DESIGN.md). Graphite d'origine, Nuit bleue au choix. */
 @media (prefers-color-scheme: dark) {
@@ -233,12 +233,25 @@ input::placeholder { color: var(--doux); opacity: 1; }
 /* ---- Volet : à côté du site, jamais dessus. Les tailles (340, 240) sont aussi dans src/fenetre.rs. ---- */
 [data-volet][aria-pressed="true"] { background: color-mix(in oklch, var(--miel), transparent 74%); color: var(--texte); }
 #telechargements.actif::before { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--miel); border: 1px solid var(--barre); }
-#volet { position: fixed; top: 88px; right: 0; bottom: 0; width: 340px; z-index: 2; display: flex; flex-direction: column; background: var(--barre); border-left: 1px solid var(--trait); animation: glisser 0.24s var(--net); }
-@keyframes glisser { from { opacity: 0; transform: translateX(24px); } }
-.avec-volet .scene { margin-right: 340px; }
+#volet { position: fixed; top: 88px; right: 0; bottom: 0; width: 340px; z-index: 2; display: flex; flex-direction: column; background: var(--barre); border-left: 1px solid var(--trait); animation: glisser 0.26s var(--sortie); }
+/* 260 ms et la même courbe que le site (GLISSEMENT dans src/fenetre.rs). */
+@keyframes glisser { from { transform: translateX(100%); } }
+#volet.sort { animation: ranger 0.26s var(--sortie) forwards; }
+@keyframes ranger { to { transform: translateX(100%); } }
+#volet.dessous { animation: none; }
+/* L'accueil garde toute la largeur : son fond ne bouge pas, seul le reste se décale. */
+.avec-volet .scene:has(#accueil[hidden]) { margin-right: 340px; }
+:is(#centre, #coin, #bilan) { transition: translate 0.26s var(--sortie); }
+#autre-fond { transition: background 0.15s, opacity 0.15s, transform 0.32s var(--ressort), translate 0.26s var(--sortie); }
+.avec-volet #centre { width: min(720px, 100% - 388px); translate: -170px; } .cote.avec-volet #centre { translate: 170px; }
+.avec-volet:not(.cote) :is(#coin, #autre-fond) { translate: -340px; } .cote.avec-volet #bilan { translate: 340px; }
 .cote #volet { top: 41px; left: calc(var(--rail) + 232px); right: auto; border-left: 0; border-right: 1px solid var(--trait); animation-name: glisser-cote; }
-@keyframes glisser-cote { from { opacity: 0; transform: translateX(-24px); } }
-.cote.avec-volet .scene { margin: 0 0 0 340px; }
+/* Il sort de derrière la colonne : ce qui serait dessus est coupé. */
+@keyframes glisser-cote { from { transform: translateX(-100%); clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+.cote #volet.sort { animation-name: ranger-cote; }
+@keyframes ranger-cote { from { clip-path: inset(0); } to { transform: translateX(-100%); clip-path: inset(0 0 0 100%); } }
+.cote #volet.dessous { animation: none; }
+.cote.avec-volet .scene:has(#accueil[hidden]) { margin: 0 0 0 340px; }
 /* Sous ces largeurs, le site n'a plus 240 px : le volet prend sa place (SITE_MIN dans src/fenetre.rs). */
 @media (max-width: 579.9px) { body:not(.cote) #volet { left: var(--rail); width: auto; } }
 @media (max-width: 639.9px) { body:not(.cote, .sans-rail) #volet { left: var(--rail); width: auto; } }

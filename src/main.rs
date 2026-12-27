@@ -37,6 +37,8 @@ pub enum Evenement {
     Telechargement(Id, u64, Suivi),
     /// Un lien de cet onglet en demande un nouveau.
     Lien(Id, String),
+    /// L'écran vient d'être redessiné, pendant un glissement.
+    Image,
     /// Les listes du bloqueur sont prêtes ou ont changé.
     Filtres(Vec<u8>),
 }

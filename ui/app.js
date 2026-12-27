@@ -296,17 +296,30 @@ $("bouclier").onclick = () => envoyer("basculerBlocage");
 
 // ---- Volet : menu, historique, téléchargements.
 let volet = null;
+let sortie = 0;
 function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   $("telechargements").classList.toggle("actif", enCours > 0);
   $("m-imprimer").disabled = !o.adresse || !!o.erreur;
   $("avis").hidden = !prevenue || !enCours;
   if (nom === volet) return;
+  const ouvert = !!volet, v = $("volet");
   volet = nom;
-  $("volet").hidden = !nom;
   document.body.classList.toggle("avec-volet", !!nom);
   for (const b of document.querySelectorAll("[data-volet]")) b.setAttribute("aria-pressed", b.dataset.volet === nom);
-  for (const s of document.querySelectorAll("#volet section")) s.hidden = s.dataset.nom !== nom;
-  if (!nom) return;
+  clearTimeout(sortie);
+  v.inert = !nom;
+  v.classList.toggle("sort", !nom);
+  // Un site découvre et recouvre le volet en glissant : lui ne bouge pas.
+  if (!nom || !ouvert) v.classList.toggle("dessous", document.body.classList.contains("site"));
+  if (!nom) {
+    sortie = setTimeout(() => {
+      v.hidden = true;
+      for (const s of v.querySelectorAll("section")) s.hidden = true;
+    }, calme.matches ? 0 : 260);
+    return;
+  }
+  v.hidden = false;
+  for (const s of v.querySelectorAll("section")) s.hidden = s.dataset.nom !== nom;
   $("volet-titre").textContent = nom === "menu" ? T.menu : T[`${nom}Court`];
   if (nom === "espaces") dessinerEspaces(aSupprimer = null);
   if (nom === "profil") dessinerVignettes();

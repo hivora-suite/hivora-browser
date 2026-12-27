@@ -30,7 +30,7 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 
 ## Volets
 
-Menu, réglages, historique et téléchargements s'ouvrent dans un volet de 340 px **à côté** du site (un site est toujours dessiné par-dessus l'interface). Échap ou le même bouton le ferme. Dans celui des favoris, un favori se range en le glissant sur un dossier, ou par son bouton « ⋯ » (aussi au clic droit). Fenêtre trop étroite : le volet prend la place du site.
+Menu, réglages, historique et téléchargements s'ouvrent dans un volet de 340 px **à côté** du site (un site est toujours dessiné par-dessus l'interface). Il glisse en 260 ms, à l'ouverture comme à la fermeture ; sur l'accueil, le fond ne bouge pas, seul le texte se décale. Échap ou le même bouton le ferme. Dans celui des favoris, un favori se range en le glissant sur un dossier, ou par son bouton « ⋯ » (aussi au clic droit). Fenêtre trop étroite : le volet prend la place du site.
 
 ## De l'accueil au site
 

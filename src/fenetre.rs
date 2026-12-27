@@ -1,6 +1,7 @@
 //! La fenêtre : l'interface, et une vue web par onglet ouvert sur un site.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -48,6 +49,30 @@ const ATTENTE: Duration = Duration::from_secs(5);
 /// Une page chargée sans rien à voir, ou une interface qui ne répond pas.
 const ATTENTE_COURTE: Duration = Duration::from_millis(700);
 
+/// Un volet qui s'ouvre ou se ferme. Même durée dans `ui/style.css` et `ui/app.js`.
+const GLISSEMENT: Duration = Duration::from_millis(260);
+
+/// x, y, largeur, hauteur.
+type Place = [f64; 4];
+
+#[derive(Clone, Copy)]
+struct Glissement {
+    id: Id,
+    de: Place,
+    vers: Place,
+    debut: Instant,
+}
+
+impl Glissement {
+    /// Où en est le cadre ; `None` à l'arrivée.
+    fn place(&self, maintenant: Instant) -> Option<Place> {
+        let k = (maintenant - self.debut).as_secs_f64() / GLISSEMENT.as_secs_f64();
+        let avance = 1.0 - (1.0 - k.min(1.0)).powi(3);
+        (k < 1.0)
+            .then(|| std::array::from_fn(|i| self.de[i] + (self.vers[i] - self.de[i]) * avance))
+    }
+}
+
 type Resultat<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub struct Navigateur {
@@ -80,6 +105,9 @@ pub struct Navigateur {
     /// Où remettre une page fermée par la veille, une fois rechargée.
     a_defiler: HashMap<Id, f64>,
     volet: Option<Volet>,
+    /// Où est le site affiché, et si un volet est ouvert à côté.
+    posee: Cell<Option<(Id, bool, Place)>>,
+    glissement: Cell<Option<Glissement>>,
     /// Quand et où le dernier menu s'est fermé.
     dernier_menu: Option<(Instant, (f64, f64))>,
     /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
@@ -165,6 +193,8 @@ impl Navigateur {
             prochaine_ronde: Instant::now(),
             a_defiler: HashMap::new(),
             volet: None,
+            posee: Cell::new(None),
+            glissement: Cell::new(None),
             dernier_menu: None,
             prevenue: false,
             plein_ecran: false,
@@ -441,6 +471,7 @@ impl Navigateur {
 
     pub fn traiter(&mut self, evenement: Evenement) {
         match evenement {
+            Evenement::Image => return self.glisser(),
             Evenement::Commande(c) => self.commander(c),
             Evenement::Raccourci(_) if !self.profil.fait => return,
             Evenement::Raccourci(r) => match r {
@@ -1083,17 +1114,18 @@ impl Navigateur {
         };
         noter(Some(self.interface.set_bounds(zone(0.0, 0.0))));
         if let Some(vue) = site {
-            let mut place = zone(x, y);
-            if volet {
-                // Le volet est contre la colonne, ou à droite si les onglets sont en haut.
-                let x = if self.reglages.cote { x + VOLET } else { x };
-                place = Rect {
-                    position: LogicalPosition::new(x, y).into(),
-                    size: LogicalSize::new(self.largeur_du_site(), (taille.height - y).max(1.0))
-                        .into(),
-                };
-            }
-            noter(Some(vue.set_bounds(place)));
+            // Le volet est contre la colonne, ou à droite si les onglets sont en haut.
+            let (x, l) = match (volet, self.reglages.cote) {
+                (true, true) => (x + VOLET, self.largeur_du_site()),
+                (true, false) => (x, self.largeur_du_site()),
+                _ => (x, (taille.width - x).max(1.0)),
+            };
+            self.poser(
+                actif.id,
+                vue,
+                volet,
+                [x, y, l, (taille.height - y).max(1.0)],
+            );
             // Visible mais derrière : le moteur dessine la page sans qu'on la voie vide.
             let devant = if self.attentes.contains_key(&actif.id) {
                 &self.interface
@@ -1103,11 +1135,78 @@ impl Navigateur {
             signaler_echec(plateforme::mettre_devant(devant));
             noter(Some(vue.set_visible(true)));
         }
+        if site.is_none() {
+            self.posee.set(None);
+            self.glissement.set(None);
+        }
         for (id, vue) in &self.vues {
             if site.is_none() || *id != actif.id {
                 noter(Some(vue.set_visible(false)));
             }
         }
+    }
+
+    /// Pose le site. Quand un volet s'ouvre ou se ferme, il y glisse.
+    fn poser(&self, id: Id, vue: &WebView, volet: bool, place: Place) {
+        let avant = self.posee.replace(Some((id, volet, place)));
+        let en_cours = self.glissement.get().filter(|g| g.id == id);
+        if let Some((i, v, p)) = avant.filter(|(i, ..)| *i == id) {
+            if p == place && en_cours.is_some() {
+                return;
+            }
+            if v != volet
+                && (p[1], p[3]) == (place[1], place[3])
+                && !self.attentes.contains_key(&i)
+                && plateforme::animations()
+            {
+                let maintenant = Instant::now();
+                let de = en_cours.map_or(p, |g| g.place(maintenant).unwrap_or(g.vers));
+                self.glissement.set(Some(Glissement {
+                    id,
+                    de,
+                    vers: place,
+                    debut: maintenant,
+                }));
+                // La page garde sa plus grande largeur pendant le trajet : elle n'est refaite qu'une fois.
+                let [_, _, l, h] = self.en_pixels([0.0, 0.0, p[2].max(place[2]), place[3]]);
+                signaler_echec(plateforme::etendre_page(vue, l, h));
+                let canal = self.canal.clone();
+                plateforme::a_chaque_image(move || {
+                    canal.send_event(Evenement::Image).is_ok()
+                        && maintenant.elapsed() < GLISSEMENT + Duration::from_millis(50)
+                });
+                return;
+            }
+        }
+        self.glissement.set(None);
+        let [x, y, l, h] = place;
+        noter(Some(vue.set_bounds(Rect {
+            position: LogicalPosition::new(x, y).into(),
+            size: LogicalSize::new(l, h).into(),
+        })));
+    }
+
+    /// Une image du glissement en cours.
+    fn glisser(&self) {
+        let Some(g) = self.glissement.get() else {
+            return;
+        };
+        let Some(vue) = self.vues.get(&g.id) else {
+            return self.glissement.set(None);
+        };
+        match g.place(Instant::now()) {
+            Some(place) => {
+                signaler_echec(plateforme::poser_cadre(vue, self.en_pixels(place)));
+            }
+            None => {
+                self.glissement.set(None);
+                self.placer();
+            }
+        }
+    }
+
+    fn en_pixels(&self, place: Place) -> [i32; 4] {
+        place.map(|v| (v * self.fenetre.scale_factor()).round() as i32)
     }
 
     /// L'onglet actif vient de changer : le clavier va au site, ou à l'adresse s'il n'y en a pas.
@@ -1200,4 +1299,30 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         )
         .body(Cow::Borrowed(corps))
         .expect("réponse fixe valide")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_glissement_part_avance_et_arrive() {
+        let debut = Instant::now();
+        let (de, vers) = ([0.0, 88.0, 1000.0, 700.0], [340.0, 88.0, 660.0, 700.0]);
+        let g = Glissement {
+            id: 1,
+            de,
+            vers,
+            debut,
+        };
+        assert_eq!(g.place(debut), Some(de));
+        let [x, y, l, h] = g.place(debut + GLISSEMENT / 2).unwrap();
+        assert!(x > 170.0 && x < 340.0, "vite au début, doux à la fin : {x}");
+        assert_eq!(
+            (x + l, y, h),
+            (1000.0, 88.0, 700.0),
+            "le bord droit ne bouge pas"
+        );
+        assert_eq!(g.place(debut + GLISSEMENT), None);
+    }
 }

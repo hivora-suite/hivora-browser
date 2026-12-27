@@ -22,7 +22,8 @@ use webview2_com::{
     StateChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
     take_pwstr,
 };
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::System::Com::IStream;
@@ -35,9 +36,10 @@ use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecute
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_STYLE, GetWindowLongW, HMENU, HWND_TOP,
     IsZoomed, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, NCCALCSIZE_PARAMS,
-    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCCALCSIZE, WS_THICKFRAME,
+    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
@@ -173,6 +175,56 @@ fn remplir_menu<'a>(choix: &'a [Choix], commandes: &mut Vec<&'a Commande>) -> Re
         }
         Ok(menu)
     }
+}
+
+/// Bouge le cadre d'un site sans redimensionner sa page : ce qui dépasse est coupé. En pixels de l'écran.
+pub fn poser_cadre(vue: &WebView, [x, y, l, h]: [i32; 4]) -> Result<()> {
+    let mut cadre = HWND::default();
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.controller().ParentWindow(&mut cadre)?;
+        SetWindowPos(cadre, None, x, y, l, h, SWP_NOACTIVATE | SWP_NOZORDER)
+    }
+}
+
+/// Redimensionne la page sans toucher à son cadre.
+pub fn etendre_page(vue: &WebView, largeur: i32, hauteur: i32) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.controller().SetBounds(RECT {
+            left: 0,
+            top: 0,
+            right: largeur,
+            bottom: hauteur,
+        })
+    }
+}
+
+/// Appelle `image` à chaque rafraîchissement de l'écran, depuis un autre fil, tant qu'il rend vrai.
+pub fn a_chaque_image(image: impl Fn() -> bool + Send + 'static) {
+    std::thread::spawn(move || {
+        while image() {
+            // SAFETY: sans argument. En échec (bureau à distance), une pause évite de tourner à vide.
+            if unsafe { DwmFlush() }.is_err() {
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        }
+    });
+}
+
+/// Faux si la personne a coupé les animations de Windows.
+pub fn animations() -> bool {
+    let mut oui = BOOL(1);
+    // SAFETY: `oui` a la taille attendue et vit pendant l'appel.
+    let lu = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut oui).cast()),
+            Default::default(),
+        )
+    };
+    lu.is_err() || oui.as_bool()
 }
 
 /// Le site passe devant l'interface, qui occupe toute la fenêtre.
