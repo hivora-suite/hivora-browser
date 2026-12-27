@@ -172,10 +172,10 @@ function gesteSouris(poignee, { debut, bouger, finir }) {
     sur("keydown", (e) => { if (e.key === "Escape" && parti) { e.stopPropagation(); arreter(false); } });
   };
 }
-// Glisser un favori sur un dossier, ou un onglet au repos vers la rangée (`poser`). `cibleSous` dit où il irait : { e: ce qui s'allume, dossier }, ou rien.
+// Glisser un favori sur un dossier ou entre deux autres (`repere`, `apres`), ou un onglet au repos vers la rangée (`poser`). `cibleSous` dit où il irait : { e: ce qui s'allume, dossier }, ou rien.
 function glissable(poignee, f, cibleSous, poser) {
   let fantome = null, cible = null;
-  const viser = (c) => { cible?.e?.classList.remove("visee"); cible = c; cible?.e?.classList.add("visee"); };
+  const viser = (c) => { cible?.e?.classList.remove(cible.marque ?? "visee"); cible = c; cible?.e?.classList.add(cible.marque ?? "visee"); };
   gesteSouris(poignee, {
     debut() {
       fantome = element("div", "fantome");
@@ -185,7 +185,7 @@ function glissable(poignee, f, cibleSous, poser) {
     },
     bouger(x, y) {
       fantome.style.transform = `translate(${x - 22}px, ${y - 22}px)`;
-      viser(cibleSous(poignee.ownerDocument.elementFromPoint(x, y)));
+      viser(cibleSous(poignee.ownerDocument.elementFromPoint(x, y), x, y));
     },
     finir(lache) {
       const vers = cible;
@@ -193,11 +193,16 @@ function glissable(poignee, f, cibleSous, poser) {
       fantome.remove();
       poignee.classList.remove("glisse");
       if (poser) return lache && vers && poser();
+      if (lache && vers?.repere) { if (vers.repere !== f.adresse) envoyer("placerFavori", { adresse: f.adresse, repere: vers.repere, apres: vers.apres }); return; }
       if (lache && vers && vers.dossier !== (f.dossier ?? null)) envoyer("rangerFavori", { adresse: f.adresse, dossier: vers.dossier });
     },
   });
 }
-const dossierDessous = (e) => { const d = e?.closest("[data-dossier]"); return d && { e: d, dossier: d.dataset.dossier ? Number(d.dataset.dossier) : null }; };
+const dossierDessous = (e, x) => {
+  const c = e?.closest("[data-adresse]"), r = c?.getBoundingClientRect(), apres = c && x > r.left + r.width / 2;
+  if (c) return { e: c, repere: c.dataset.adresse, apres, marque: apres ? "pose-apres" : "pose-avant" };
+  const d = e?.closest("[data-dossier]"); return d && { e: d, dossier: d.dataset.dossier ? Number(d.dataset.dossier) : null };
+};
 
 // ---- La fiche d'un favori : sous l'étoile, et au clic droit dans le panneau de l'espace.
 // `sinon` : ce qu'on sait de la page tant qu'elle n'est pas encore dans la liste.
@@ -265,6 +270,7 @@ $("espace").onclick = () => panneau(sousLui($("espace")), "", T.espaceEtFavoris,
   const caseFavori = (f) => {
     const b = uneCase(vignette(f), f.titre, () => { fermerPanneau(); executer(commandeFavori(f)); }, ficheFavori(mettre, f.adresse, { haut: () => teteRetour(T.retour, revenir), fini: revenir }));
     b.onauxclick = (e) => { if (e.button === 1) { fermerPanneau(); envoyer("ouvrirACote", { adresse: f.adresse }); } };
+    b.dataset.adresse = f.adresse;
     glissable(b, f, dossierDessous);
     return b;
   };
@@ -301,8 +307,8 @@ $("espace").onclick = () => panneau(sousLui($("espace")), "", T.espaceEtFavoris,
       b.onclick = faire("changerEspace", { id: e.id });
       return b;
     }));
-    mettre(element("h3", "", T.espacesCourt), zone, element("h3", "", T.favorisCourt), cases([...dossiers.map(caseDossier), ...contenuDe(null).filter((f) => f.montre).map(caseFavori)], T.aucunFavori), filet(),
-      pied(rang("liste", T.tousFavoris, faire("volet", { nom: "favoris" })), rang("reglage", T.gererEspaces, faire("volet", { nom: "espaces" }))));
+    mettre(...(prive ? [] : [element("h3", "", T.espacesCourt), zone]), element("h3", "", T.favorisCourt), cases([...dossiers.map(caseDossier), ...contenuDe(null).filter((f) => f.montre).map(caseFavori)], T.aucunFavori), filet(),
+      pied(rang("liste", T.tousFavoris, faire("volet", { nom: "favoris" })), ...(prive ? [] : [rang("reglage", T.gererEspaces, faire("volet", { nom: "espaces" }))])));
   };
   dessiner();
   return () => enSaisie() || dessiner();

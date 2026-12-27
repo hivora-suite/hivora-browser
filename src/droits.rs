@@ -2,7 +2,6 @@
 //! Tout est refusé tant que la personne n'a rien autorisé.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -44,7 +43,7 @@ pub struct Droits {
 impl Droits {
     /// Un fichier absent ou illisible refuse tout.
     pub fn lire(dossier: &Path) -> Self {
-        let sites = fs::read(dossier.join(FICHIER))
+        let sites = fichiers::lire(&dossier.join(FICHIER))
             .ok()
             .and_then(|t| serde_json::from_slice(&t).ok())
             .unwrap_or_default();
@@ -89,6 +88,8 @@ pub fn origine(adresse: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

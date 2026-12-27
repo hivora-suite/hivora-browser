@@ -1,6 +1,5 @@
 //! Combien de pubs et de traqueurs bloqués aujourd'hui, dans `bilan.json`. Aucun nom de site.
 
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 
@@ -67,7 +66,7 @@ impl Bilan {
 }
 
 fn charger(dossier: &std::path::Path) -> Jour {
-    fs::read(dossier.join(FICHIER))
+    fichiers::lire(&dossier.join(FICHIER))
         .ok()
         .and_then(|t| serde_json::from_slice(&t).ok())
         .unwrap_or_default()
@@ -75,6 +74,8 @@ fn charger(dossier: &std::path::Path) -> Jour {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

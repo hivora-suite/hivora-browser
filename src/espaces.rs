@@ -209,7 +209,7 @@ fn retrouver(racine: &Path) -> Vec<Espace> {
 /// Un fichier abîmé est mis de côté ; celui d'une version plus récente n'est pas touché.
 fn charger(racine: &Path) -> io::Result<(Vec<Espace>, String)> {
     let fichier = racine.join(FICHIER);
-    let octets = match fs::read(&fichier) {
+    let octets = match fichiers::lire(&fichier) {
         Ok(o) => o,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Ok((retrouver(racine), PERSONNEL.into()));

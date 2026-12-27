@@ -76,7 +76,7 @@ impl Profil {
     /// Un fichier abîmé est mis de côté, et la bienvenue revient.
     pub fn lire(dossier: &Path) -> Self {
         let fichier = dossier.join(FICHIER);
-        let Ok(octets) = fs::read(&fichier) else {
+        let Ok(octets) = fichiers::lire(&fichier) else {
             return Self::default();
         };
         serde_json::from_slice(&octets).unwrap_or_else(|_| {

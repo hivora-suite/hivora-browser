@@ -59,6 +59,7 @@ use crate::blocage::{Bloqueur, Page};
 use crate::commandes::{Raccourci, Volet};
 use crate::droits::{Droit, Droits};
 use crate::espaces::PERSONNEL;
+use crate::fichiers;
 use crate::listes::Reponse;
 use crate::reglages::Theme;
 use crate::telechargements::{Etat, Suivi};
@@ -78,6 +79,30 @@ pub fn dossier_donnees() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("Hivora Browser")
+}
+
+/// Les navigateurs dont on sait lire les favoris, et où sont leurs profils.
+pub fn navigateurs() -> Vec<(&'static str, PathBuf)> {
+    // Les essais ne lisent jamais les vrais.
+    let faux = std::env::var_os("HIVORA_IMPORT").filter(|_| cfg!(debug_assertions));
+    [
+        (
+            "Brave",
+            "LOCALAPPDATA",
+            r"BraveSoftware\Brave-Browser\User Data",
+        ),
+        ("Chrome", "LOCALAPPDATA", r"Google\Chrome\User Data"),
+        ("Edge", "LOCALAPPDATA", r"Microsoft\Edge\User Data"),
+        ("Vivaldi", "LOCALAPPDATA", r"Vivaldi\User Data"),
+        ("Chromium", "LOCALAPPDATA", r"Chromium\User Data"),
+        ("Opera", "APPDATA", r"Opera Software"),
+    ]
+    .into_iter()
+    .filter_map(|(nom, racine, dossier)| {
+        let racine = faux.clone().or_else(|| std::env::var_os(racine))?;
+        Some((nom, PathBuf::from(racine).join(dossier)))
+    })
+    .collect()
 }
 
 /// Réglages communs à toutes les vues : elles partagent le même moteur, qui les veut identiques.
@@ -172,7 +197,9 @@ pub fn cacher_fenetre(fenetre: &Window) {
 
 /// La vue ouverte par l'interface avec `open` : même moteur et même processus, elle peut la remplir.
 pub fn vue_liee(ouvrante: &NewWindowFeatures) -> WebViewBuilder<'static> {
-    WebViewBuilder::new().with_environment(ouvrante.opener.environment.clone())
+    WebViewBuilder::new()
+        .with_environment(ouvrante.opener.environment.clone())
+        .with_incognito(fichiers::prive()) // le même profil que l'interface
 }
 
 /// Bouge le cadre d'un site sans redimensionner sa page : ce qui dépasse est coupé. En pixels de l'écran.
@@ -308,6 +335,7 @@ fn raccourci(touche: u32, ctrl: bool, maj: bool, alt: bool) -> Option<Raccourci>
             en_avant: touche == 0x22,
         }),
         (true, false, true) if lettre == 'T' => Some(Raccourci::Rouvrir),
+        (true, false, true) if lettre == 'N' => Some(Raccourci::FenetrePrivee),
         // Ctrl et Alt ensemble, c'est AltGr : du texte.
         (true, false, false) => match lettre {
             'T' => Some(Raccourci::Nouveau),
@@ -1264,6 +1292,7 @@ pub fn supprimer_profil(vue: &WebView) -> Result<()> {
 
 /// Une vue dont les données restent dans le profil de cet espace.
 pub fn dans_le_profil<'a>(vue: WebViewBuilder<'a>, espace: &str) -> WebViewBuilder<'a> {
+    let vue = vue.with_incognito(fichiers::prive());
     if espace == PERSONNEL {
         vue // le profil d'origine, d'avant les espaces
     } else {

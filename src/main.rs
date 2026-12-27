@@ -11,6 +11,7 @@ mod favoris;
 mod fenetre;
 mod fichiers;
 mod historique;
+mod import;
 mod listes;
 mod meteo;
 mod onglets;
@@ -54,6 +55,9 @@ pub enum Evenement {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().any(|a| a == "--prive") {
+        fichiers::passer_en_prive();
+    }
     let boucle = EventLoopBuilder::<Evenement>::with_user_event().build();
     let mut navigateur = Navigateur::nouveau(&boucle)?;
 

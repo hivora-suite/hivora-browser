@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::process;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -28,7 +29,9 @@ use crate::droits::{Droits, origine};
 use crate::empreinte::Empreinte;
 use crate::espaces::{Espaces, PERSONNEL};
 use crate::favoris::{Favori, Favoris};
+use crate::fichiers;
 use crate::historique::{Historique, Visite};
+use crate::import;
 use crate::listes;
 use crate::meteo::{self, Meteo};
 use crate::onglets::{Erreur, Id, Onglet, Onglets, Paire};
@@ -191,6 +194,7 @@ impl Navigateur {
 
         let (vers, flottant) = (canal.clone(), panneau.clone());
         let interface = plateforme::regler(WebViewBuilder::new_with_web_context(&mut contexte))
+            .with_incognito(fichiers::prive())
             .with_custom_protocol("hivora".into(), |_, demande| servir(&demande))
             .with_ipc_handler(move |message: Request<String>| {
                 if let Some(c) = commandes::accepter(&message.uri().to_string(), message.body()) {
@@ -224,7 +228,11 @@ impl Navigateur {
             }
         }
         let mut onglets = Onglets::dans(espaces.actif());
-        let (session, contenu) = Session::ouvrir(plateforme::dossier_donnees());
+        let (session, contenu) = if fichiers::prive() {
+            Default::default()
+        } else {
+            Session::ouvrir(plateforme::dossier_donnees())
+        };
         if !reglages.accueil {
             onglets.reprendre(contenu, |e| espaces.existe(e));
             onglets.reveiller(maintenant());
@@ -595,6 +603,7 @@ impl Navigateur {
             Evenement::Raccourci(_) if !self.profil.fait => return,
             Evenement::Raccourci(r) => match r {
                 Raccourci::Nouveau => self.commander(Commande::Nouveau),
+                Raccourci::FenetrePrivee => self.commander(Commande::FenetrePrivee),
                 Raccourci::Rouvrir => self.commander(Commande::Rouvrir),
                 Raccourci::Fermer => self.commander(Commande::Fermer {
                     id: self.id_actif(),
@@ -645,6 +654,10 @@ impl Navigateur {
     }
 
     fn commander(&mut self, commande: Commande) {
+        // Les espaces ont des dossiers sur le disque : une fenêtre privée n'y touche pas.
+        if fichiers::prive() && commande.touche_aux_espaces() {
+            return;
+        }
         let actif = self.id_actif();
         let vue = self.vues.get(&actif);
         match commande {
@@ -845,6 +858,35 @@ impl Navigateur {
                 signaler_echec(self.favoris.supprimer_dossier(id));
                 self.montrer_favoris();
             }
+            Commande::PlacerFavori {
+                adresse,
+                repere,
+                apres,
+            } => {
+                signaler_echec(self.favoris.placer(&adresse, &repere, apres));
+                self.montrer_favoris();
+            }
+            Commande::ChercherImports => {
+                let sources: Vec<_> = import::chercher(&plateforme::navigateurs())
+                    .iter()
+                    .map(|s| json!({ "id": s.id, "nom": s.nom, "nouveaux": self.favoris.nouveaux(&s.favoris) }))
+                    .collect();
+                let script = format!("afficherImports({})", json!(sources));
+                noter(Some(self.interface.evaluate_script(&script)));
+            }
+            Commande::Importer { source } => {
+                let sources = import::chercher(&plateforme::navigateurs());
+                if let Some(s) = sources.into_iter().find(|s| s.id == source) {
+                    match self.favoris.importer(s.favoris) {
+                        Ok(n) => {
+                            self.montrer_favoris();
+                            let script = format!("importFini({n})");
+                            noter(Some(self.interface.evaluate_script(&script)));
+                        }
+                        Err(e) => eprintln!("favoris : {e}"),
+                    }
+                }
+            }
             Commande::RangerFavori { adresse, dossier } => {
                 signaler_echec(self.favoris.ranger(&adresse, dossier));
                 self.montrer_favoris();
@@ -999,6 +1041,11 @@ impl Navigateur {
                 self.tenir_les_scripts();
                 let vue = self.vues.get(&self.id_actif());
                 noter(vue.map(WebView::reload));
+            }
+            Commande::FenetrePrivee => {
+                let hivora = std::env::current_exe();
+                let ouverte = hivora.and_then(|h| process::Command::new(h).arg("--prive").spawn());
+                signaler_echec(ouverte.map(drop));
             }
             Commande::Examiner => {
                 let id = self.id_actif();
@@ -1235,7 +1282,12 @@ impl Navigateur {
                 };
                 o.icone = image.clone();
                 let ici = o.espace == self.espaces.actif();
-                let icone = if ici { image.as_str() } else { "" };
+                // En privé, une icône rafraîchie dirait que ce favori a été ouvert.
+                let icone = if ici && !fichiers::prive() {
+                    image.as_str()
+                } else {
+                    ""
+                };
                 match self.favoris.rafraichir_icone(&o.adresse, icone) {
                     Ok(true) => self.montrer_favoris(),
                     Ok(false) => {}
@@ -1417,8 +1469,15 @@ impl Navigateur {
         };
         self.fenetre.set_title(&match titre.as_str() {
             "" => "Hivora Browser".to_string(),
+            t if fichiers::prive() => format!("{t} — Hivora Browser (privé)"),
             t => format!("{t} — Hivora Browser"),
         });
+        let prive = fichiers::prive();
+        // En privé, on reste dans l'espace d'où l'on vient.
+        let espaces = self.espaces.liste().iter();
+        let espaces: Vec<_> = espaces
+            .filter(|e| !prive || e.id == self.espaces.actif())
+            .collect();
         // Du JSON est aussi du JavaScript valide : rien ne peut sortir de la valeur.
         let etat = json!({
             "onglets": self.onglets.liste(),
@@ -1432,7 +1491,8 @@ impl Navigateur {
             "attend": actif.montre_le_site() && self.attentes.contains_key(&actif.id),
             "reglages": self.reglages,
             "groupes": self.onglets.groupes(),
-            "espaces": self.espaces.liste(),
+            "espaces": espaces,
+            "prive": prive,
             "espace": self.espaces.actif(),
             "aRouvrir": self.onglets.a_rouvrir(),
             "volet": self.volet,

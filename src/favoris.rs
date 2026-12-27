@@ -1,5 +1,6 @@
 //! Les favoris et leurs dossiers, dans `favoris.json`.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::adresse::{comme_adresse, est_web};
 use crate::fichiers;
+use crate::import::Importe;
 
 const FICHIER: &str = "favoris.json";
 /// À augmenter à chaque changement de format, avec sa migration et son test.
@@ -212,6 +214,62 @@ impl Favoris {
             }
         })
     }
+
+    /// Juste avant ou juste après cet autre favori, dans le même dossier que lui.
+    pub fn placer(&mut self, adresse: &str, repere: &str, apres: bool) -> io::Result<()> {
+        self.changer(|liste| {
+            let ou = |l: &[Favori], a: &str| l.iter().position(|f| f.adresse == a);
+            let (Some(de), Some(_), true) =
+                (ou(liste, adresse), ou(liste, repere), adresse != repere)
+            else {
+                return;
+            };
+            let mut f = liste.remove(de);
+            if let Some(vers) = ou(liste, repere) {
+                f.dossier = liste[vers].dossier;
+                liste.insert(vers + usize::from(apres), f);
+            }
+        })
+    }
+
+    /// Combien de ces favoris ne sont pas encore ici.
+    pub fn nouveaux(&self, importes: &[Importe]) -> usize {
+        let mut vus: HashSet<_> = self.liste().iter().map(|f| f.adresse.as_str()).collect();
+        importes.iter().filter(|i| vus.insert(&i.adresse)).count()
+    }
+
+    /// Ajoute ceux qui manquent, sans toucher aux autres. Un dossier du même nom sert à nouveau. Rend leur nombre.
+    pub fn importer(&mut self, importes: Vec<Importe>) -> io::Result<usize> {
+        let mut ajoutes = 0;
+        self.changer_tout(|c| {
+            let mut vus: HashSet<_> = c.favoris.iter().map(|f| f.adresse.clone()).collect();
+            for i in importes {
+                if !vus.insert(i.adresse.clone()) {
+                    continue;
+                }
+                // Trop long : la fin du chemin en dit plus que le début.
+                let trop = i.dossier.chars().count().saturating_sub(DOSSIER_MAX);
+                let nom: String = i.dossier.chars().skip(trop).collect();
+                let dossier = (!nom.is_empty()).then(|| {
+                    if let Some(d) = c.dossiers.iter().find(|d| d.nom == nom) {
+                        return d.id;
+                    }
+                    let id = 1 + c.dossiers.iter().map(|d| d.id).max().unwrap_or(0);
+                    c.dossiers.push(Dossier { id, nom });
+                    id
+                });
+                c.favoris.push(Favori {
+                    titre: i.titre.chars().take(TITRE_MAX).collect(),
+                    adresse: i.adresse,
+                    icone: String::new(), // elle arrive à la première visite
+                    montre: i.en_vue,
+                    dossier,
+                });
+                ajoutes += 1;
+            }
+        })?;
+        Ok(ajoutes)
+    }
 }
 
 /// Un fichier abîmé est mis de côté, jamais effacé. Celui d'une version plus récente n'est pas touché.
@@ -345,6 +403,62 @@ mod tests {
         relus.supprimer_dossier(un).unwrap();
         relus.ranger("https://b.fr/", None).unwrap();
         assert_eq!(ou(&relus), [None, None], "aucun favori perdu");
+        assert_eq!(relus.contenu().dossiers.len(), 1);
+    }
+
+    #[test]
+    fn placer_change_l_ordre_et_le_dossier() {
+        let d = Temporaire::nouveau("favoris-ordre");
+        let mut f = Favoris::lire(&d.0);
+        for a in ["https://a.fr/", "https://b.fr/", "https://c.fr/"] {
+            f.basculer(favori(a)).unwrap();
+        }
+        let ordre = |d: &Path| -> String {
+            let f = Favoris::lire(d);
+            f.liste().iter().map(|f| &f.adresse[8..9]).collect()
+        };
+        f.placer("https://a.fr/", "https://c.fr/", true).unwrap();
+        assert_eq!(ordre(&d.0), "bca");
+        f.placer("https://a.fr/", "https://b.fr/", false).unwrap();
+        assert_eq!(ordre(&d.0), "abc");
+        f.placer("https://a.fr/", "https://a.fr/", true).unwrap();
+        f.placer("https://a.fr/", "https://z.fr/", true).unwrap();
+        f.placer("https://z.fr/", "https://a.fr/", true).unwrap();
+        assert_eq!(ordre(&d.0), "abc");
+        let id = f.creer_dossier(Some("https://c.fr/")).unwrap();
+        f.placer("https://a.fr/", "https://c.fr/", false).unwrap();
+        assert_eq!(ordre(&d.0), "bac");
+        assert_eq!(f.liste()[1].dossier, Some(id));
+    }
+
+    #[test]
+    fn importer_ajoute_ce_qui_manque_une_seule_fois() {
+        let d = Temporaire::nouveau("favoris-import");
+        let mut f = Favoris::lire(&d.0);
+        f.basculer(favori("https://a.fr/")).unwrap();
+        let recus = || {
+            let un = |adresse: &str, dossier: &str, en_vue| Importe {
+                adresse: adresse.into(),
+                titre: "Autre".into(),
+                dossier: dossier.into(),
+                en_vue,
+            };
+            vec![
+                un("https://a.fr/", "", true),
+                un("https://b.fr/", "Cuisine", false),
+                un("https://b.fr/", "", true),
+                un("https://c.fr/", "Cuisine", false),
+                un("https://d.fr/", "", false),
+            ]
+        };
+        assert_eq!(f.nouveaux(&recus()), 3);
+        assert_eq!(f.importer(recus()).unwrap(), 3);
+        assert_eq!(f.nouveaux(&recus()), 0);
+        assert_eq!(f.importer(recus()).unwrap(), 0);
+        let relus = Favoris::lire(&d.0);
+        assert_eq!(relus.liste()[0].titre, "Titre", "le sien ne change pas");
+        let ou: Vec<_> = relus.liste().iter().map(|f| f.dossier).collect();
+        assert_eq!(ou, [None, Some(1), Some(1), None]);
         assert_eq!(relus.contenu().dossiers.len(), 1);
     }
 

@@ -76,6 +76,9 @@ body { --rail: 60px; } body.sans-rail { --rail: 0px; }
 .sans-rail .z-rail, body:not(.sans-rail) #espace { display: none; }
 #espace { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 190px; height: 32px; margin-left: 8px; padding: 0 9px; border: 1px solid var(--trait); border-radius: 9px; background: var(--champ); font-weight: 500; }
 #espace:hover { border-color: var(--e); }
+/* Une fenêtre privée se reconnaît sans lire : tout le cadre est violet. */
+body.prive { --dose: 30%; } .prive #espace { border-color: var(--e); background: color-mix(in oklab, var(--e) 24%, var(--champ)); } .prive :is(#m-espaces, #meteo, #ici, .avatar) { display: none; }
+#note-privee { max-width: 560px; margin: 22px auto 0; padding: 14px 20px; border-radius: 18px; background: color-mix(in oklab, var(--e) 14%, var(--carte)); text-align: left; line-height: 1.5; } #note-privee p { margin: 0; } #note-privee p + p { margin-top: 8px; color: var(--doux); font-size: 13px; }
 #espace i { flex: none; width: 11px; height: 11px; border-radius: 4px; background: var(--e); }
 #espace span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #espace .i { width: 13px; height: 13px; color: var(--doux); }
@@ -207,6 +210,8 @@ li:hover .fermer, [aria-current] + .fermer, .fermer:focus-visible { opacity: 0.8
 /* On y glisse un onglet, ou on en sort un. */
 #repos.visee { display: flex !important; box-shadow: inset 0 0 0 2px var(--miel); } #repos[hidden].visee { position: fixed; z-index: 4; top: 41px; left: var(--rail); right: 0; height: 33px; } .cote #repos[hidden].visee { position: static; }
 #repos[hidden].visee::after { content: attr(data-depot); font-size: 12.5px; color: var(--doux); } #repos[hidden].visee #au-repos { display: none; }
+#liste-favoris .favori { position: relative; } #liste-favoris :is(.pose-avant, .pose-apres)::before { content: ""; position: absolute; z-index: 1; left: 8px; right: 8px; height: 3px; border-radius: 2px; background: var(--miel); pointer-events: none; } #liste-favoris .pose-avant::before { top: -2px; } #liste-favoris .pose-apres::before { bottom: -2px; }
+#liste-favoris .visee { box-shadow: inset 0 0 0 2px var(--miel); }
 .z-onglets.visee { box-shadow: inset 0 0 0 2px var(--miel); }
 .cote #repos { align-items: start; max-height: 38vh; padding: 8px 10px; border: 0; border-top: 1px solid var(--trait); border-right: 1px solid var(--trait); } .cote #repos > .i { margin-top: 5px; }
 .cote #au-repos { flex-direction: column; max-height: calc(38vh - 17px); overflow: hidden auto; } .cote #au-repos li { flex: none; max-width: none; }
@@ -305,6 +310,7 @@ body:not(.cote).avec-repos #volet { top: 121px; } .cote #volet { top: 41px; left
 #volet section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ligne { display: flex; align-items: center; gap: 12px; flex: none; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--trait); text-align: left; }
 .ligne .i { color: var(--doux); }
+[data-nom="menu"] { padding: 6px 0; } [data-nom="menu"] .ligne { height: 42px; border-bottom: 0; } [data-nom="menu"] hr { flex: none; width: 100%; height: 1px; margin: 6px 0; border: 0; background: var(--trait); }
 .ligne span { flex: 1; }
 .ligne kbd { font: inherit; font-size: 12px; color: var(--doux); }
 .ligne:hover, .page:hover { background: color-mix(in oklch, var(--miel), transparent 88%); }
@@ -334,7 +340,7 @@ progress { grid-column: 2 / -1; width: 100%; height: 5px; margin: 5px 0 2px; acc
 .actions { display: flex; gap: 8px; flex: none; margin-right: 8px; font-size: 12.5px; }
 .actions button, #volet footer button { text-decoration: underline; text-decoration-color: var(--miel); text-underline-offset: 3px; }
 #avis { flex: none; margin: 0; padding: 12px 14px; background: color-mix(in oklch, var(--miel), transparent 78%); border-bottom: 1px solid var(--trait); }
-#volet footer { flex: none; display: flex; justify-content: end; padding: 11px 14px; border-top: 1px solid var(--trait); font-size: 13px; }
+#volet footer { flex: none; display: flex; justify-content: end; gap: 18px; padding: 11px 14px; border-top: 1px solid var(--trait); font-size: 13px; }
 #volet footer:has([hidden]) { display: none; }
 
 /* ---- Vue scindée. Le tour (5) et la séparation (12) sont aussi dans src/fenetre.rs. ---- */
@@ -478,6 +484,7 @@ body.flottant { display: block; background: none; } html:has(> .flottant) { back
   .rang.ici { background: color-mix(in oklch, var(--miel), transparent 82%); font-weight: 500; } .rang.ici .i { color: var(--texte); }
   .rang .coche { width: 17px; height: 17px; stroke-width: 2.4; } .rang.danger, .rang.danger .i { color: var(--danger); } .rang.danger:hover { background: color-mix(in oklch, var(--danger), transparent 88%); }
   .vignette.pile.seul { grid-template-columns: auto; } .rang:focus-visible { outline-offset: -2px; }
+  .case { position: relative; } .case:is(.pose-avant, .pose-apres)::before { content: ""; position: absolute; top: 8px; height: 48px; width: 3px; border-radius: 2px; background: var(--miel); } .pose-avant::before { left: -2px; } .pose-apres::before { right: -2px; }
   .case.visee .vignette { box-shadow: 0 0 0 2.5px var(--miel); transform: scale(1.12); } .tete.visee { border-radius: 11px; box-shadow: inset 0 0 0 2px var(--miel); }
   .crayon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; color: var(--doux); } .crayon:hover { background: color-mix(in oklch, var(--texte), transparent 92%); color: var(--texte); }
   .teinte { flex: none; width: 14px; height: 14px; margin: 0 2px; border-radius: 5px; background: var(--c); }

@@ -39,7 +39,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 ## Version 1 (Windows)
 
 1. [x] Fenêtre, onglets, barre d'adresse (détail ci-dessous)
-2. [x] Favoris : étoile ou Ctrl+D, accueil, colonne, renommer, retirer, dossiers (un seul niveau). Pas encore : ordre à la souris, import d'un autre navigateur
+2. [x] Favoris : étoile ou Ctrl+D, accueil, colonne, renommer, retirer, dossiers (un seul niveau). Ordre à la souris ou au clavier ; import depuis un navigateur de la famille de Chrome. Pas encore : ordre des dossiers, import depuis Firefox
 3. [x] Bloqueur de pub et de traqueurs : EasyList, EasyPrivacy, Liste FR ; compteur, arrêt par site, bilan du jour
 4. [x] Espaces séparés : connexions, onglets, favoris et historique propres à chacun ; couleur et raccourcis au choix ; ajouter, renommer, supprimer. Pas encore : déplacer un onglet d'un espace à l'autre, ordre des raccourcis à la souris
 5. [x] Onglets en veille (6 vrais sites cachés : 873 Mo, 505 Mo allégés, 476 Mo figés, environ 200 Mo avec 5 fermés)
@@ -53,7 +53,8 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 13. [x] Droits des sites : tout refusé d'office, choix par site et par espace
 14. [x] Protection contre l'empreinte, désactivée d'origine. À décider après essai : l'activer pour tous
 15. [x] Cadenas : connexion, certificat, cookies ; données effacées par site ou pour tout l'espace. Pas encore : liste des cookies un par un, effacement à la fermeture
-16. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
+16. [x] Navigation privée : fenêtre à part (Ctrl+Maj+N), rien sur le disque
+17. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
 
 ### Étape 1 en détail
 

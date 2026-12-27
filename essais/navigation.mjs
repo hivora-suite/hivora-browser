@@ -1,5 +1,5 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo|repos|suggestions|droits|empreinte|donnees]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo|repos|suggestions|droits|empreinte|donnees|favoris|privee]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import https from "node:https";
@@ -74,7 +74,7 @@ function lancer() {
   sortie = undefined;
   programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -977,6 +977,133 @@ const donneesSites = {
   },
 };
 const appuyerSur = (classe) => dansPanneau(`p.querySelector(".rang.${classe}").click()`);
+const privee = {
+  async "le menu range ses lignes en trois groupes"() {
+    await clic("menu");
+    await attendre("le menu", () => js(ui, `document.getElementById("volet-titre").textContent === T.menu`));
+    assert.equal(await js(ui, `[...document.querySelectorAll('[data-nom="menu"] > *')].map((e) => e.id.slice(2) || "|").join(" ")`), "nouveau prive | favoris historique telechargements | espaces imprimer reglages quitter");
+    await pause(400);
+    await capture("menu");
+    await clic("volet-fermer");
+  },
+  async "une fenêtre privée ne partage rien et ne laisse rien sur le disque"() {
+    const normale = ui, lu = (nom) => { try { return fs.readFileSync(path.join(donnees, nom), "utf8"); } catch { return ""; } };
+    await taper(`${site}/connecter/camille`);
+    await quand("connecté", (e) => e.actif === "connecté");
+    await js(ui, `envoyer("autoriser", { site: "${site}", droit: "micro", oui: true })`);
+    await attendre("le droit", () => lu("droits.json").includes("micro"));
+    const ouvrir = async () => {
+      await js(normale, `$("m-prive").click()`);
+      ui = await attendre("la fenêtre privée", async () => (await pages()).find((p) => p.url === INTERFACE && p.id !== normale.id), 15000);
+      await quand("son accueil", (e) => e.accueil && e.onglets.length === 1);
+      await attendre("privée", () => js(ui, `document.body.classList.contains("prive") && profil?.fait`));
+    };
+    const fermer = async () => {
+      await js(ui, `setTimeout(() => $("quitter").click())`);
+      await attendre("fermée", async () => (await pages()).filter((p) => p.url === INTERFACE).length === 1);
+      ui = normale;
+    };
+    await ouvrir();
+    await pause(2600); // la fenêtre normale enregistre ses propres onglets
+    await capture("privee");
+    assert.equal(await js(ui, "Object.keys(dernier.droits).length"), 0, "aucun droit repris");
+    await ouvrirPanneau("espace");
+    assert.equal(await dansPanneau(`p.querySelectorAll(".un-espace").length`), 0, "les panneaux s'ouvrent, sans les espaces");
+    await js(ui, "fermerPanneau()");
+    const avant = ["reglages.json", "droits.json", "espaces.json", "session.json", "historique.jsonl", "telechargements.json", "bilan.json"].map(lu);
+    await taper(`${site}/qui`);
+    await quand("pas connecté", (e) => e.actif === "personne");
+    const marque = "zz-marque-secrete";
+    await taper(`${site}/connecter/zzmarquecookie`);
+    await quand("connecté en privé", (e) => e.actif === "connecté");
+    await taper(`${site}/${marque}`);
+    await quand("la page secrète", (e) => e.actif === `Page /${marque}` && e.site);
+    const page = await vue(`/${marque}`);
+    await js(page, `localStorage.setItem("x", "zz-marque-secrete"); document.cookie = "y=zz-marque-secrete; max-age=9999"`);
+    await js(ui, `envoyer("basculerBlocage")`);
+    await attendre("le bouclier coupé ici", () => js(ui, "dernier.reglages.sans_blocage.length === 1"));
+    await js(ui, `envoyer("autoriser", { site: "${site}", droit: "camera", oui: true })`);
+    await js(ui, `envoyer("autoriser", { site: "${site}", droit: "position", oui: true })`);
+    await attendre("les deux droits, ici", () => js(ui, `dernier.droits["${site}"]?.length === 2`));
+    await js(ui, `envoyer("creerEspace", { nom: "non" })`);
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await taper(`${site}/icone`);
+    await quand("/icone", (e) => e.actif === "Page /icone" && e.site);
+    await js(ui, `envoyer("basculerFavori")`);
+    await attendre("le favori gardé", () => lu("favoris.json").includes("/icone"));
+    await pause(2500); // la session s'écrit après deux secondes
+    await fermer();
+    await pause(500);
+    assert.deepEqual(["reglages.json", "droits.json", "espaces.json", "session.json", "historique.jsonl", "telechargements.json", "bilan.json"].map(lu), avant, "aucun fichier changé");
+    const traces = [];
+    let vus = 0;
+    for (const f of fs.readdirSync(donnees, { recursive: true, withFileTypes: true })) {
+      if (!f.isFile()) continue;
+      const ou = path.join(f.parentPath, f.name);
+      try { const t = fs.readFileSync(ou); vus++; if (["zz-marque-secrete", "zzmarquecookie"].some((m) => t.includes(m) || t.includes(Buffer.from(m, "utf16le")))) traces.push(ou); } catch {}
+    }
+    assert.ok(vus > 50, `${vus} fichiers fouillés`);
+    assert.deepEqual(traces, []);
+    // La fenêtre normale n'a pas bougé, et une nouvelle fenêtre privée repart de zéro.
+    await taper(`${site}/qui`);
+    await quand("toujours connecté", (e) => e.actif === "camille");
+    await ouvrir();
+    await taper(`${site}/qui`);
+    await quand("oublié", (e) => e.actif === "personne");
+    await fermer();
+  },
+};
+const favorisSuite = {
+  async "l'import montre d'abord ce qu'il a trouvé, puis n'ajoute que ce qui manque"() {
+    const lu = () => { try { return JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8")); } catch { return { favoris: [], dossiers: [] }; } };
+    await clic("menu");
+    await clic("m-favoris");
+    await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.favorisCourt`));
+    await clic("importer");
+    await attendre("rien trouvé", () => dansPanneau("p.innerText.trim() === T.rienAImporter"));
+    await js(ui, "fermerPanneau()");
+    const brave = path.join(donnees, "autres", "BraveSoftware", "Brave-Browser", "User Data", "Default");
+    fs.mkdirSync(brave, { recursive: true });
+    const url = (n) => ({ type: "url", name: `Site ${n}`, url: `${site}/${n}` });
+    fs.writeFileSync(path.join(brave, "Bookmarks"), JSON.stringify({ roots: { bookmark_bar: { children: [url(1), url(2), url(3), { type: "folder", name: "Cuisine", children: [url(4), url(5)] }] }, other: { children: [url(6), { type: "url", name: "x", url: "javascript:alert(1)" }] } } }));
+    await pause(400);
+    await clic("importer");
+    await attendre("Brave", () => dansPanneau("p.innerText.includes(`Brave : ${T.nombreFavoris(6)}`)"));
+    assert.equal(lu().favoris.length, 0, "rien n'est ajouté avant le choix");
+    await pause(350);
+    await capturePanneau("importer");
+    await dansPanneau(`p.querySelector("button").click()`);
+    await attendre("importés", () => lu().favoris.length === 6 && js(ui, `document.getElementById("importer").textContent === T.importes(6)`));
+    assert.deepEqual(lu().dossiers.map((d) => d.nom), ["Cuisine"]);
+    await pause(400);
+    await clic("importer");
+    await attendre("déjà fait", () => dansPanneau(`p.innerText.includes(T.dejaImporte) && !p.querySelector("button")`));
+    await js(ui, "fermerPanneau()");
+    await capture("importes");
+  },
+  async "l'ordre des favoris se change à la souris et au clavier, dans le volet et dans le menu de l'espace"() {
+    const ordre = () => JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8")).favoris.map((f) => f.adresse.at(-1) + (f.dossier ? "d" : "")).join(" ");
+    const li = (n) => `[...document.querySelectorAll("#liste-favoris li")].find((l) => l.dataset.cle === "${site}/${n}")`;
+    assert.equal(await ordre(), "1 2 3 4d 5d 6");
+    await glisserDans(ui, li(3), li(1), async () => { assert.equal(await js(ui, `document.querySelectorAll("#liste-favoris .pose-avant").length`), 1); await capture("ordre"); });
+    await attendre("avant le premier", () => ordre() === "3 1 2 4d 5d 6");
+    assert.equal(await js(ui, `document.querySelectorAll(".pose-avant, .pose-apres, .fantome").length`), 0);
+    await glisserDans(ui, li(2), li(5));
+    await attendre("dans le dossier, avant le cinquième", () => ordre() === "3 1 4d 2d 5d 6");
+    await glisserDans(ui, li(2), li(6));
+    await attendre("sorti du dossier", () => ordre() === "3 1 4d 5d 2 6");
+    await js(ui, `(() => { const b = ${li(6)}.querySelector(".page"); b.focus(); b.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })); })()`);
+    await attendre("au clavier", () => ordre() === "3 1 4d 5d 6 2");
+    assert.equal(await js(ui, "document.activeElement.closest('li')?.dataset.cle"), `${site}/6`, "le clavier le suit");
+    await clic("volet-fermer");
+    await ouvrirPanneau("espace");
+    const page = (await pages()).find((p) => p.url.endsWith("/panneau")), une = (n) => `document.querySelector('[data-adresse="${site}/${n}"]')`;
+    await glisserDans(page, une(1), une(3), async () => { await pause(250); await capturePanneau("ordre-espace"); });
+    await attendre("dans le menu de l'espace", () => ordre() === "1 3 4d 5d 6 2");
+    await js(ui, "fermerPanneau()");
+  },
+};
 // Ce que lisent les scripts d'empreinte courants, et ce qui doit rester exact.
 const RELEVE = `(async () => {
   const c = document.createElement("canvas"); [c.width, c.height] = [220, 60];
@@ -2010,7 +2137,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos, suggestions, droits, empreinte, donnees: donneesSites }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos, suggestions, droits, empreinte, donnees: donneesSites, favoris: favorisSuite, privee }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

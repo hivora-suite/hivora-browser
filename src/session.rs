@@ -50,6 +50,8 @@ pub struct GroupeGarde {
     pub plie: bool,
 }
 
+/// Celle d'une fenêtre privée est vide et sans verrou : rien à retrouver, rien à garder.
+#[derive(Default)]
 pub struct Session {
     dossier: PathBuf,
     /// Une seule fenêtre tient la session ; une autre, ouverte en même temps, n'y touche pas.

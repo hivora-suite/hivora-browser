@@ -1,6 +1,5 @@
 //! Réglages gardés d'une session à l'autre, dans `reglages.json`.
 
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -54,7 +53,7 @@ pub struct Reglages {
 impl Reglages {
     /// Un fichier absent ou illisible donne les réglages d'origine.
     pub fn lire(dossier: &Path) -> Self {
-        fs::read(dossier.join(FICHIER))
+        fichiers::lire(&dossier.join(FICHIER))
             .ok()
             .and_then(|t| serde_json::from_slice(&t).ok())
             .unwrap_or_default()
@@ -70,6 +69,8 @@ impl Reglages {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

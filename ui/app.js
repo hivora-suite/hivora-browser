@@ -556,6 +556,12 @@ function afficherAdresse(id, adresse) {
 
 function afficher(etat) {
   dernier = etat;
+  if (etat.prive !== prive) {
+    prive = etat.prive;
+    document.body.classList.add("prive");
+    $("note-privee").hidden = false;
+    saluer();
+  }
   const { onglets, actif } = etat;
   const o = onglets.find((o) => o.id === actif);
   cote = etat.reglages.cote;
@@ -658,6 +664,7 @@ $("volet-fermer").onclick = () => envoyer("fermerVolet");
 $("volet").onkeydown = (e) => { if (e.key === "Escape") envoyer("fermerVolet"); };
 $("m-nouveau").onclick = () => { envoyer("fermerVolet"); envoyer("nouveau"); };
 $("m-espaces").onclick = () => envoyer("volet", { nom: "espaces" });
+$("m-prive").onclick = () => { envoyer("fermerVolet"); envoyer("fenetrePrivee"); };
 $("m-favoris").onclick = () => envoyer("volet", { nom: "favoris" });
 $("m-historique").onclick = () => envoyer("volet", { nom: "historique" });
 $("m-telechargements").onclick = () => envoyer("volet", { nom: "telechargements" });
@@ -681,7 +688,8 @@ function croix(aide, action) {
 // ---- Espaces.
 const COULEURS = ["miel", "bleu", "violet", "rouge", "vert"]; // src/espaces.rs
 let espaces = [], espace = "", aSupprimer = null;
-const nomDe = (e) => e.nom || T.nomsEspaces[e.id] || e.id;
+let prive = false; // une fenêtre privée, jusqu'à sa fermeture
+const nomDe = (e) => prive ? T.prive : e.nom || T.nomsEspaces[e.id] || e.id;
 const initiale = (e) => [...nomDe(e)][0].toUpperCase();
 const espaceActif = () => espaces.find((e) => e.id === espace);
 function afficherEspaces(etat) {
@@ -709,14 +717,14 @@ function nommerEspace() {
 }
 function dessinerEspaces() {
   const ici = espaceActif(), nom = nomDe(ici);
-  document.body.dataset.c = ici.couleur;
+  document.body.dataset.c = prive ? "violet" : ici.couleur;
   for (const e of document.querySelectorAll(".embleme")) e.textContent = initiale(ici);
   $("ici").lastElementChild.textContent = nom;
   $("ici").title = `${nom}\n${T.espaces}`;
   $("ici").setAttribute("aria-label", `${nom}. ${T.espaces}`);
   $("espace").children[1].textContent = nom;
   $("espace").setAttribute("aria-label", `${nom}. ${T.espaceEtFavoris}`);
-  $("titre-espace").textContent = T.titreEspace(nom);
+  $("titre-espace").textContent = prive ? T.fenetrePrivee : T.titreEspace(nom);
   const autres = espaces.filter((e) => e.id !== espace).map((e) => {
     const b = element("button", "b", initiale(e));
     b.dataset.espace = e.id;
@@ -1000,12 +1008,29 @@ function dessinerFavoris() {
   // Garder le clavier où il est : la liste est redessinée après chaque changement.
   if (avant) ([...zone.children].find((l) => l.dataset.cle === avant)?.querySelector(`.${classe}`) ?? $("volet-fermer")).focus();
 }
-// Glisser un favori sur un dossier, ou sur ce qu'il contient, l'y range ; ailleurs dans la liste, il en sort.
-function dossierVise(e) {
+// Glisser un favori sur un dossier l'y range ; entre deux favoris, il prend cette place, et leur dossier.
+function dossierVise(e, x, y) {
   if (!e?.closest("#liste-favoris")) return null;
-  const li = e.closest("li"), dossier = li?.dataset.dossier ? Number(li.dataset.dossier) : favoris.find((f) => f.adresse === li?.dataset.cle)?.dossier ?? null;
-  return { e: $("liste-favoris").querySelector(`[data-dossier="${dossier}"]`), dossier };
+  const li = e.closest("li") ?? [...$("liste-favoris").children].at(-1);
+  if (li.dataset.dossier) return { e: li, dossier: Number(li.dataset.dossier) };
+  const r = li.getBoundingClientRect(), apres = y > r.top + r.height / 2;
+  return { e: li, repere: li.dataset.cle, apres, marque: apres ? "pose-apres" : "pose-avant" };
 }
+// Au clavier : Alt+↑ ou Alt+↓, sans sortir de son dossier.
+$("liste-favoris").addEventListener("keydown", (e) => {
+  const li = e.target.closest(".favori"), bas = e.key === "ArrowDown";
+  if (!li || !e.altKey || !(bas || e.key === "ArrowUp") || e.target.matches("input")) return;
+  e.preventDefault();
+  const f = favoris.find((f) => f.adresse === li.dataset.cle), siens = contenuDe(f.dossier ?? null), autre = siens[siens.indexOf(f) + (bas ? 1 : -1)];
+  if (autre) envoyer("placerFavori", { adresse: f.adresse, repere: autre.adresse, apres: bas });
+});
+// Reprendre les favoris d'un autre navigateur : Rust les cherche, puis la personne choisit.
+$("importer").onclick = () => envoyer("chercherImports");
+$("importer").onblur = () => { $("importer").textContent = T.importer; };
+const afficherImports = (sources) => menuSous($("importer"), sources.length
+  ? [{ texte: T.importerDepuis }, ...sources.map((s) => ({ texte: s.nouveaux ? `${s.nom} : ${T.nombreFavoris(s.nouveaux)}` : `${s.nom} : ${T.dejaImporte}`, ...(s.nouveaux && { commande: { action: "importer", source: s.id } }) }))]
+  : [{ texte: T.rienAImporter }]);
+function importFini(n) { $("importer").textContent = T.importes(n); $("importer").focus(); }
 $("nouveau-dossier").onclick = () => envoyer("creerDossier", { adresse: null });
 $("ajouter-site").onsubmit = (e) => {
   e.preventDefault();

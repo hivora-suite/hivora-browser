@@ -112,7 +112,7 @@ impl Meteo {
     /// Un fichier abîmé est mis de côté.
     pub fn lire(dossier: PathBuf) -> Self {
         let fichier = dossier.join(FICHIER);
-        let contenu = fs::read(&fichier).map_or_else(
+        let contenu = fichiers::lire(&fichier).map_or_else(
             |_| Contenu::default(),
             |octets| {
                 serde_json::from_slice(&octets).unwrap_or_else(|_| {

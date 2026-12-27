@@ -28,7 +28,7 @@ function saluer() {
   const d = new Date(), heure = d.getHours() + d.getMinutes() / 60, nom = (essai ?? profil.nom).trim();
   const bonjour = heure > 4 && heure < 18 ? T.bonjour : T.bonsoir;
   const texte = () => [bonjour, ...(nom ? [", ", element("b", "", nom)] : [])];
-  $("salut").replaceChildren(...texte());
+  $("salut").replaceChildren(...(prive ? [T.navigationPrivee] : texte()));
   $("b-titre").replaceChildren(...(nom ? texte() : [T.bienvenue]));
   $("date").textContent = d.toLocaleDateString(LANGUE, { weekday: "long", day: "numeric", month: "long" });
   for (const a of document.querySelectorAll(".avatar")) {

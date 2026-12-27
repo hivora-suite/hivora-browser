@@ -1,6 +1,5 @@
 //! Les téléchargements : ceux en cours, et la liste des précédents dans `telechargements.json`.
 
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 
@@ -133,7 +132,7 @@ impl Telechargements {
     }
 
     fn finis(&self) -> Vec<Telechargement> {
-        fs::read(self.dossier.join(FICHIER))
+        fichiers::lire(&self.dossier.join(FICHIER))
             .ok()
             .and_then(|t| serde_json::from_slice(&t).ok())
             .unwrap_or_default()
@@ -142,6 +141,8 @@ impl Telechargements {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

@@ -50,7 +50,7 @@ impl Historique {
     }
 
     pub fn ajouter(&self, visite: &Visite) -> io::Result<()> {
-        if !est_web(&visite.adresse) {
+        if fichiers::prive() || !est_web(&visite.adresse) {
             return Ok(());
         }
         fs::create_dir_all(&self.dossier)?;

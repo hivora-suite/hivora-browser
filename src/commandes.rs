@@ -76,6 +76,17 @@ pub enum Commande {
         adresse: String,
         dossier: Option<u32>,
     },
+    /// Juste avant ou après un autre favori, dans son dossier.
+    PlacerFavori {
+        adresse: String,
+        repere: String,
+        apres: bool,
+    },
+    /// Quels autres navigateurs ont des favoris à reprendre.
+    ChercherImports,
+    Importer {
+        source: String,
+    },
     /// Juste avant cet onglet, ou au bout ; dans ce groupe, si la place le permet.
     DeplacerOnglets {
         ids: Vec<Id>,
@@ -202,6 +213,7 @@ pub enum Commande {
     },
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
+    FenetrePrivee,
     /// La connexion, le certificat et les cookies du site affiché.
     Examiner,
     VoirCertificat,
@@ -258,6 +270,19 @@ pub enum Volet {
 }
 
 /// `source` : la page qui envoie le message, d'après le moteur.
+impl Commande {
+    pub fn touche_aux_espaces(&self) -> bool {
+        matches!(
+            self,
+            Self::ChangerEspace { .. }
+                | Self::CreerEspace { .. }
+                | Self::RenommerEspace { .. }
+                | Self::ColorerEspace { .. }
+                | Self::SupprimerEspace { .. }
+        )
+    }
+}
+
 pub fn accepter(source: &str, corps: &str) -> Option<Commande> {
     if source != crate::plateforme::INTERFACE {
         return None;
@@ -269,6 +294,7 @@ pub fn accepter(source: &str, corps: &str) -> Option<Commande> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Raccourci {
     Nouveau,
+    FenetrePrivee,
     Fermer,
     Rouvrir,
     OngletSuivant,
