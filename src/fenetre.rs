@@ -43,6 +43,11 @@ const VOLET: f64 = 340.0;
 const SITE_MIN: f64 = 240.0;
 const TITRE_MAX: usize = 200;
 
+/// Un site encore vide reste derrière l'interface, mais pas plus longtemps que ça.
+const ATTENTE: Duration = Duration::from_secs(5);
+/// Une page chargée sans rien à voir, ou une interface qui ne répond pas.
+const ATTENTE_COURTE: Duration = Duration::from_millis(700);
+
 type Resultat<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub struct Navigateur {
@@ -59,6 +64,8 @@ pub struct Navigateur {
     favoris: Favoris,
     bloqueur: Rc<Bloqueur>,
     pages: HashMap<Id, Rc<Page>>,
+    /// Les sites qui n'ont encore rien dessiné, et quand les montrer quand même.
+    attentes: HashMap<Id, Instant>,
     bilan: Bilan,
     espaces: Espaces,
     session: Session,
@@ -146,6 +153,7 @@ impl Navigateur {
             favoris: Favoris::lire(&espaces.dossier(espaces.actif())),
             bloqueur,
             pages: HashMap::new(),
+            attentes: HashMap::new(),
             bilan: Bilan::lire(plateforme::dossier_donnees()),
             espaces,
             session,
@@ -358,11 +366,20 @@ impl Navigateur {
                 }
             }
         }
+        let avant = self.attentes.len();
+        self.attentes.retain(|_, fin| maintenant < *fin);
+        if self.attentes.len() < avant {
+            self.actualiser();
+        }
         if self.session.prevue().is_some_and(|p| maintenant >= p) {
             signaler_echec(self.session.ecrire(self.onglets.garder()));
         }
         let veille = (!self.veilles.is_empty()).then_some(self.prochaine_ronde);
-        veille.into_iter().chain(self.session.prevue()).min()
+        veille
+            .into_iter()
+            .chain(self.session.prevue())
+            .chain(self.attentes.values().copied())
+            .min()
     }
 
     /// L'onglet actif se réveille ; les autres commencent à compter.
@@ -621,6 +638,9 @@ impl Navigateur {
                 signaler_echec(self.favoris.montrer(&adresse, montre));
                 self.montrer_favoris();
             }
+            Commande::MontrerSite { id } => {
+                self.attentes.remove(&id);
+            }
             Commande::NommerFavori { adresse } => self.nommer("Favori", json!(adresse)),
             Commande::NommerDossier { id } => self.nommer("Dossier", json!(id)),
             Commande::CreerDossier { adresse } => {
@@ -783,6 +803,11 @@ impl Navigateur {
             Signal::Fin(fin) => {
                 signaler_echec(self.bilan.enregistrer());
                 o.charge = false;
+                if fin != Fin::Affichee {
+                    self.attentes.remove(&id);
+                } else if let Some(quand) = self.attentes.get_mut(&id) {
+                    *quand = (*quand).min(Instant::now() + ATTENTE_COURTE);
+                }
                 match fin {
                     Fin::Affichee => {
                         if let Some(y) = self.a_defiler.remove(&id) {
@@ -839,6 +864,20 @@ impl Navigateur {
                     adresse: o.adresse.clone(),
                 });
             }
+            Signal::Question => {
+                self.attentes.remove(&id);
+            }
+            Signal::Peinte(couleur) => match self.attentes.get_mut(&id) {
+                // L'interface glisse vers cette couleur, puis envoie `MontrerSite`.
+                Some(quand) if actif => {
+                    *quand = Instant::now() + ATTENTE_COURTE;
+                    let script = format!("decouvrir({id}, {})", json!(couleur));
+                    noter(Some(self.interface.evaluate_script(&script)));
+                }
+                _ => {
+                    self.attentes.remove(&id);
+                }
+            },
             Signal::PleinEcran(plein) => {
                 if actif && plein != self.plein_ecran {
                     self.plein_ecran = plein;
@@ -850,14 +889,21 @@ impl Navigateur {
     }
 
     fn aller(&mut self, id: Id, url: String) {
+        let url = adresse::avec_resume(&url).unwrap_or(url);
         let Some(o) = self.onglets.trouver(id) else {
             return;
         };
         o.situer(url.clone());
-        o.erreur = None;
+        let apres_erreur = o.erreur.take().is_some();
         o.charge = true;
         let ouverte = match self.vues.get(&id) {
-            Some(vue) => vue.load_url(&url).map_err(Into::into),
+            Some(vue) => {
+                if apres_erreur {
+                    signaler_echec(plateforme::guetter_le_dessin(vue));
+                    self.attentes.insert(id, Instant::now() + ATTENTE);
+                }
+                vue.load_url(&url).map_err(Into::into)
+            }
             None => self.ouvrir_vue(id, &url),
         };
         if let Err(e) = ouverte {
@@ -926,6 +972,10 @@ impl Navigateur {
             Box::new(move |r| _ = touches.send_event(Evenement::Raccourci(r))),
         )?;
         signaler_echec(plateforme::mettre_theme(&vue, self.reglages.theme));
+        let vers = self.canal.clone();
+        plateforme::brancher_dessin(&vue, move |s| _ = vers.send_event(Evenement::Moteur(id, s)))?;
+        plateforme::guetter_le_dessin(&vue)?;
+        self.attentes.insert(id, Instant::now() + ATTENTE);
         // Après les branchements, pour ne manquer aucun signal.
         vue.load_url(url)?;
         self.vues.insert(id, vue);
@@ -950,6 +1000,7 @@ impl Navigateur {
         let etat = json!({
             "onglets": self.onglets.liste(),
             "actif": actif.id,
+            "attend": actif.montre_le_site() && self.attentes.contains_key(&actif.id),
             "reglages": self.reglages,
             "groupes": self.onglets.groupes(),
             "espaces": self.espaces.liste(),
@@ -1043,7 +1094,13 @@ impl Navigateur {
                 };
             }
             noter(Some(vue.set_bounds(place)));
-            signaler_echec(plateforme::mettre_devant(vue));
+            // Visible mais derrière : le moteur dessine la page sans qu'on la voie vide.
+            let devant = if self.attentes.contains_key(&actif.id) {
+                &self.interface
+            } else {
+                vue
+            };
+            signaler_echec(plateforme::mettre_devant(devant));
             noter(Some(vue.set_visible(true)));
         }
         for (id, vue) in &self.vues {

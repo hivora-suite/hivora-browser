@@ -10,6 +10,7 @@ pub enum Moteur {
     Bing,
     Qwant,
     Ecosia,
+    Brave,
     #[default]
     #[serde(other)]
     DuckDuckGo,
@@ -19,6 +20,7 @@ impl Moteur {
     /// La page qui reçoit la recherche, dans `q`.
     fn page(self) -> &'static str {
         match self {
+            Self::Brave => "https://search.brave.com/search",
             Self::DuckDuckGo => "https://duckduckgo.com/",
             Self::Google => "https://www.google.com/search",
             Self::Bing => "https://www.bing.com/search",
@@ -51,6 +53,24 @@ fn recherche(texte: &str, moteur: Moteur) -> String {
     let mut url = Url::parse(moteur.page()).expect("adresse fixe valide");
     url.query_pairs_mut().append_pair("q", texte);
     url.into()
+}
+
+/// Une recherche sur DuckDuckGo demande toujours son résumé par IA (« Search Assist »), qu'elle parte
+/// d'Hivora ou de la page. `None` si rien n'est à changer : autre site, images, ou déjà demandé.
+pub fn avec_resume(adresse: &str) -> Option<String> {
+    let mut url = Url::parse(adresse).ok()?;
+    let valeur = |nom: &str| url.query_pairs().find(|(n, _)| n == nom).map(|(_, v)| v);
+    let recherche = matches!(url.host_str()?, "duckduckgo.com" | "www.duckduckgo.com")
+        && url.path() == "/"
+        && valeur("q").is_some_and(|q| !q.is_empty())
+        && valeur("ia").is_none_or(|ia| ia == "web")
+        && valeur("iax").is_none()
+        && valeur("assist").is_none();
+    if !recherche {
+        return None;
+    }
+    url.query_pairs_mut().append_pair("assist", "true");
+    Some(url.into())
 }
 
 /// `None` si ce n'est pas l'adresse d'un site.
@@ -95,10 +115,29 @@ mod tests {
     #[test]
     fn chaque_moteur_recoit_la_recherche_et_jamais_une_adresse() {
         use Moteur::*;
-        for m in [DuckDuckGo, Google, Bing, Qwant, Ecosia] {
+        for m in [Brave, DuckDuckGo, Google, Bing, Qwant, Ecosia] {
             let url = resoudre("miel & abeilles", m).unwrap();
             assert_eq!(url, format!("{}?q=miel+%26+abeilles", m.page()));
             assert_eq!(resoudre("exemple.fr", m).unwrap(), "https://exemple.fr/");
+        }
+    }
+
+    #[test]
+    fn le_resume_est_demande_a_chaque_recherche() {
+        assert_eq!(
+            avec_resume("https://duckduckgo.com/?q=miel+%26+co&ia=web").unwrap(),
+            "https://duckduckgo.com/?q=miel+%26+co&ia=web&assist=true"
+        );
+        for inchangee in [
+            "https://duckduckgo.com/?q=miel&assist=true",
+            "https://duckduckgo.com/?q=miel&iax=images&ia=images",
+            "https://duckduckgo.com/",
+            "https://duckduckgo.com/about?q=miel",
+            "https://duckduckgo.com.exemple.fr/?q=miel",
+            "https://www.google.com/search?q=miel",
+            "about:blank",
+        ] {
+            assert_eq!(avec_resume(inchangee), None, "{inchangee}");
         }
     }
 

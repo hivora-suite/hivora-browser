@@ -262,9 +262,14 @@ function afficher(etat) {
   $("precedent").disabled = !o.retour;
   $("suivant").disabled = !o.avance;
   $("recharger").disabled = !o.adresse;
-  const arrivee = accueil && ($("accueil").hidden || o.id !== accueilMontre);
+  // En quittant l'accueil, son fond reste jusqu'à ce que le site ait quelque chose à montrer.
+  const reste = !accueil && etat.attend && o.id === accueilMontre && !$("accueil").hidden;
+  const arrivee = accueil && ($("accueil").hidden || o.id !== accueilMontre || $("accueil").classList.contains("part"));
   accueilMontre = o.id;
-  $("accueil").hidden = !accueil;
+  $("accueil").hidden = !accueil && !reste;
+  $("accueil").classList.toggle("part", reste);
+  $("voile").hidden = !etat.attend;
+  if (!etat.attend) $("voile").style.backgroundColor = "";
   if (arrivee) {
     arriver(o.id, onglets.map((o) => o.id));
     viserAdresse(); // au démarrage, la demande arrive avant l'accueil
@@ -792,9 +797,39 @@ $("barre").onsubmit = (e) => {
 $("recherche").onsubmit = (e) => {
   e.preventDefault();
   const champ = e.target.elements[0];
-  if (champ.value.trim()) envoyer("naviguer", { texte: champ.value });
+  if (champ.value.trim()) {
+    partir();
+    envoyer("naviguer", { texte: champ.value });
+  }
   champ.value = "";
 };
+// ---- De l'accueil au site : la recherche monte prendre la place de l'adresse.
+let vol = null;
+function partir() {
+  $("accueil").classList.add("part");
+  if (calme.matches) return;
+  const depart = $("recherche"), de = depart.getBoundingClientRect(), vers = $("barre").getBoundingClientRect(), v = element("div", "vol");
+  v.append(depart.querySelector("svg").cloneNode(true), element("span", "", depart.elements[0].value));
+  const place = (r) => ({ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  document.body.append(v);
+  document.body.classList.add("vole");
+  const a = v.animate([
+    { ...place(de), borderRadius: "30px", paddingLeft: "21px", fontSize: "17px", backgroundColor: "var(--carte)", borderColor: "var(--miel)" },
+    { ...place(vers), borderRadius: "9px", paddingLeft: "9px", fontSize: "14px", backgroundColor: "var(--champ)", borderColor: "var(--trait)" },
+  ], { duration: 420, easing: "cubic-bezier(0.3, 0, 0.1, 1)", fill: "forwards" });
+  vol = a;
+  a.onfinish = () => {
+    if (vol === a) { vol = null; document.body.classList.remove("vole"); }
+    v.animate({ opacity: 0 }, { duration: 140, fill: "forwards" }).onfinish = () => v.remove();
+  };
+}
+// Appelée par le navigateur quand le site a dessiné : le fond glisse vers sa couleur, puis il passe devant.
+function decouvrir(id, couleur) {
+  const montrer = () => envoyer("montrerSite", { id });
+  if (calme.matches || dernier?.actif !== id) return montrer();
+  $("voile").style.backgroundColor = couleur;
+  setTimeout(montrer, Math.max(200, vol ? 420 - vol.currentTime : 0));
+}
 $("adresse").onfocus = () => $("adresse").select();
 $("adresse").onkeydown = (e) => {
   if (e.key === "Escape") { $("adresse").value = montre.adresse; $("adresse").select(); }

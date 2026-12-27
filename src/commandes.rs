@@ -44,6 +44,10 @@ pub enum Commande {
         adresse: String,
         montre: bool,
     },
+    /// L'interface a fini sa transition : le site attendu passe devant.
+    MontrerSite {
+        id: Id,
+    },
     /// Ouvre le champ de son nom, après un choix dans un menu.
     NommerFavori {
         adresse: String,

@@ -32,6 +32,10 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 
 Menu, réglages, historique et téléchargements s'ouvrent dans un volet de 340 px **à côté** du site (un site est toujours dessiné par-dessus l'interface). Échap ou le même bouton le ferme. Dans celui des favoris, un favori se range en le glissant sur un dossier, ou par son bouton « ⋯ » (aussi au clic droit). Fenêtre trop étroite : le volet prend la place du site.
 
+## De l'accueil au site
+
+La recherche monte prendre la place de l'adresse (420 ms) pendant que le texte s'efface ; le fond reste. Le site n'apparaît qu'une fois dessiné, après un glissement vers sa couleur de fond : jamais de page vide qui clignote. S'il tarde, un trait passe en haut. « Réduire les animations » coupe tout, sauf l'attente.
+
 ## Accueil
 
 Un fond animé sur toute la page, et peu de choses dessus : espace et date, « Bonjour » avec le nom, recherche. En haut à droite, le thème et le profil ; en bas, les blocages du jour et le fond suivant. Pas de liste de favoris (ils sont dans le menu de l'espace), aucune actualité ni publicité.

@@ -73,7 +73,7 @@
     <h3 data-texte="demarrage"></h3>
     <div class="duo" role="group" data-aide="demarrage"><button class="b" data-regle="accueil" data-valeur="false"><span data-texte="mesOnglets"></span></button><button class="b" data-regle="accueil" data-valeur="true"><span data-texte="accueil"></span></button></div>
     <h3 data-texte="moteur"></h3>
-    <div class="tri"><select id="moteur" class="champ" data-aide="moteur"><option value="duckDuckGo">DuckDuckGo</option><option value="google">Google</option><option value="bing">Bing</option><option value="qwant">Qwant</option><option value="ecosia">Ecosia</option></select></div>
+    <div class="tri"><select id="moteur" class="champ" data-aide="moteur"><option value="duckDuckGo">DuckDuckGo</option><option value="brave">Brave Search</option><option value="google">Google</option><option value="bing">Bing</option><option value="qwant">Qwant</option><option value="ecosia">Ecosia</option></select></div>
   </section>
   <section data-nom="profil">
     <div class="carte-profil"><button type="button" class="b avatar choisir-photo" data-aide="choisirPhoto"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button><div><label for="p-nom" data-texte="votreNom"></label><input id="p-nom" class="champ" maxlength="30" autocomplete="off" spellcheck="false"></div></div>
@@ -111,6 +111,7 @@
   </section>
 </aside>
 <div class="scene">
+<div id="voile" hidden></div>
 <main id="accueil" hidden>
   <canvas id="fond" aria-hidden="true"></canvas>
   <div id="coin"><button id="theme" class="b" data-aide="changerTheme"><svg aria-hidden="true" class="i soleil" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/></svg><svg aria-hidden="true" class="i lune" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></svg></button><button type="button" id="moi" class="b avatar " data-aide="profil"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button></div>

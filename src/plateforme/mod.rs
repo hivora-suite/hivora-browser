@@ -29,6 +29,10 @@ pub enum Signal {
     /// La page est figée.
     Figee(Figee),
     Plantage,
+    /// La page a dessiné son premier contenu ; voici la couleur de son fond.
+    Peinte(String),
+    /// Le site demande un mot de passe avant toute page.
+    Question,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

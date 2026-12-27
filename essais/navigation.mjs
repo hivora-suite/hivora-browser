@@ -45,6 +45,8 @@ const serveur = http.createServer((q, r) => {
     const envoi = setInterval(() => { r.write(Buffer.alloc(1e5)); if (++n === 30) { clearInterval(envoi); r.end(); } }, 100);
     return q.on("close", () => clearInterval(envoi));
   }
+  if (q.url === "/lent") return setTimeout(() => r.writeHead(200, { "Content-Type": "text/html" }).end(`<title>Lent</title><body style="background:rgb(10, 90, 60)">lent`), 900);
+  if (q.url === "/vide") return r.writeHead(200, { "Content-Type": "text/html" }).end("<title>Vide</title>");
   if (q.url === "/fichier") return r.writeHead(200, { "Content-Disposition": "attachment; filename=essai.txt" }).end("essai");
   r.writeHead(["/404", "/favicon.ico"].includes(q.url) ? 404 : 200, { "Content-Type": "text/html; charset=utf-8" });
   const icone = q.url === "/icone" ? `<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><rect width='8' height='8' fill='red'/></svg>">` : "";
@@ -179,6 +181,25 @@ const navigation = {
       await quand("un onglet de moins", (e) => e.onglets.length === 2 - i);
     }
     await attendre("la vue fermée", async () => !(await pages()).some((p) => p.url === `${site}/n`));
+  },
+  async "la recherche monte vers l'adresse, et le site n'arrive qu'une fois dessiné"() {
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await js(ui, `recherche.elements[0].value = "${site}/lent"; recherche.requestSubmit()`);
+    assert.equal(await js(ui, `document.querySelectorAll(".vol").length`), 1);
+    await pause(200);
+    await capture("envol");
+    await attendre("l'arrivée", () => js(ui, `!document.querySelector(".vol") && !document.body.classList.contains("vole")`));
+    assert.deepEqual(await js(ui, `[dernier.attend, accueil.hidden, accueil.classList.contains("part")]`), [true, false, true], "le fond reste pendant l'attente");
+    const page = await vue("/lent");
+    await attendre("le site", () => js(ui, `!dernier.attend && accueil.hidden && voile.hidden`));
+    assert.equal(await js(page, `performance.getEntriesByName("first-contentful-paint").length`), 1, "jamais montré vide");
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    assert.equal(await js(ui, `getComputedStyle(recherche).visibility`), "visible", "l'accueil suivant est entier");
+    await taper(`${site}/vide`);
+    await attendre("une page vide se montre aussi", () => js(ui, `dernier.onglets.find((o) => o.id === dernier.actif).titre === "Vide" && !dernier.attend`));
+    for (let n = 2; n >= 1; n--) { await js(ui, `document.querySelector("#onglets li:last-child .fermer").click()`); await quand("un de moins", (e) => e.onglets.length === n); }
   },
   async "les onglets passent sur le côté, et le choix est gardé"() {
     const page = await vue("/b");
@@ -951,6 +972,7 @@ const profil = {
     await attendre("animé", async () => (await images(300)) > 0);
     await taper(`${site}/a`);
     await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    await attendre("la transition finie", () => js(ui, "accueil.hidden"));
     assert.equal(await images(600), 0, "rien derrière un site");
   },
   async "le profil est gardé, et la bienvenue passe devant un site rouvert"() {

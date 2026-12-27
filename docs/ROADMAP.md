@@ -23,6 +23,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 | 2026-12-27 | Moteur de blocage de Brave plutôt qu'une extension intégrée | Mesuré : +0,35 ms par requête (extension : +0,15), mais listes complètes, compteur et exceptions sans convertisseur à entretenir ; +3 Mo, environ 8 Mo de mémoire |
 | 2026-12-27 | Thème sombre Graphite d'origine, Nuit bleue au choix (maquette `themes.html`) | L'ancien mêlait un cadre marron et une page gris-bleu |
 | 2026-12-27 | Accueil sans liste de raccourcis ; fonds dessinés par le code (maquette `accueil.html`) | Les raccourcis sont déjà dans la barre de gauche ; aucune image à télécharger |
+| 2026-12-27 | DuckDuckGo d'origine, avec Search Assist demandé à chaque recherche (`assist=true`, non documenté) ; Brave Search au choix | Essayé dans Hivora : seul moteur respectueux de la vie privée qui affiche le résumé à chaque fois, sans compte |
 | 2026-12-27 | Barre de gauche masquée d'origine, remplacée par un bouton avec le nom de l'espace (maquette `barre.html`) | L'utilisateur la trouvait perturbante : espace, favoris et autres espaces s'y ressemblaient |
 
 ## Prévoir Mac dès maintenant
@@ -51,7 +52,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 Compris :
 - ouvrir, fermer, changer d'onglet ; titre du site ; `target="_blank"` ouvre un onglet ;
 - précédent, suivant, recharger ;
-- barre d'adresse : adresse ou recherche (DuckDuckGo par défaut, modifiable dans les réglages) ;
+- barre d'adresse : adresse ou recherche (DuckDuckGo par défaut, avec son résumé par IA, modifiable dans les réglages) ;
 - raccourcis : Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+L, Ctrl+R ou F5, Alt+← et Alt+→, y compris quand le site a le focus ;
 - page d'accueil et page d'erreur Hivora, thèmes clair et sombre, français et anglais ;
 - plein écran des vidéos ;

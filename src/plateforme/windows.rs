@@ -12,13 +12,15 @@ use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtW
 use tao::window::{Icon, Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
-    ClearBrowsingDataCompletedHandler, ContainsFullScreenElementChangedEventHandler,
-    ContentLoadingEventHandler, DOMContentLoadedEventHandler, DownloadStartingEventHandler,
-    ExecuteScriptCompletedHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
-    HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    ProcessFailedEventHandler, SourceChangedEventHandler, StateChangedEventHandler,
-    TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
+    AcceleratorKeyPressedEventHandler, BasicAuthenticationRequestedEventHandler,
+    BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler,
+    DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+    GetFaviconCompletedHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
+    StateChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -41,6 +43,7 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{Fin, Signal, SurRaccourci};
+use crate::adresse;
 use crate::blocage::{Bloqueur, Page};
 use crate::commandes::{Choix, Commande, Raccourci, Volet};
 use crate::espaces::PERSONNEL;
@@ -268,6 +271,100 @@ fn raccourci(touche: u32, ctrl: bool, maj: bool, alt: bool) -> Option<Raccourci>
     }
 }
 
+/// Signale le premier contenu dessiné, après chaque `guetter_le_dessin`.
+pub fn brancher_dessin(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static) -> Result<()> {
+    // Rien pour la page d'erreur du moteur : l'interface a la sienne.
+    const COULEUR: PCWSTR = w!(
+        "(() => {
+            if (document.getElementById('main-frame-error')) return null;
+            for (const e of [document.body, document.documentElement]) {
+                const c = e && getComputedStyle(e).backgroundColor;
+                if (c && !/[,/] ?0\\)$/.test(c)) return c;
+            }
+            const sombre = getComputedStyle(document.documentElement).colorScheme.includes('dark');
+            return sombre && matchMedia('(prefers-color-scheme: dark)').matches ? '#121212' : '#fff';
+        })()"
+    );
+    let page = vue.webview();
+    let jeton = &mut Default::default();
+    let e = envoyer.clone();
+    // SAFETY: la vue est vivante et appartient à ce fil ; `take_pwstr` libère le texte.
+    unsafe {
+        page.cast::<ICoreWebView2_10>()?
+            .add_BasicAuthenticationRequested(
+                &BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, _| {
+                    e(Signal::Question);
+                    Ok(())
+                })),
+                jeton,
+            )?;
+        let site = page.clone();
+        page.GetDevToolsProtocolEventReceiver(w!("Page.lifecycleEvent"))?
+            .add_DevToolsProtocolEventReceived(
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut texte = PWSTR::null();
+                    args.ParameterObjectAsJson(&mut texte)?;
+                    if !take_pwstr(texte).contains("\"firstContentfulPaint\"") {
+                        return Ok(());
+                    }
+                    let (e, s) = (envoyer.clone(), site.clone());
+                    site.ExecuteScript(
+                        COULEUR,
+                        &ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
+                            if let Ok(couleur) = serde_json::from_str::<String>(&json) {
+                                e(Signal::Peinte(couleur.chars().take(100).collect()));
+                                s.CallDevToolsProtocolMethod(w!("Page.disable"), w!("{}"), None)?;
+                            }
+                            Ok(())
+                        })),
+                    )
+                })),
+                jeton,
+            )
+    }
+}
+
+pub fn guetter_le_dessin(vue: &WebView) -> Result<()> {
+    let page = vue.webview();
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        page.CallDevToolsProtocolMethod(w!("Page.enable"), w!("{}"), None)?;
+        page.CallDevToolsProtocolMethod(
+            w!("Page.setLifecycleEventsEnabled"),
+            w!("{\"enabled\":true}"),
+            None,
+        )
+    }
+}
+
+/// Une recherche lancée depuis la page du moteur demande aussi son résumé. Rend vrai si elle repart ainsi.
+fn relancer_avec_resume(
+    page: &ICoreWebView2,
+    args: &ICoreWebView2NavigationStartingEventArgs,
+) -> Result<bool> {
+    // SAFETY: les arguments sont valides pendant l'appel ; `take_pwstr` libère les textes.
+    unsafe {
+        let mut genre = COREWEBVIEW2_NAVIGATION_KIND::default();
+        args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?
+            .NavigationKind(&mut genre)?;
+        let (mut vers, mut depuis) = (PWSTR::null(), PWSTR::null());
+        args.Uri(&mut vers)?;
+        page.Source(&mut depuis)?;
+        let (vers, depuis) = (take_pwstr(vers), take_pwstr(depuis));
+        // Pas en revenant en arrière, et pas dans un onglet neuf, où une page abandonnée le viderait.
+        if genre != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT || depuis == "about:blank" {
+            return Ok(false);
+        }
+        let Some(adresse) = adresse::avec_resume(&vers) else {
+            return Ok(false);
+        };
+        args.SetCancel(true)?;
+        page.Navigate(&HSTRING::from(adresse))?;
+        Ok(true)
+    }
+}
+
 pub fn brancher_onglet(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static) -> Result<()> {
     let page = vue.webview();
     let jeton = &mut Default::default();
@@ -275,7 +372,12 @@ pub fn brancher_onglet(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static
     unsafe {
         let e = envoyer.clone();
         page.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+            &NavigationStartingEventHandler::create(Box::new(move |page, args| {
+                if let (Some(page), Some(args)) = (page, args)
+                    && relancer_avec_resume(&page, &args)?
+                {
+                    return Ok(());
+                }
                 e(Signal::Debut);
                 Ok(())
             })),
