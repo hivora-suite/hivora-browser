@@ -80,6 +80,22 @@ pub enum Commande {
     Degrouper {
         ids: Vec<Id>,
     },
+    /// Montre `avec` à côté de `id` ; sans lui, un onglet neuf demande quoi y mettre.
+    Accoler {
+        id: Id,
+        avec: Option<Id>,
+    },
+    /// Les deux côtés changent de place.
+    Echanger {
+        id: Id,
+    },
+    Separer {
+        id: Id,
+    },
+    /// La part de la page de gauche.
+    Partager {
+        part: f64,
+    },
     PlierGroupe {
         id: u32,
     },

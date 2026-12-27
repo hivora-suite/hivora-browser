@@ -33,6 +33,8 @@ pub struct OngletGarde {
     pub titre: String,
     pub adresse: String,
     pub icone: String,
+    /// À côté de l'onglet suivant, avec cette part de la largeur.
+    pub duo: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

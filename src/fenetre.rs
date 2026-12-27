@@ -1,7 +1,7 @@
 //! La fenêtre : l'interface, et une vue web par onglet ouvert sur un site.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use crate::espaces::{Espaces, PERSONNEL};
 use crate::favoris::{Favori, Favoris};
 use crate::historique::{Historique, Visite};
 use crate::listes;
-use crate::onglets::{Erreur, Id, Onglet, Onglets};
+use crate::onglets::{Erreur, Id, Onglet, Onglets, Paire};
 use crate::plateforme::{self, Fin, INTERFACE, Signal};
 use crate::profil::Profil;
 use crate::reglages::Reglages;
@@ -42,6 +42,9 @@ const COLONNE: f64 = 232.0;
 const VOLET: f64 = 340.0;
 /// Moins large que ça, le site laisse toute la place au volet.
 const SITE_MIN: f64 = 240.0;
+/// Deux sites côte à côte : le tour, où se voit celui qui est actif, et la séparation entre eux.
+const TOUR: f64 = 5.0;
+const SEPARATION: f64 = 12.0;
 const TITRE_MAX: usize = 200;
 
 /// Un site encore vide reste derrière l'interface, mais pas plus longtemps que ça.
@@ -57,7 +60,6 @@ type Place = [f64; 4];
 
 #[derive(Clone, Copy)]
 struct Glissement {
-    id: Id,
     de: Place,
     vers: Place,
     debut: Instant,
@@ -105,9 +107,9 @@ pub struct Navigateur {
     /// Où remettre une page fermée par la veille, une fois rechargée.
     a_defiler: HashMap<Id, f64>,
     volet: Option<Volet>,
-    /// Où est le site affiché, et si un volet est ouvert à côté.
-    posee: Cell<Option<(Id, bool, Place)>>,
-    glissement: Cell<Option<Glissement>>,
+    /// Où sont les sites affichés, et si un volet est ouvert à côté.
+    posees: RefCell<HashMap<Id, (bool, Place)>>,
+    glissements: RefCell<HashMap<Id, Glissement>>,
     /// Quand et où le dernier menu s'est fermé.
     dernier_menu: Option<(Instant, (f64, f64))>,
     /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
@@ -193,8 +195,8 @@ impl Navigateur {
             prochaine_ronde: Instant::now(),
             a_defiler: HashMap::new(),
             volet: None,
-            posee: Cell::new(None),
-            glissement: Cell::new(None),
+            posees: RefCell::default(),
+            glissements: RefCell::default(),
             dernier_menu: None,
             prevenue: false,
             plein_ecran: false,
@@ -412,30 +414,41 @@ impl Navigateur {
             .min()
     }
 
-    /// L'onglet actif se réveille ; les autres commencent à compter.
-    fn tenir_les_veilles(&mut self) {
+    /// L'onglet actif, et celui d'à côté.
+    fn regardes(&self) -> Vec<Id> {
         let actif = self.id_actif();
-        if self.veilles.get(&actif).is_some_and(|v| v.allegee)
-            && let Some(vue) = self.vues.get(&actif)
-        {
-            signaler_echec(plateforme::alleger(vue, false));
+        let autre = self.onglets.paire_de(actif).map(|p| p.autre(actif));
+        [actif].into_iter().chain(autre).collect()
+    }
+
+    /// Les onglets regardés se réveillent ; les autres commencent à compter.
+    fn tenir_les_veilles(&mut self) {
+        let regardes = self.regardes();
+        for id in &regardes {
+            if self.veilles.get(id).is_some_and(|v| v.allegee)
+                && let Some(vue) = self.vues.get(id)
+            {
+                signaler_echec(plateforme::alleger(vue, false));
+            }
         }
         self.veilles
-            .retain(|id, _| *id != actif && self.vues.contains_key(id));
-        for id in self.vues.keys().filter(|id| **id != actif) {
+            .retain(|id, _| !regardes.contains(id) && self.vues.contains_key(id));
+        for id in self.vues.keys().filter(|id| !regardes.contains(id)) {
             self.veilles
                 .entry(*id)
                 .or_insert_with(|| Veille::depuis(Instant::now()));
         }
-        let Some(o) = self.onglets.trouver(actif) else {
-            return;
-        };
-        o.veille = false;
-        if o.montre_le_site() && !self.vues.contains_key(&actif) {
-            // Une vue neuve ne connaît pas les pages d'avant.
-            (o.retour, o.avance) = (false, false);
-            let adresse = o.adresse.clone();
-            self.aller(actif, adresse);
+        for id in regardes {
+            let Some(o) = self.onglets.trouver(id) else {
+                continue;
+            };
+            o.veille = false;
+            if o.montre_le_site() && !self.vues.contains_key(&id) {
+                // Une vue neuve ne connaît pas les pages d'avant.
+                (o.retour, o.avance) = (false, false);
+                let adresse = o.adresse.clone();
+                self.aller(id, adresse);
+            }
         }
     }
 
@@ -473,6 +486,13 @@ impl Navigateur {
         match evenement {
             Evenement::Image => return self.glisser(),
             Evenement::Commande(c) => self.commander(c),
+            // Un clic dans la page d'à côté : elle devient l'active, et a déjà le clavier.
+            Evenement::Moteur(id, Signal::Clavier) => {
+                if id == self.id_actif() || !self.regardes().contains(&id) {
+                    return;
+                }
+                self.onglets.activer(id);
+            }
             Evenement::Raccourci(_) if !self.profil.fait => return,
             Evenement::Raccourci(r) => match r {
                 Raccourci::Nouveau => self.commander(Commande::Nouveau),
@@ -702,6 +722,35 @@ impl Navigateur {
                     self.commander(Commande::NommerGroupe { id });
                 }
             }
+            Commande::Accoler { id, avec } => {
+                let a_cote = |x| self.onglets.paire_de(x).map(|p| p.autre(x));
+                let avant = [a_cote(id), avec.and_then(a_cote)];
+                self.onglets.accoler(id, avec);
+                // Depuis l'accueil, les deux côtés sont à choisir : celui de gauche d'abord.
+                if avec.is_none()
+                    && self
+                        .onglets
+                        .trouver(id)
+                        .is_some_and(|o| o.adresse.is_empty())
+                {
+                    self.onglets.activer(id);
+                }
+                self.fermer_les_vides(avant.into_iter().flatten().collect());
+                self.changer_d_onglet();
+            }
+            Commande::Echanger { id } => self.onglets.echanger(id),
+            Commande::Separer { id } => {
+                // Rien n'a été choisi à côté : l'onglet vide se ferme, et l'autre reprend sa place.
+                let vide = self.regardes().into_iter().find(|x| {
+                    let o = self.onglets.trouver(*x);
+                    o.is_some_and(|o| o.adresse.is_empty())
+                });
+                match vide.filter(|v| self.onglets.paire_de(*v).is_some_and(|p| p.a(id))) {
+                    Some(id) => self.commander(Commande::Fermer { id }),
+                    None => self.onglets.separer(id),
+                }
+            }
+            Commande::Partager { part } => self.onglets.partager(actif, part),
             Commande::Degrouper { ids } => self.onglets.degrouper(&ids),
             Commande::NommerGroupe { id } => self.nommer("Groupe", json!(id)),
             Commande::PlierGroupe { id } => self.onglets.changer_groupe(id, |g| g.plie = !g.plie),
@@ -795,8 +844,21 @@ impl Navigateur {
         }
     }
 
+    /// « Que mettre à côté ? » ne sert plus : l'onglet vide disparaît, mais jamais le dernier.
+    fn fermer_les_vides(&mut self, ids: Vec<Id>) {
+        for id in ids {
+            let vide = self
+                .onglets
+                .trouver(id)
+                .is_some_and(|o| o.adresse.is_empty());
+            if vide && self.onglets.paire_de(id).is_none() && self.onglets.liste().len() > 1 {
+                self.commander(Commande::Fermer { id });
+            }
+        }
+    }
+
     fn signaler(&mut self, id: Id, signal: Signal) {
-        let actif = self.id_actif() == id;
+        let regarde = self.regardes().contains(&id);
         let Some(o) = self.onglets.trouver(id) else {
             return;
         };
@@ -895,12 +957,13 @@ impl Navigateur {
                     adresse: o.adresse.clone(),
                 });
             }
+            Signal::Clavier => {}
             Signal::Question => {
                 self.attentes.remove(&id);
             }
             Signal::Peinte(couleur) => match self.attentes.get_mut(&id) {
                 // L'interface glisse vers cette couleur, puis envoie `MontrerSite`.
-                Some(quand) if actif => {
+                Some(quand) if regarde => {
                     *quand = Instant::now() + ATTENTE_COURTE;
                     let script = format!("decouvrir({id}, {})", json!(couleur));
                     noter(Some(self.interface.evaluate_script(&script)));
@@ -910,7 +973,8 @@ impl Navigateur {
                 }
             },
             Signal::PleinEcran(plein) => {
-                if actif && plein != self.plein_ecran {
+                if regarde && plein != self.plein_ecran {
+                    self.onglets.activer(id);
                     self.plein_ecran = plein;
                     self.fenetre
                         .set_fullscreen(plein.then_some(Fullscreen::Borderless(None)));
@@ -1032,6 +1096,11 @@ impl Navigateur {
             "onglets": self.onglets.liste(),
             "version": env!("CARGO_PKG_VERSION"),
             "actif": actif.id,
+            "paires": self.onglets.paires(),
+            // Celle qu'on voit : pas en plein écran, ni si la place manque.
+            "duo": self.duo(),
+            "scindable": self.assez_large(),
+            "attentes": self.attentes.keys().collect::<Vec<_>>(),
             "attend": actif.montre_le_site() && self.attentes.contains_key(&actif.id),
             "reglages": self.reglages,
             "groupes": self.onglets.groupes(),
@@ -1075,134 +1144,149 @@ impl Navigateur {
         if self.reglages.rail { RAIL } else { 0.0 }
     }
 
-    /// Quand un volet est ouvert.
-    fn largeur_du_site(&self) -> f64 {
-        let fenetre: TailleFenetre<f64> = self
-            .fenetre
+    fn taille(&self) -> TailleFenetre<f64> {
+        self.fenetre
             .inner_size()
-            .to_logical(self.fenetre.scale_factor());
-        let colonne = if self.reglages.cote { COLONNE } else { 0.0 };
-        fenetre.width - self.rail() - colonne - VOLET
+            .to_logical(self.fenetre.scale_factor())
     }
 
-    /// Place l'interface et montre la vue de l'onglet actif par-dessus.
-    fn placer(&self) {
-        let Some(actif) = self.onglets.actif() else {
-            return;
-        };
-        let taille: TailleFenetre<f64> = self
-            .fenetre
-            .inner_size()
-            .to_logical(self.fenetre.scale_factor());
-        if taille.width < 1.0 || taille.height < 1.0 {
-            return; // réduite
-        }
-        let volet = self.volet.is_some() && !self.plein_ecran;
-        let site = self
-            .vues
-            .get(&actif.id)
-            .filter(|_| actif.montre_le_site() && self.profil.fait)
-            .filter(|_| !volet || self.largeur_du_site() >= SITE_MIN);
-        let zone = |x: f64, y: f64| Rect {
-            position: LogicalPosition::new(x, y).into(),
-            size: LogicalSize::new((taille.width - x).max(1.0), (taille.height - y).max(1.0))
-                .into(),
-        };
+    /// Quand un volet est ouvert.
+    fn largeur_du_site(&self) -> f64 {
+        let colonne = if self.reglages.cote { COLONNE } else { 0.0 };
+        self.taille().width - self.rail() - colonne - VOLET
+    }
+
+    fn volet_a_cote(&self) -> bool {
+        self.volet.is_some() && !self.plein_ecran
+    }
+
+    /// Tout ce que l'interface laisse aux sites.
+    fn zone(&self) -> Place {
+        let taille = self.taille();
         let (x, y) = match (self.plein_ecran, self.reglages.cote) {
             (true, _) => (0.0, 0.0),
             (false, true) => (self.rail() + COLONNE, BANDE),
             (false, false) => (self.rail(), HAUT),
         };
-        noter(Some(self.interface.set_bounds(zone(0.0, 0.0))));
-        if let Some(vue) = site {
-            // Le volet est contre la colonne, ou à droite si les onglets sont en haut.
-            let (x, l) = match (volet, self.reglages.cote) {
-                (true, true) => (x + VOLET, self.largeur_du_site()),
-                (true, false) => (x, self.largeur_du_site()),
-                _ => (x, (taille.width - x).max(1.0)),
-            };
-            self.poser(
-                actif.id,
-                vue,
-                volet,
-                [x, y, l, (taille.height - y).max(1.0)],
-            );
+        // Le volet est contre la colonne, ou à droite si les onglets sont en haut.
+        let (x, l) = match (self.volet_a_cote(), self.reglages.cote) {
+            (true, true) => (x + VOLET, self.largeur_du_site()),
+            (true, false) => (x, self.largeur_du_site()),
+            _ => (x, taille.width - x),
+        };
+        [x, y, l.max(1.0), (taille.height - y).max(1.0)]
+    }
+
+    /// Pour deux sites.
+    fn assez_large(&self) -> bool {
+        self.zone()[2] >= 2.0 * (SITE_MIN + TOUR) + SEPARATION
+    }
+
+    /// Les deux onglets à montrer côte à côte. Sinon, l'actif est seul.
+    fn duo(&self) -> Option<Paire> {
+        let paire = self.onglets.paire_de(self.id_actif());
+        paire.filter(|_| !self.plein_ecran && self.assez_large())
+    }
+
+    /// Place l'interface et montre par-dessus les sites regardés.
+    fn placer(&self) {
+        let Some(actif) = self.onglets.actif() else {
+            return;
+        };
+        let taille = self.taille();
+        if taille.width < 1.0 || taille.height < 1.0 {
+            return; // réduite
+        }
+        noter(Some(self.interface.set_bounds(Rect {
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: LogicalSize::new(taille.width, taille.height).into(),
+        })));
+        let volet = self.volet_a_cote();
+        let places = match self.duo() {
+            Some(p) => {
+                let [gauche, droite] = partager(self.zone(), p.part);
+                vec![(p.gauche, gauche), (p.droite, droite)]
+            }
+            None => vec![(actif.id, self.zone())],
+        };
+        let cachee = !self.profil.fait || volet && self.largeur_du_site() < SITE_MIN;
+        let liste = self.onglets.liste();
+        let montre = |id: Id| !cachee && liste.iter().any(|o| o.id == id && o.montre_le_site());
+        let sites: Vec<_> = places
+            .into_iter()
+            .filter(|(id, _)| montre(*id))
+            .filter_map(|(id, place)| Some((id, self.vues.get(&id)?, place)))
+            .collect();
+        let mut glisse = false;
+        for (id, vue, place) in &sites {
+            glisse |= self.poser(*id, vue, volet, *place);
             // Visible mais derrière : le moteur dessine la page sans qu'on la voie vide.
-            let devant = if self.attentes.contains_key(&actif.id) {
-                &self.interface
-            } else {
-                vue
-            };
-            signaler_echec(plateforme::mettre_devant(devant));
+            let devant = !self.attentes.contains_key(id);
+            signaler_echec(plateforme::mettre_devant(vue, devant));
             noter(Some(vue.set_visible(true)));
         }
-        if site.is_none() {
-            self.posee.set(None);
-            self.glissement.set(None);
+        if glisse {
+            let (canal, debut) = (self.canal.clone(), Instant::now());
+            plateforme::a_chaque_image(move || {
+                canal.send_event(Evenement::Image).is_ok()
+                    && debut.elapsed() < GLISSEMENT + Duration::from_millis(50)
+            });
         }
-        for (id, vue) in &self.vues {
-            if site.is_none() || *id != actif.id {
-                noter(Some(vue.set_visible(false)));
-            }
+        let affiche = |id: &Id| sites.iter().any(|(i, ..)| i == id);
+        self.posees.borrow_mut().retain(|id, _| affiche(id));
+        self.glissements.borrow_mut().retain(|id, _| affiche(id));
+        for (_, vue) in self.vues.iter().filter(|(id, _)| !affiche(id)) {
+            noter(Some(vue.set_visible(false)));
         }
     }
 
-    /// Pose le site. Quand un volet s'ouvre ou se ferme, il y glisse.
-    fn poser(&self, id: Id, vue: &WebView, volet: bool, place: Place) {
-        let avant = self.posee.replace(Some((id, volet, place)));
-        let en_cours = self.glissement.get().filter(|g| g.id == id);
-        if let Some((i, v, p)) = avant.filter(|(i, ..)| *i == id) {
+    /// Pose un site. Quand un volet s'ouvre ou se ferme, il y glisse : vrai si le trajet commence.
+    fn poser(&self, id: Id, vue: &WebView, volet: bool, place: Place) -> bool {
+        let avant = self.posees.borrow_mut().insert(id, (volet, place));
+        let mut glissements = self.glissements.borrow_mut();
+        let en_cours = glissements.get(&id).copied();
+        if let Some((v, p)) = avant {
             if p == place && en_cours.is_some() {
-                return;
+                return false;
             }
             if v != volet
                 && (p[1], p[3]) == (place[1], place[3])
-                && !self.attentes.contains_key(&i)
+                && !self.attentes.contains_key(&id)
                 && plateforme::animations()
             {
-                let maintenant = Instant::now();
-                let de = en_cours.map_or(p, |g| g.place(maintenant).unwrap_or(g.vers));
-                self.glissement.set(Some(Glissement {
-                    id,
-                    de,
-                    vers: place,
-                    debut: maintenant,
-                }));
+                let debut = Instant::now();
+                let de = en_cours.map_or(p, |g| g.place(debut).unwrap_or(g.vers));
+                let vers = place;
+                glissements.insert(id, Glissement { de, vers, debut });
                 // La page garde sa plus grande largeur pendant le trajet : elle n'est refaite qu'une fois.
                 let [_, _, l, h] = self.en_pixels([0.0, 0.0, p[2].max(place[2]), place[3]]);
                 signaler_echec(plateforme::etendre_page(vue, l, h));
-                let canal = self.canal.clone();
-                plateforme::a_chaque_image(move || {
-                    canal.send_event(Evenement::Image).is_ok()
-                        && maintenant.elapsed() < GLISSEMENT + Duration::from_millis(50)
-                });
-                return;
+                return true;
             }
         }
-        self.glissement.set(None);
+        glissements.remove(&id);
         let [x, y, l, h] = place;
         noter(Some(vue.set_bounds(Rect {
             position: LogicalPosition::new(x, y).into(),
             size: LogicalSize::new(l, h).into(),
         })));
+        false
     }
 
-    /// Une image du glissement en cours.
+    /// Une image des glissements en cours.
     fn glisser(&self) {
-        let Some(g) = self.glissement.get() else {
-            return;
-        };
-        let Some(vue) = self.vues.get(&g.id) else {
-            return self.glissement.set(None);
-        };
-        match g.place(Instant::now()) {
-            Some(place) => {
+        let maintenant = Instant::now();
+        let mut arrive = false;
+        self.glissements.borrow_mut().retain(|id, g| {
+            let place = g.place(maintenant);
+            if let (Some(place), Some(vue)) = (place, self.vues.get(id)) {
                 signaler_echec(plateforme::poser_cadre(vue, self.en_pixels(place)));
             }
-            None => {
-                self.glissement.set(None);
-                self.placer();
-            }
+            arrive |= place.is_none();
+            place.is_some()
+        });
+        if arrive {
+            self.placer();
         }
     }
 
@@ -1240,6 +1324,22 @@ impl Navigateur {
     fn id_actif(&self) -> Id {
         self.onglets.id_actif()
     }
+}
+
+/// La place de deux sites dans la zone. Le même calcul est fait par `#duo` dans `ui/style.css`.
+fn partager([x, y, l, h]: Place, part: f64) -> [Place; 2] {
+    let libre = l - 2.0 * TOUR - SEPARATION;
+    let (haut, hauteur) = (y + TOUR, (h - 2.0 * TOUR).max(1.0));
+    let gauche = libre * part;
+    [
+        [x + TOUR, haut, gauche, hauteur],
+        [
+            x + TOUR + gauche + SEPARATION,
+            haut,
+            libre - gauche,
+            hauteur,
+        ],
+    ]
 }
 
 /// En secondes depuis 1970.
@@ -1337,15 +1437,17 @@ mod tests {
     }
 
     #[test]
+    fn deux_sites_remplissent_la_zone() {
+        let [g, d] = partager([0.0, 88.0, 1022.0, 700.0], 0.25);
+        assert_eq!(g, [5.0, 93.0, 250.0, 690.0]);
+        assert_eq!(d, [267.0, 93.0, 750.0, 690.0]);
+    }
+
+    #[test]
     fn un_glissement_part_avance_et_arrive() {
         let debut = Instant::now();
         let (de, vers) = ([0.0, 88.0, 1000.0, 700.0], [340.0, 88.0, 660.0, 700.0]);
-        let g = Glissement {
-            id: 1,
-            de,
-            vers,
-            debut,
-        };
+        let g = Glissement { de, vers, debut };
         assert_eq!(g.place(debut), Some(de));
         let [x, y, l, h] = g.place(debut + GLISSEMENT / 2).unwrap();
         assert!(x > 170.0 && x < 340.0, "vite au début, doux à la fin : {x}");

@@ -29,6 +29,8 @@ pub enum Signal {
     /// La page est figée.
     Figee(Figee),
     Plantage,
+    /// La personne a cliqué dans la page, ou le clavier vient de lui être donné.
+    Clavier,
     /// La page a dessiné son premier contenu ; voici la couleur de son fond.
     Peinte(String),
     /// Le site demande un mot de passe avant toute page.

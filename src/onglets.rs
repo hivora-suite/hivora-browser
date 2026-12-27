@@ -74,6 +74,32 @@ pub struct Groupe {
     pub plie: bool,
 }
 
+/// Deux onglets montrés côte à côte. Ils se suivent toujours, dans le même groupe.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Paire {
+    pub gauche: Id,
+    pub droite: Id,
+    /// La part de la largeur prise par celui de gauche.
+    pub part: f64,
+}
+
+impl Paire {
+    pub fn a(&self, id: Id) -> bool {
+        self.gauche == id || self.droite == id
+    }
+
+    pub fn autre(&self, id: Id) -> Id {
+        if self.gauche == id {
+            self.droite
+        } else {
+            self.gauche
+        }
+    }
+}
+
+/// Aucun des deux côtés ne devient inutilisable.
+const PART_MIN: f64 = 0.25;
+
 const NOM_DE_GROUPE_MAX: usize = 40;
 
 #[derive(Debug, Default)]
@@ -81,6 +107,8 @@ pub struct Onglets {
     liste: Vec<Onglet>,
     /// De tous les espaces ; un groupe sans onglet disparaît.
     groupes: Vec<Groupe>,
+    /// De tous les espaces.
+    paires: Vec<Paire>,
     dernier_groupe: u32,
     /// L'espace affiché. Sauf précision, tout ce qui suit ne concerne que lui.
     espace: String,
@@ -109,6 +137,11 @@ impl Onglets {
             titre: o.titre.clone(),
             adresse: o.adresse.clone(),
             icone: o.icone.clone(),
+            duo: self
+                .paires
+                .iter()
+                .find(|p| p.gauche == o.id)
+                .map(|p| p.part),
         });
         let groupes = self.groupes.iter().map(|g| GroupeGarde {
             id: g.id,
@@ -138,7 +171,10 @@ impl Onglets {
             });
         }
         let mut actifs = HashMap::new();
+        let mut a_cote: Option<(Id, String, f64)> = None;
+        let mut groupe_de_gauche = None;
         for g in contenu.onglets {
+            let gauche = a_cote.take();
             let accueil = g.adresse.is_empty();
             if !espace_existe(&g.espace) || !(accueil || adresse::est_web(&g.adresse)) {
                 continue;
@@ -146,6 +182,21 @@ impl Onglets {
             let du_meme_espace = |x: &&Groupe| Some(x.id) == g.groupe && x.espace == g.espace;
             let groupe = self.groupes.iter().find(du_meme_espace).map(|x| x.id);
             let id = self.inserer(self.liste.len(), g.espace.clone(), groupe);
+            match (gauche, g.duo) {
+                (Some((gauche, espace, part)), _) if espace == g.espace => {
+                    if let Some(o) = self.trouver(id) {
+                        o.groupe = groupe_de_gauche;
+                    }
+                    self.paires.push(Paire {
+                        gauche,
+                        droite: id,
+                        part: part.clamp(PART_MIN, 1.0 - PART_MIN),
+                    });
+                }
+                (_, Some(part)) => a_cote = Some((id, g.espace.clone(), part)),
+                _ => {}
+            }
+            groupe_de_gauche = groupe;
             if g.actif {
                 actifs.insert(g.espace, id);
             }
@@ -186,6 +237,13 @@ impl Onglets {
     }
 
     fn inserer(&mut self, place: usize, espace: String, groupe: Option<u32>) -> Id {
+        // Jamais entre deux onglets côte à côte.
+        let entre = |p: &Paire| {
+            place > 0
+                && self.liste[place - 1].id == p.gauche
+                && self.liste.get(place).is_some_and(|o| o.id == p.droite)
+        };
+        let place = place + usize::from(self.paires.iter().any(entre));
         self.dernier_id += 1;
         let id = self.dernier_id;
         self.actifs.insert(espace.clone(), id);
@@ -199,20 +257,100 @@ impl Onglets {
         id
     }
 
-    /// Dans n'importe quel espace. Si c'était l'actif, son voisin de droite le remplace, ou celui de gauche.
+    /// Dans n'importe quel espace. Si c'était l'actif, celui d'à côté le remplace, sinon son voisin de droite, ou celui de gauche.
     pub fn fermer(&mut self, id: Id) {
         let Some(i) = self.place(id) else { return };
+        let autre = self.paire_de(id).map(|p| p.autre(id));
+        self.separer(id);
         let espace = self.liste.remove(i).espace;
         if self.actifs.get(&espace) == Some(&id) {
             let ici = |o: &&Onglet| o.espace == espace;
             let voisin = self.liste[i..].iter().find(ici);
             let voisin = voisin.or_else(|| self.liste[..i].iter().rfind(ici));
-            match voisin.map(|o| o.id) {
+            match autre.or(voisin.map(|o| o.id)) {
                 Some(v) => self.actifs.insert(espace, v),
                 None => self.actifs.remove(&espace),
             };
         }
         self.oublier_groupes_vides();
+    }
+
+    /// Dans n'importe quel espace.
+    pub fn paire_de(&self, id: Id) -> Option<Paire> {
+        self.paires.iter().find(|p| p.a(id)).copied()
+    }
+
+    /// Celles de l'espace affiché.
+    pub fn paires(&self) -> Vec<Paire> {
+        let liste = self.liste();
+        let ici = |p: &&Paire| liste.iter().any(|o| o.id == p.gauche);
+        self.paires.iter().filter(ici).copied().collect()
+    }
+
+    /// Met `avec`, ou un onglet neuf, à côté de `id` et l'active. Celui qui y était laisse sa place.
+    pub fn accoler(&mut self, id: Id, avec: Option<Id>) {
+        let ici = |x: Id| self.liste().iter().any(|o| o.id == x);
+        if !ici(id) || avec.is_some_and(|a| a == id || !ici(a)) {
+            return;
+        }
+        let avant = self.paire_de(id);
+        self.separer(id);
+        let autre = avec.unwrap_or_else(|| self.ouvrir_depuis(id));
+        self.separer(autre);
+        let Some(i) = self.place(autre) else { return };
+        let mut onglet = self.liste.remove(i);
+        let Some(i) = self.place(id) else { return };
+        onglet.groupe = self.liste[i].groupe;
+        let a_gauche = avant.is_some_and(|p| p.droite == id);
+        self.liste.insert(i + usize::from(!a_gauche), onglet);
+        let (gauche, droite) = if a_gauche { (autre, id) } else { (id, autre) };
+        self.paires.push(Paire {
+            gauche,
+            droite,
+            part: avant.map_or(0.5, |p| p.part),
+        });
+        self.oublier_groupes_vides();
+        self.activer(autre);
+    }
+
+    pub fn separer(&mut self, id: Id) {
+        self.paires.retain(|p| !p.a(id));
+    }
+
+    pub fn echanger(&mut self, id: Id) {
+        let Some(p) = self.paires.iter_mut().find(|p| p.a(id)) else {
+            return;
+        };
+        let gauche = p.gauche;
+        *p = Paire {
+            gauche: p.droite,
+            droite: gauche,
+            part: 1.0 - p.part,
+        };
+        if let Some(i) = self.place(gauche) {
+            self.liste.swap(i, i + 1);
+        }
+    }
+
+    pub fn partager(&mut self, id: Id, part: f64) {
+        if let Some(p) = self.paires.iter_mut().find(|p| p.a(id)) {
+            p.part = part.clamp(PART_MIN, 1.0 - PART_MIN);
+        }
+    }
+
+    /// Avec ceux d'à côté, dans l'ordre de la liste : une paire ne se coupe pas entre deux groupes.
+    fn avec_leur_paire(&self, ids: &[Id]) -> Vec<Id> {
+        let pris = |id: Id| {
+            ids.contains(&id)
+                || self
+                    .paire_de(id)
+                    .is_some_and(|p| ids.contains(&p.autre(id)))
+        };
+        self.liste
+            .iter()
+            .map(|o| o.id)
+            .filter(|id| pris(*id))
+            .collect()
     }
 
     /// Ceux de l'espace affiché.
@@ -232,6 +370,7 @@ impl Onglets {
         if groupe.is_some_and(|g| !self.groupes().iter().any(|x| x.id == g)) {
             return None;
         }
+        let ids = self.avec_leur_paire(ids);
         let choisi = |o: &Onglet| o.espace == espace && ids.contains(&o.id);
         let premier = self.liste.iter().position(choisi)?;
         let avant = self.liste[premier].groupe;
@@ -266,7 +405,7 @@ impl Onglets {
 
     /// Les onglets sortent de leur groupe et se rangent derrière lui.
     pub fn degrouper(&mut self, ids: &[Id]) {
-        for id in ids.iter().rev() {
+        for id in self.avec_leur_paire(ids).iter().rev() {
             let Some(i) = self.place(*id) else { continue };
             let Some(groupe) = self.liste[i].groupe.take() else {
                 continue;
@@ -458,6 +597,69 @@ mod tests {
             .iter()
             .map(|o| (o.id, o.groupe.unwrap_or(0)))
             .collect()
+    }
+
+    #[test]
+    fn deux_onglets_cote_a_cote_ne_se_quittent_pas() {
+        let paire = |gauche, droite, part| Paire {
+            gauche,
+            droite,
+            part,
+        };
+        let mut o = trois();
+        o.ouvrir(true);
+        o.accoler(1, Some(3));
+        assert_eq!((ids(&o), o.id_actif()), (vec![1, 3, 2, 4], 3));
+        assert_eq!(o.paires(), [paire(1, 3, 0.5)]);
+        // Rien ne se glisse entre eux.
+        o.activer(1);
+        assert_eq!((o.ouvrir(false), o.ouvrir_depuis(1)), (5, 6));
+        assert_eq!(ids(&o), [1, 3, 6, 5, 2, 4]);
+        o.partager(3, 0.01);
+        o.echanger(1);
+        assert_eq!(ids(&o)[..2], [3, 1]);
+        assert_eq!(o.paires(), [paire(3, 1, 0.75)]);
+        // Un groupe prend les deux, et les rend dans l'ordre.
+        o.grouper(&[1, 4], None);
+        assert_eq!(o.du_groupe(1), [3, 1, 4]);
+        o.degrouper(&[1]);
+        assert_eq!(groupes(&o)[..3], [(4, 1), (3, 0), (1, 0)]);
+        // Remplacer celui de gauche le garde à gauche, et prend le groupe de l'autre.
+        o.accoler(1, Some(4));
+        assert_eq!(
+            (ids(&o)[..3].to_vec(), o.paires()),
+            (vec![3, 4, 1], vec![paire(4, 1, 0.75)])
+        );
+        assert!(o.groupes().is_empty());
+        for (id, avec) in [(1, 1), (1, 99), (99, 1)] {
+            o.accoler(id, Some(avec));
+        }
+        assert_eq!(o.paires(), [paire(4, 1, 0.75)], "rien d'impossible");
+
+        // Retrouvée au démarrage, sauf si l'un des deux n'est pas rouvert.
+        for id in ids(&o) {
+            o.trouver(id).unwrap().adresse = format!("https://a.fr/{id}");
+        }
+        let mut garde = o.garder();
+        let mut neuf = Onglets::dans("");
+        neuf.reprendre(garde.clone(), |_| true);
+        assert_eq!(
+            (neuf.garder(), neuf.paires()),
+            (garde.clone(), vec![paire(2, 3, 0.75)])
+        );
+        garde.onglets[2].adresse = "file:///C:/secret.txt".into();
+        let mut neuf = Onglets::dans("");
+        neuf.reprendre(garde, |_| true);
+        assert!(neuf.paires().is_empty());
+
+        // Fermer l'un montre l'autre, seul.
+        o.activer(1);
+        o.fermer(1);
+        assert_eq!((o.id_actif(), o.paires().len()), (4, 0));
+        o.accoler(4, None);
+        assert_eq!((o.id_actif(), o.paires()), (7, vec![paire(4, 7, 0.5)]));
+        o.changer_d_espace("travail");
+        assert!(o.paires().is_empty() && o.paire_de(7).is_some());
     }
 
     #[test]

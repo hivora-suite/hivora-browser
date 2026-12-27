@@ -25,6 +25,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 | 2026-12-27 | Accueil sans liste de raccourcis ; fonds dessinés par le code (maquette `accueil.html`) | Les raccourcis sont déjà dans la barre de gauche ; aucune image à télécharger |
 | 2026-12-27 | DuckDuckGo d'origine, avec Search Assist demandé à chaque recherche (`assist=true`, non documenté) ; Brave Search au choix | Essayé dans Hivora : seul moteur respectueux de la vie privée qui affiche le résumé à chaque fois, sans compte |
 | 2026-12-27 | Barre de gauche masquée d'origine, remplacée par un bouton avec le nom de l'espace (maquette `barre.html`) | L'utilisateur la trouvait perturbante : espace, favoris et autres espaces s'y ressemblaient |
+| 2026-12-27 | Vue scindée : deux vrais onglets collés, deux pages au plus (maquette `scindee.html`) | Aucun état à part : un onglet vide dans une paire demande quoi mettre à côté |
 
 ## Prévoir Mac dès maintenant
 
@@ -45,7 +46,8 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 8. [x] Onglets et groupes retrouvés au démarrage, dans chaque espace ; un site se recharge quand on y va. Pas encore : place dans la page et pages précédentes
 9. [x] Réglages dans un volet : thème, teinte du sombre, place des onglets, démarrage, moteur de recherche ; bouton du thème sur l'accueil
 10. [x] Profil (nom, couleur, photo) demandé au premier lancement sur toute la fenêtre ; accueil avec bonjour, recherche et quatre fonds animés
-11. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
+11. [x] Vue scindée : deux onglets côte à côte, largeur au choix, gardée au démarrage. Pas encore : glisser un onglet sur le bord, plus de deux pages
+12. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
 
 ### Étape 1 en détail
 

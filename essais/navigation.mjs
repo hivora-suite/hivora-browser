@@ -1,5 +1,5 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import fs from "node:fs";
@@ -9,6 +9,8 @@ import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 
 const [exe, captures, suite = "navigation"] = process.argv.slice(2);
+// La version finale ignore HIVORA_DONNEES : elle ouvrirait les vraies données de la personne.
+assert.ok(exe?.split(/[\\/]/).includes("debug"), "essais sur la version debug seulement");
 const INTERFACE = "http://hivora.localhost/";
 const RAIL = 0; // la barre de gauche est masquée d'origine
 const HAUT = 88, BANDE = 41, COLONNE = 232, VOLET = 340; // src/fenetre.rs
@@ -765,8 +767,8 @@ const groupes = {
     await quand("/n", (e) => e.actif === "Page /n" && e.onglets.length === 6);
     assert.deepEqual(await rangs(), [0, 1, 1, 1, 1, 0]);
     const sortir = (await js(ui, `choixOnglets([dernier.actif])`)).filter((c) => c.commande);
-    assert.deepEqual(sortir.map((c) => c.commande.action), ["grouper", "degrouper"]);
-    await choisir(sortir, 1);
+    assert.deepEqual(sortir.map((c) => c.commande.action), ["grouper", "accoler", "degrouper"]);
+    await choisir(sortir, 2);
     await attendre("sorti, derrière", async () => String(await rangs()) === "0,1,1,1,0,0");
     const menu = await js(ui, `choixGroupe(dernier.groupes[0])`);
     await choisir(menu, menu.findIndex((c) => c.commande?.couleur === "rouge"));
@@ -1027,6 +1029,171 @@ const profil = {
     assert.equal(lireProfil().nom, "");
   },
 };
+const scindee = {
+  async "le bouton coupe la page en deux et demande quoi mettre à côté"() {
+    // Depuis l'accueil : deux côtés à choisir, celui de gauche d'abord.
+    await clic("scinder");
+    await attendre("deux choix", () => js(ui, `document.querySelectorAll(".choix").length === 2 && document.activeElement === document.querySelector(".pane .choix input") && document.activeElement.closest(".ici") !== null`));
+    await capture("deux-choix");
+    for (const [n, p] of ["/a", "/b"].entries()) {
+      await js(ui, `(() => { const p = document.querySelectorAll(".pane")[${n}]; p.querySelector("input").value = "${site}${p}"; p.querySelector("form").requestSubmit(); })()`);
+      await quand(p, (e) => e.actif === `Page ${p}`);
+    }
+    await moities("/a", "/b");
+    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await quand("/a seule", (e) => e.onglets.length === 1 && e.site);
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await clic("scinder");
+    await attendre("deux choix", () => js(ui, `document.querySelectorAll(".choix").length === 2`));
+    await clic("scinder");
+    await quand("renoncer rend l'accueil", (e) => e.accueil && e.onglets.length === 2);
+    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await quand("un onglet", (e) => e.onglets.length === 1);
+    for (const p of ["/a", "/b", "/n"]) {
+      if (p !== "/a") { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); }
+      await taper(site + p);
+      await quand(p, (e) => e.actif === `Page ${p}` && e.site);
+    }
+    await cliquer(0);
+    await quand("/a", (e) => e.actif === "Page /a");
+    // Le clic droit : l'onglet affiché, un autre, ou deux choisis ensemble.
+    const droit = (ids) => js(ui, `choixOnglets(${ids}).slice(0, 2).map((c) => c.texte)`);
+    assert.deepEqual(await droit("[visibles()[0]]"), await js(ui, "[T.nouveauGroupe(1), T.scinder]"));
+    assert.deepEqual(await droit("[visibles()[1]]"), await js(ui, "[T.nouveauGroupe(1), T.scinderAvec]"));
+    // Avec Maj, depuis l'onglet affiché : trois, c'est trop ; deux, c'est bon.
+    await cliquer(1);
+    await quand("/b", (e) => e.actif === "Page /b");
+    await cliquer(0, { ctrlKey: true });
+    await cliquer(2, { shiftKey: true });
+    assert.deepEqual([await choisis(), (await menuOnglets())[1]], [[0, 1, 2], { texte: await js(ui, "T.scinderDeuxAuPlus") }]);
+    await cliquer(1);
+    await cliquer(2, { shiftKey: true });
+    assert.deepEqual([await choisis(), (await menuOnglets())[1].texte], [[1, 2], await js(ui, "T.scinderCesDeux")]);
+    await choisir(await menuOnglets(), 1);
+    await quand("les deux choisis", (e) => e.actif === "Page /n");
+    await moities("/b", "/n");
+    await choisir(await js(ui, "choixOnglets([dernier.actif])"), 2);
+    await attendre("séparés", () => js(ui, "!dernier.duo"));
+    await cliquer(0);
+    await quand("/a", (e) => e.actif === "Page /a");
+    await clic("scinder");
+    await attendre("le choix", () => js(ui, `document.activeElement.matches(".pane.ici .choix input")`));
+    assert.deepEqual(await js(ui, `[...document.querySelectorAll(".choix li button > span:last-child")].map((e) => e.textContent)`), ["Page /b", "Page /n"]);
+    await moities("/a");
+    await capture("choix");
+    // Renoncer ne laisse pas d'onglet vide.
+    await clic("scinder");
+    await quand("comme avant", (e) => e.onglets.length === 3 && e.actif === "Page /a");
+    await place(await vue("/a"), RAIL, HAUT);
+    await clic("scinder");
+    await attendre("le choix", () => js(ui, `!!document.querySelector(".choix")`));
+    await js(ui, `[...document.querySelectorAll(".choix li button")].at(-1).click()`);
+    await quand("la paire", (e) => e.onglets.join() === "Page /a,Page /n,Page /b" && e.actif === "Page /n");
+    await moities("/a", "/n");
+    for (const p of ["/a", "/n"]) assert.equal(await js(await vue(p), "document.visibilityState"), "visible");
+    await capture("paire");
+  },
+  async "l'adresse suit la page choisie, et une recherche s'ouvre de son côté"() {
+    await cliquer(0);
+    await quand("/a", (e) => e.actif === "Page /a" && e.adresse === `${site}/a`);
+    assert.equal(await js(ui, `[...document.querySelectorAll(".pane")].map((p) => p.classList.contains("ici")).join()`), "true,false");
+    await moities("/a", "/n");
+    await taper(`${site}/icone`);
+    await quand("à gauche", (e) => e.onglets.join() === "Page /icone,Page /n,Page /b");
+    await moities("/icone", "/n");
+    // Un lien vers un nouvel onglet ne se glisse pas entre les deux.
+    await js(await vue("/icone"), `document.getElementById("n").click()`);
+    await quand("derrière", (e) => e.onglets.join() === "Page /icone,Page /n,Page /n,Page /b" && e.actif === "Page /n");
+    assert.equal(await js(ui, "duo.hidden"), true, "un autre onglet s'affiche seul");
+    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await cliquer(0);
+    await quand("la paire revient", (e) => e.onglets.length === 3 && e.actif === "Page /icone");
+    await moities("/icone", "/n");
+  },
+  async "la séparation, un volet, le côté et l'échange gardent les deux pages à leur place"() {
+    const poignee = await js(ui, `(() => { const s = sep.getBoundingClientRect(), [g, d] = [...document.querySelectorAll(".pane")].map((p) => p.getBoundingClientRect()); return [s.left - g.right, d.left - s.right, getComputedStyle(sep, "::before").width, s.width]; })()`);
+    assert.deepEqual(poignee, [0, 0, "4px", 12], "la poignée est au milieu");
+    const touche = (key) => js(ui, `sep.dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", bubbles: true }))`);
+    const part = (p) => attendre(`la part ${p}`, () => js(ui, `Math.abs(dernier.duo.part - ${p}) < 0.001`));
+    await touche("ArrowLeft");
+    await part(0.45);
+    await moities("/icone", "/n");
+    await js(ui, `(() => {
+      sep.setPointerCapture = () => {};
+      const g = document.querySelector(".pane").getBoundingClientRect().left, libre = innerWidth - 22, y = 300;
+      const lancer = (genre, x) => sep.dispatchEvent(new PointerEvent(genre, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }));
+      lancer("pointerdown", 0); lancer("pointermove", g + libre * 0.3 + 6); lancer("lostpointercapture", 0);
+      delete sep.setPointerCapture;
+    })()`);
+    await part(0.3);
+    await moities("/icone", "/n");
+    for (const p of ["/icone", "/n"]) await js(await vue(p), `window.refaites = 0; addEventListener("resize", () => refaites++)`);
+    await clic("menu");
+    await moities("/icone", "/n");
+    await capture("paire-volet");
+    for (const p of ["/icone", "/n"]) assert.equal(await js(await vue(p), "refaites"), 1, "une seule fois par ouverture");
+    await clic("menu");
+    await moities("/icone", "/n");
+    await disposer();
+    await moities("/icone", "/n");
+    await capture("paire-cote");
+    await disposer();
+    await choisir(await js(ui, `lignesPaire(dernier.actif)`), 0);
+    await quand("échangés", (e) => e.onglets.join() === "Page /n,Page /icone,Page /b" && e.actif === "Page /icone");
+    await part(0.7);
+    await moities("/n", "/icone");
+    await touche("Enter");
+    await part(0.5);
+  },
+  async "une paire se groupe entière, et une page en panne le dit de son côté"() {
+    const menu = await js(ui, `choixOnglets([dernier.actif])`);
+    assert.equal(menu[0].texte, await js(ui, `T.nouveauGroupe(2)`));
+    await choisir(menu, 0);
+    await attendre("le groupe", async () => (await rangs()).join() === "1,1,0");
+    await js(ui, `document.activeElement.blur()`);
+    await choisir([{ commande: { action: "plierGroupe", id: 1 } }], 0);
+    await attendre("replié, la paire reste visible", () => js(ui, `dernier.groupes[0].plie && ${LI}.every((l) => !l.hidden)`));
+    await choisir([{ commande: { action: "plierGroupe", id: 1 } }], 0);
+    await taper(`${site}/404`);
+    await quand("la 404", (e) => e.onglets[1] === "Page /404");
+    await taper("http://localhost:1/");
+    await attendre("la panne", () => js(ui, `document.querySelectorAll(".pane.ici .panne button").length === 1 && erreur.hidden`));
+    await moities("/n");
+    await capture("paire-panne");
+    await taper(`${site}/icone`);
+    await moities("/n", "/icone");
+  },
+  async "les deux pages reviennent au démarrage, et en fermer une laisse l'autre seule"() {
+    await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    lancer();
+    await demarrer();
+    await quand("les onglets", (e) => e.onglets.join() === "Page /n,Page /icone,Page /b" && e.actif === "Page /icone");
+    await moities("/n", "/icone");
+    // Le plein écran d'une page cache l'autre.
+    const page = await vue("/icone");
+    await js(page, "document.documentElement.requestFullscreen()");
+    await attendre("tout l'écran", () => js(page, "innerHeight >= screen.height - 1 && innerWidth >= screen.width - 1"));
+    await js(page, "document.exitFullscreen()");
+    await moities("/n", "/icone");
+    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await quand("l'autre", (e) => e.actif === "Page /n" && e.onglets.length === 2);
+    await place(await vue("/n"), RAIL, HAUT);
+    assert.equal(await js(ui, `document.querySelectorAll(".pg, .pd").length`), 0);
+  },
+};
+// Chaque site a la taille de son côté, tel que l'interface le dessine.
+const moities = async (...fins) => {
+  const vues = await Promise.all(fins.map(vue));
+  await attendre(`les moitiés ${fins}`, async () => {
+    const cotes = await js(ui, `dernier.attentes.length === 0 && [...document.querySelectorAll(".pane")].map((p) => [p.clientWidth, p.clientHeight])`);
+    const tailles = await Promise.all(vues.map(taille));
+    if (cotes && tailles.every(([l, h], i) => Math.abs(l - cotes[i][0]) <= 1 && Math.abs(h - cotes[i][1]) <= 1)) return true;
+    throw new Error(JSON.stringify({ cotes, tailles }));
+  });
+};
 const lireProfil = () => JSON.parse(fs.readFileSync(path.join(donnees, "profil.json"), "utf8"));
 const demarrer = async () => { ui = await attendre("l'interface", async () => (await pages()).find((p) => p.url === INTERFACE), 20000); };
 // Les outils de ces suites.
@@ -1046,7 +1213,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

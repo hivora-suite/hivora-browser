@@ -114,8 +114,10 @@ function ouvrirMenu(e, choix) {
   envoyer("menu", { x: e.clientX, y: e.clientY, choix });
 }
 function choixOnglets(ids) {
+  const duo = choixDuo(ids);
+  ids = dernier.onglets.map((o) => o.id).filter((id) => { const p = paireDe(id); return ids.includes(id) || p && (ids.includes(p.gauche) || ids.includes(p.droite)); });
   const de = (id) => dernier.onglets.find((o) => o.id === id)?.groupe;
-  const choix = [{ texte: T.nouveauGroupe(ids.length), commande: { action: "grouper", ids, groupe: null } }];
+  const choix = [{ texte: T.nouveauGroupe(ids.length), commande: { action: "grouper", ids, groupe: null } }, ...duo];
   for (const g of dernier.groupes) {
     if (!ids.every((id) => de(id) === g.id)) choix.push({ texte: T.versGroupe(nomGroupe(g)), commande: { action: "grouper", ids, groupe: g.id } });
   }
@@ -130,6 +132,132 @@ function choixGroupe(g) {
     { texte: T.dissocier, commande: { action: "degrouper", ids } }, { texte: T.fermerGroupe, commande: { action: "fermerGroupe", id: g.id } },
   ];
 }
+
+// ---- Vue scindée : deux onglets côte à côte. Les sites passent devant ; le reste se dessine ici.
+const paireDe = (id) => dernier.paires.find((p) => p.gauche === id || p.droite === id);
+const onglet = (id) => dernier.onglets.find((o) => o.id === id);
+const lignesPaire = (id) => [{ texte: T.echanger, commande: { action: "echanger", id } }, { texte: T.separer, commande: { action: "separer", id } }];
+// Pour un onglet : avec la page affichée. Pour deux : l'un à côté de l'autre. Sans commande, la ligne est grisée.
+function choixDuo(ids) {
+  if (ids.length > 2) return [{ texte: T.scinderDeuxAuPlus }];
+  const [a, b] = ids, { actif, scindable } = dernier;
+  if (paireDe(a) && (!b || paireDe(a) === paireDe(b))) return lignesPaire(a);
+  const [texte, id, avec] = b ? [T.scinderCesDeux, a, b] : a === actif ? [T.scinder, a, null] : [T.scinderAvec, actif, a];
+  return [{ texte, ...(scindable && { commande: { action: "accoler", id, avec } }) }];
+}
+$("scinder").onclick = () => {
+  const id = dernier.actif, p = paireDe(id);
+  if (!p) envoyer("accoler", { id, avec: null });
+  else if (!onglet(p.gauche).adresse || !onglet(p.droite).adresse) envoyer("separer", { id }); // rien n'a été choisi
+  else menuSous($("scinder"), choixOnglets([id]));
+};
+const [paneGauche, paneDroite] = document.querySelectorAll(".pane");
+function afficherDuo({ duo, actif, attentes, scindable, volet }) {
+  const p = paireDe(actif);
+  $("scinder").setAttribute("aria-pressed", !!p);
+  $("scinder").disabled = !p && !scindable;
+  $("duo").hidden = !duo;
+  document.body.classList.toggle("deux", !!duo);
+  if (!duo) return vider(paneGauche), vider(paneDroite);
+  if (!tire) partager(duo.part);
+  for (const [pane, id] of [[paneGauche, duo.gauche], [paneDroite, duo.droite]]) {
+    pane.classList.toggle("ici", id === actif);
+    remplir(pane, onglet(id), duo, attentes.includes(id));
+  }
+}
+function vider(pane) {
+  if (pane.dataset.cle) { pane.replaceChildren(); pane.dataset.cle = ""; pane.style.backgroundColor = ""; }
+}
+function remplir(pane, o, duo, attend) {
+  const genre = o.erreur ? `panne ${o.erreur.code} ${o.erreur.adresse}` : o.adresse ? "site" : "choix", cle = `${o.id} ${genre}`;
+  if (pane.dataset.cle !== cle) {
+    vider(pane);
+    pane.dataset.cle = cle;
+    if (o.erreur) pane.append(panne(o));
+    else if (!o.adresse) pane.append(queMettre(o.id));
+    else pane.append(element("div", "voile"));
+    if (genre === "choix" && o.id === dernier.actif && !volet) pane.querySelector("input").focus();
+  }
+  if (genre === "site") {
+    pane.firstChild.hidden = !attend;
+    if (!attend) pane.style.backgroundColor = "";
+  }
+  if (genre === "choix") {
+    pane.querySelector("h2").textContent = [duo.gauche, duo.droite].some((id) => onglet(id).adresse) ? T.queMettre : T.queMettreIci;
+    listerOuverts(pane, duo);
+  }
+}
+function panne(o) {
+  const e = element("div", "panne"), [titre, texte] = T[o.erreur.code], b = element("button", "principal b", T.reessayer);
+  b.onclick = () => { envoyer("activer", { id: o.id }); envoyer("recharger"); };
+  e.setAttribute("role", "alert");
+  e.append(element("h2", "", titre), element("p", "", texte), element("p", "mono", o.erreur.adresse), b);
+  return e;
+}
+function queMettre(id) {
+  const e = element("div", "choix"), forme = element("form", ""), champ = element("input", "champ");
+  champ.placeholder = T.saisir;
+  champ.spellcheck = false;
+  champ.autocomplete = "off";
+  champ.setAttribute("aria-label", T.queMettre);
+  champ.onkeydown = (e) => { if (e.key === "Escape") envoyer("separer", { id }); };
+  forme.onsubmit = (e) => {
+    e.preventDefault();
+    if (!champ.value.trim()) return;
+    envoyer("activer", { id });
+    envoyer("naviguer", { texte: champ.value });
+  };
+  forme.append(champ);
+  e.append(element("h2", "", T.queMettre), forme, element("h3", "", T.ongletsOuverts), element("ul", ""));
+  return e;
+}
+function listerOuverts(pane, { gauche, droite }) {
+  const ouverts = dernier.onglets.filter((o) => o.adresse && o.id !== gauche && o.id !== droite), liste = pane.querySelector("ul");
+  const cle = JSON.stringify(ouverts.map((o) => [o.id, o.titre, image(o)]));
+  if (liste.dataset.cle === cle) return; // ne pas perdre le clic en cours
+  liste.dataset.cle = cle;
+  pane.querySelector("h3").hidden = !ouverts.length;
+  const vide = Number(pane.dataset.cle.split(" ")[0]), reste = vide === gauche ? droite : gauche;
+  liste.replaceChildren(...ouverts.map((o) => {
+    const li = element("li", ""), b = element("button", "b"), fav = element("span", "fav");
+    fav.setAttribute("aria-hidden", "true");
+    dessinerIcone(fav, o);
+    b.append(fav, element("span", "", o.titre || o.adresse));
+    b.onclick = () => envoyer("accoler", { id: reste, avec: o.id });
+    li.append(b);
+    return li;
+  }));
+}
+for (const pane of [paneGauche, paneDroite]) pane.onmousedown = () => {
+  const id = Number(pane.dataset.cle.split(" ")[0]);
+  if (id !== dernier.actif) envoyer("activer", { id });
+};
+// La séparation : les sites suivent, une fois par image au plus.
+let tire = false, prevu = 0;
+function partager(part) {
+  paneGauche.style.flexGrow = part;
+  paneDroite.style.flexGrow = 1 - part;
+  $("sep").setAttribute("aria-valuenow", Math.round(part * 100));
+}
+function changerPart(part) {
+  part = Math.min(0.75, Math.max(0.25, Math.abs(part - 0.5) < 0.02 ? 0.5 : part));
+  partager(part);
+  cancelAnimationFrame(prevu);
+  prevu = requestAnimationFrame(() => envoyer("partager", { part }));
+}
+$("sep").onpointerdown = (e) => { if (e.button === 0) { tire = true; $("sep").setPointerCapture(e.pointerId); } };
+$("sep").onpointermove = (e) => {
+  if (!tire) return;
+  const g = paneGauche.getBoundingClientRect().left, d = paneDroite.getBoundingClientRect().right, s = $("sep").offsetWidth;
+  changerPart((e.clientX - g - s / 2) / (d - g - s));
+};
+$("sep").onlostpointercapture = () => { tire = false; };
+$("sep").ondblclick = () => changerPart(0.5);
+$("sep").onkeydown = (e) => {
+  const part = { ArrowLeft: dernier.duo.part - 0.05, ArrowRight: dernier.duo.part + 0.05, Enter: 0.5 }[e.key];
+  if (part) changerPart(part);
+};
+
 // Appelée par le navigateur, une fois le clavier rendu à l'interface.
 function nommerGroupe(id) {
   aNommer = id;
@@ -197,7 +325,7 @@ function afficherOnglets(onglets, actif) {
     const li = avant.get(String(o.id)) ?? creerOnglet(o.id);
     const [titre, fermer] = li.children;
     const texte = o.titre || o.adresse || T.accueil;
-    const aide = o.veille ? `${texte}\n${T.enVeille}` : texte;
+    const p = paireDe(o.id), aide = [texte, p && T.coteACote, o.veille && T.enVeille].filter(Boolean).join("\n");
     dessinerIcone(titre.firstChild, o);
     if (titre.title !== aide) {
       titre.title = aide;
@@ -206,8 +334,10 @@ function afficherOnglets(onglets, actif) {
     }
     li.classList.toggle("charge", o.charge);
     li.classList.toggle("veille", o.veille);
+    li.classList.toggle("pg", p?.gauche === o.id);
+    li.classList.toggle("pd", p?.droite === o.id);
     if (g) li.dataset.c = g.couleur; else delete li.dataset.c;
-    li.hidden = !!g?.plie && o.id !== actif; // l'onglet affiché reste visible
+    li.hidden = !!g?.plie && o.id !== actif && !(p && (p.gauche === actif || p.droite === actif)); // ce qui est affiché reste visible
     poser(li);
     if (o.id !== actif) titre.removeAttribute("aria-current");
     else if (!titre.hasAttribute("aria-current")) {
@@ -245,36 +375,37 @@ function afficher(etat) {
   cote = etat.reglages.cote;
   document.body.classList.toggle("sans-rail", !etat.reglages.rail);
   afficherReglages(etat.reglages);
-  const accueil = o.adresse === "";
+  const accueil = o.adresse === "" && !etat.duo;
   document.body.classList.toggle("cote", cote);
-  document.body.classList.toggle("site", !accueil && !o.erreur);
+  document.body.classList.toggle("site", !!o.adresse && !o.erreur);
   document.body.classList.toggle("agrandie", etat.agrandie);
   nommer("agrandir", etat.agrandie ? "restaurer" : "agrandir");
   $("nom").textContent = o.titre || o.adresse || T.accueil;
-  $("logo-barre").hidden = !accueil;
+  $("logo-barre").hidden = o.adresse !== "";
   afficherEtoile();
   afficherBlocage(etat, o);
   afficherEspaces(etat);
   afficherVolet(etat, o);
-  $("adresse").placeholder = accueil ? T.accueil : T.saisir;
+  afficherDuo(etat);
+  $("adresse").placeholder = o.adresse === "" ? T.accueil : T.saisir;
   afficherOnglets(onglets, actif);
   afficherAdresse(o.id, o.erreur?.adresse ?? o.adresse);
   $("precedent").disabled = !o.retour;
   $("suivant").disabled = !o.avance;
   $("recharger").disabled = !o.adresse;
   // En quittant l'accueil, son fond reste jusqu'à ce que le site ait quelque chose à montrer.
-  const reste = !accueil && etat.attend && o.id === accueilMontre && !$("accueil").hidden;
+  const reste = !accueil && !etat.duo && etat.attend && o.id === accueilMontre && !$("accueil").hidden;
   const arrivee = accueil && ($("accueil").hidden || o.id !== accueilMontre || $("accueil").classList.contains("part"));
   accueilMontre = o.id;
   $("accueil").hidden = !accueil && !reste;
   $("accueil").classList.toggle("part", reste);
-  $("voile").hidden = !etat.attend;
+  $("voile").hidden = !etat.attend || !!etat.duo;
   if (!etat.attend) $("voile").style.backgroundColor = "";
   if (arrivee) {
     arriver(o.id, onglets.map((o) => o.id));
     viserAdresse(); // au démarrage, la demande arrive avant l'accueil
   }
-  $("erreur").hidden = !o.erreur;
+  $("erreur").hidden = !o.erreur || !!etat.duo;
   if (o.erreur) {
     [$("erreur-titre").textContent, $("erreur-texte").textContent] = T[o.erreur.code];
     $("erreur-adresse").textContent = o.erreur.adresse;
@@ -310,7 +441,7 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   v.inert = !nom;
   v.classList.toggle("sort", !nom);
   // Un site découvre et recouvre le volet en glissant : lui ne bouge pas.
-  if (!nom || !ouvert) v.classList.toggle("dessous", document.body.classList.contains("site"));
+  if (!nom || !ouvert) v.classList.toggle("dessous", (dernier.duo ? [dernier.duo.gauche, dernier.duo.droite] : [o.id]).every((id) => onglet(id).adresse && !onglet(id).erreur));
   if (!nom) {
     sortie = setTimeout(() => {
       v.hidden = true;
@@ -762,7 +893,7 @@ function nommer(id, texte) {
 function viserAdresse() {
   if (!profil?.fait) return $("b-nom").focus();
   const actif = dernier?.onglets.find((o) => o.id === dernier.actif);
-  const champ = actif?.adresse === "" ? $("recherche").elements[0] : $("adresse");
+  const champ = actif?.adresse !== "" ? $("adresse") : document.querySelector(".pane.ici .choix input") ?? $("recherche").elements[0];
   champ.focus();
   champ.select();
 }
@@ -864,8 +995,9 @@ function partir() {
 // Appelée par le navigateur quand le site a dessiné : le fond glisse vers sa couleur, puis il passe devant.
 function decouvrir(id, couleur) {
   const montrer = () => envoyer("montrerSite", { id });
-  if (calme.matches || dernier?.actif !== id) return montrer();
-  $("voile").style.backgroundColor = couleur;
+  const { duo } = dernier ?? {}, zone = !duo ? $("voile") : duo.gauche === id ? paneGauche : paneDroite;
+  if (calme.matches || !duo && dernier?.actif !== id) return montrer();
+  zone.style.backgroundColor = couleur;
   setTimeout(montrer, Math.max(200, vol ? 420 - vol.currentTime : 0));
 }
 $("adresse").onfocus = () => $("adresse").select();

@@ -156,13 +156,13 @@ body:not(.agrandie) .petit, .agrandie .grand { display: none; }
 
 /* ---- Onglets ---- */
 .z-onglets { display: flex; align-items: end; gap: 3px; min-width: 0; padding: 0 8px; }
-#onglets { display: flex; min-width: 0; margin: 0 0 -1px; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+#onglets { display: flex; gap: 4px; min-width: 0; margin: 0 0 -1px; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
 #onglets li { position: relative; display: flex; align-items: center; flex: 0 1 auto; width: 210px; min-width: 88px; height: 34px;
   border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; color: var(--doux); transition: background 0.15s; animation: arriver 0.24s var(--net); }
 @keyframes arriver { from { opacity: 0; transform: translateY(8px); } }
 #onglets li:hover { background: color-mix(in oklch, var(--barre), transparent 45%); }
 #onglets li:has([aria-current]) { background: var(--barre); border-color: var(--trait); color: var(--texte); box-shadow: inset 0 2px 0 var(--miel); }
-#onglets li:not(:has([aria-current])) + li:not(:has([aria-current]))::before { content: ""; position: absolute; left: -1px; width: 1px; height: 16px; background: var(--trait); }
+#onglets li:not(:has([aria-current])) + li:not(:has([aria-current]))::before { content: ""; position: absolute; left: -4px; width: 1px; height: 16px; background: var(--trait); }
 .titre { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 2px 0 10px; text-align: left; border-radius: 8px; }
 .titre b { min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [aria-current] b { font-weight: 500; }
@@ -182,21 +182,21 @@ li:hover .fermer, [aria-current] + .fermer, .fermer:focus-visible { opacity: 0.8
 #onglets li.tete-groupe { flex: none; width: auto; min-width: 0; margin-left: 3px; padding: 0 5px; box-shadow: inset 0 -3px 0 var(--c); }
 #onglets li.tete-groupe:hover { background: none; }
 #onglets li.tete-groupe::before, #onglets li.tete-groupe + li::before, #onglets li[hidden] + li::before { display: none; }
-#onglets li[data-id][data-c] { box-shadow: inset 0 -3px 0 var(--c); }
-#onglets li[data-id][data-c]:has([aria-current]) { box-shadow: inset 0 2px 0 var(--miel), inset 0 -3px 0 var(--c); }
+/* Le trait passe sous l'écart entre deux onglets du groupe. */
+body:not(.cote) #onglets li[data-id][data-c]::after { content: ""; position: absolute; left: -5px; right: -1px; bottom: 0; height: 3px; background: var(--c); pointer-events: none; }
 .etiquette { height: 23px; max-width: 160px; padding: 0 9px; border-radius: 12px; background: var(--c); color: var(--sur); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tete-groupe input { width: 120px; height: 25px; padding: 0 8px; outline: 0; font-size: 12.5px; user-select: text; }
 #onglets li.choisi { background: color-mix(in oklab, var(--e) 38%, var(--barre)); color: var(--texte); }
 
 .cote .z-onglets { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px; }
 .cote .z-onglets h2 { display: block; margin: 0 4px; font-size: 12px; font-weight: 500; color: var(--doux); pointer-events: none; }
-.cote #onglets { flex-direction: column; gap: 2px; margin: 0; overflow: hidden auto; scrollbar-width: thin; }
+.cote #onglets { flex-direction: column; gap: 4px; margin: 0; overflow: hidden auto; scrollbar-width: thin; }
 .cote #onglets li { flex: none; width: 100%; border: 1px solid transparent; border-radius: 9px; }
 .cote #onglets li:has([aria-current]) { border-color: var(--trait); box-shadow: inset 2px 0 0 var(--miel); }
 .cote #onglets li::before { display: none; }
 .cote #onglets li.tete-groupe { width: 100%; height: 30px; margin: 4px 0 0; padding: 0; box-shadow: none; }
 .cote #onglets li[data-id][data-c] { width: calc(100% - 11px); margin-left: 11px; box-shadow: none; }
-.cote #onglets li[data-id][data-c]::before { content: ""; display: block; position: absolute; left: -8px; top: -3px; width: 3px; height: calc(100% + 6px); background: var(--c); }
+.cote #onglets li[data-id][data-c]::before { content: ""; display: block; position: absolute; left: -8px; top: -5px; width: 3px; height: calc(100% + 10px); background: var(--c); }
 .cote .z-onglets > .ic { width: 100%; border: 1px dashed var(--trait); }
 
 /* ---- Navigation ---- */
@@ -295,6 +295,31 @@ progress { grid-column: 2 / -1; width: 100%; height: 5px; margin: 5px 0 2px; acc
 #volet footer { flex: none; display: flex; justify-content: end; padding: 11px 14px; border-top: 1px solid var(--trait); font-size: 13px; }
 #volet footer:has([hidden]) { display: none; }
 
+/* ---- Vue scindée. Le tour (5) et la séparation (12) sont aussi dans src/fenetre.rs. ---- */
+#duo { display: flex; height: 100%; padding: 5px; background: var(--coque); }
+.deux .scene { overflow: hidden; transition: margin 0.26s var(--sortie); }
+.pane { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden auto; background: var(--fond); transition: background-color 0.18s, box-shadow 0.2s; }
+/* Un contour aux deux : la poignée reste au milieu de ce qu'on voit. */
+.pane { box-shadow: 0 0 0 2px var(--trait); } .pane.ici { box-shadow: 0 0 0 2px var(--miel); }
+#sep { flex: none; display: grid; place-items: center; width: 12px; cursor: col-resize; touch-action: none; }
+#sep::before { content: ""; width: 4px; height: 44px; border-radius: 4px; background: var(--doux); opacity: 0.55; transition: height 0.25s var(--ressort), background 0.15s, opacity 0.15s; }
+#sep:is(:hover, :active, :focus-visible)::before { height: 84px; background: var(--miel); opacity: 1; } #sep:focus-visible { outline: 0; }
+.choix { max-width: 472px; margin: 0 auto; padding: clamp(24px, 9vh, 96px) 26px 20px; animation: monter 0.4s var(--net) backwards; }
+.choix h2 { margin: 0 0 16px; text-align: center; font-size: 23px; font-weight: 500; letter-spacing: -0.02em; }
+.choix input { width: 100%; height: 44px; padding: 0 18px; border-radius: 22px; outline: 0; user-select: text; } .choix input:focus { border-color: var(--miel); box-shadow: 0 0 0 3px color-mix(in oklch, var(--miel), transparent 70%); }
+.choix h3 { margin: 22px 0 6px; font-size: 13px; font-weight: 500; color: var(--doux); } .choix ul { margin: 0; padding: 0; list-style: none; }
+.choix li button { display: flex; align-items: center; gap: 11px; width: 100%; height: 42px; padding: 0 12px; border-radius: 10px; text-align: left; } .choix li button:hover { background: color-mix(in oklch, var(--miel), transparent 86%); } .choix li button:active { transform: scale(0.98); }
+.choix li span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scinder[aria-pressed="true"] { color: var(--miel); }
+/* Les deux onglets n'en font plus qu'un, un peu à l'écart des autres. */
+body:not(.cote) #onglets li.pg { margin-left: 4px; } body:not(.cote) #onglets li.pg[data-c]::after { left: -9px; } body:not(.cote) #onglets li.pd { margin: 0 4px 0 -4px; }
+#onglets li:not(.pg) + li.pg::before, #onglets li.pd + li::before { display: none; }
+#onglets li:is(.pg, .pd) { background: var(--barre); }
+body:not(.cote) #onglets li.pg { border-top-right-radius: 0; border-right-color: transparent; }
+body:not(.cote) #onglets li.pd { border-top-left-radius: 0; border-left-color: transparent; }
+body:not(.cote) #onglets li.pg + li.pd::before { content: ""; display: block; position: absolute; left: -1px; width: 2px; height: 16px; border-radius: 2px; background: var(--miel); }
+.cote #onglets li.pg { border-bottom-left-radius: 0; border-bottom-right-radius: 0; margin: 4px 0 -4px; } .cote #onglets li.pd { margin-bottom: 4px; border-top-left-radius: 0; border-top-right-radius: 0; }
+
 /* ---- À propos ---- */
 #carte-apropos { display: grid; justify-items: center; gap: 3px; padding: 24px 14px 18px; }
 #carte-apropos b { margin-top: 9px; font-size: 19px; font-weight: 600; } #carte-apropos span { font-size: 13px; color: var(--doux); }
@@ -344,8 +369,8 @@ h1 b { font-weight: 600; }
 .vol { position: fixed; z-index: 9; display: flex; align-items: center; gap: 12px; overflow: hidden; border: 1px solid; white-space: nowrap; pointer-events: none; box-shadow: 0 10px 30px -14px var(--ombre); }
 .vol .i { flex: none; color: var(--doux); }
 /* Ce qu'on voit tant que le site n'a rien dessiné ; un trait passe s'il tarde. */
-#voile { position: absolute; z-index: 2; inset: 0; overflow: hidden; transition: background-color 0.18s; }
-#voile::before { content: ""; position: absolute; top: 0; left: 0; width: 30%; height: 3px; border-radius: 3px; background: var(--miel); transform: translateX(-100%); animation: passer 1.1s ease-in-out 0.45s infinite; }
+.voile { position: absolute; z-index: 2; inset: 0; overflow: hidden; transition: background-color 0.18s; }
+.voile::before { content: ""; position: absolute; top: 0; left: 0; width: 30%; height: 3px; border-radius: 3px; background: var(--miel); transform: translateX(-100%); animation: passer 1.1s ease-in-out 0.45s infinite; }
 @keyframes passer { to { transform: translateX(340%); } }
 @keyframes monter { from { opacity: 0; transform: translateY(16px); } }
 .puce { height: 36px; display: flex; align-items: center; gap: 7px; margin: 0; padding: 0 15px 0 11px; border-radius: 18px; background: var(--carte); font-size: 13px; }
@@ -390,10 +415,10 @@ h1 b { font-weight: 600; }
 #fonds canvas { display: block; width: 100%; height: 76px; margin-bottom: 6px; border-radius: 8px; }
 #fonds [aria-pressed="true"] { border-color: var(--miel); box-shadow: 0 0 0 1px var(--miel); font-weight: 500; }
 @media (max-height: 640px) { #centre { padding-top: 58px; } #salut { font-size: 42px; margin-bottom: 18px; } #b-forme .avatar { width: 68px; height: 68px; font-size: 30px; } #b-titre { margin-top: 12px; font-size: 32px; } .grand { margin-top: 14px; } .teintes { padding: 14px 0; } #b-forme .puce { margin-top: 14px; } }
-#erreur { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px 24px 12vh; text-align: center; }
-#erreur h2 { margin: 6px 0 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
-#erreur p { margin: 0; max-width: 520px; color: var(--doux); }
-#erreur .mono { max-width: min(720px, 100%); font: 13px "JetBrains Mono", monospace; overflow-wrap: anywhere; user-select: text; }
+:is(#erreur, .panne) { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px 24px 12vh; text-align: center; }
+:is(#erreur, .panne) h2 { margin: 6px 0 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+:is(#erreur, .panne) p { margin: 0; max-width: 520px; color: var(--doux); }
+:is(#erreur, .panne) .mono { max-width: min(720px, 100%); font: 13px "JetBrains Mono", monospace; overflow-wrap: anywhere; user-select: text; }
 .principal { margin-top: 8px; height: 36px; padding: 0 16px; border-radius: 8px; font-weight: 500; }
 
 /* ---- Clic : le bouton s'enfonce, rebondit, et son icône fait son propre geste. ---- */

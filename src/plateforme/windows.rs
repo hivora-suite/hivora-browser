@@ -17,10 +17,10 @@ use webview2_com::{
     ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler,
     DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
-    GetFaviconCompletedHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
-    StateChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
-    take_pwstr,
+    FocusChangedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
+    SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -34,12 +34,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_STYLE, GetWindowLongW, HMENU, HWND_TOP,
-    IsZoomed, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, NCCALCSIZE_PARAMS,
-    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-    SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_NCCALCSIZE, WS_THICKFRAME,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_STYLE, GetWindowLongW, HMENU, HWND_BOTTOM,
+    HWND_TOP, IsZoomed, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowPos, SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
@@ -227,15 +227,15 @@ pub fn animations() -> bool {
     lu.is_err() || oui.as_bool()
 }
 
-/// Le site passe devant l'interface, qui occupe toute la fenêtre.
-pub fn mettre_devant(vue: &WebView) -> Result<()> {
+/// Le site passe devant l'interface, qui occupe toute la fenêtre, ou derrière elle.
+pub fn mettre_devant(vue: &WebView, devant: bool) -> Result<()> {
     let mut cadre = HWND::default();
     // SAFETY: la vue est vivante et appartient à ce fil.
     unsafe {
         vue.controller().ParentWindow(&mut cadre)?;
         SetWindowPos(
             cadre,
-            Some(HWND_TOP),
+            Some(if devant { HWND_TOP } else { HWND_BOTTOM }),
             0,
             0,
             0,
@@ -485,6 +485,15 @@ pub fn brancher_onglet(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static
         page.add_HistoryChanged(
             &HistoryChangedEventHandler::create(Box::new(move |page, _| {
                 page.map_or(Ok(()), |p| adresse(&p).map(&e))
+            })),
+            jeton,
+        )?;
+
+        let e = envoyer.clone();
+        vue.controller().add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                e(Signal::Clavier);
+                Ok(())
             })),
             jeton,
         )?;

@@ -43,3 +43,8 @@ Un fond animé sur toute la page, et peu de choses dessus : espace et date, « B
 - Sept paysages : Collines, Mer, Neige et Forêt (le ciel suit l'heure), Étang, Aurore, Récif. Rien d'abstrait : Soie et Relief ont été retirés, l'utilisateur ne les aimait pas. Le texte garde un contraste AA sur chacun, à toute heure et dans les deux thèmes : un essai le mesure.
 - Ce qui est posé sur le fond a sa propre surface (`--carte`), sauf le bonjour et la date.
 - Bienvenue du premier lancement : toute la fenêtre, une seule question, « Plus tard » toujours possible. Le bonjour s'écrit pendant qu'on tape son nom.
+
+## Vue scindée
+
+- Les deux pages ont un contour de 2 px, miel pour l'active ; la poignée reste ainsi au milieu. Leurs onglets se touchent, séparés par un trait miel ; 4 px entre les autres onglets, 8 px autour d'une paire.
+- Séparation : souris, flèches du clavier, double-clic ou Entrée pour moitié-moitié ; jamais moins d'un quart.
