@@ -25,6 +25,8 @@ pub struct Onglet {
     pub notee: String,
     /// Pubs et traqueurs bloqués sur la page.
     pub bloques: u32,
+    /// Figé ou fermé pour rendre sa mémoire.
+    pub veille: bool,
     pub charge: bool,
     pub retour: bool,
     pub avance: bool,

@@ -72,12 +72,15 @@ function afficherOnglets(onglets, actif) {
     avant.delete(o.id);
     const [titre, fermer] = li.children;
     const texte = o.titre || o.adresse || T.accueil;
+    const aide = o.veille ? `${texte}\n${T.enVeille}` : texte;
     dessinerIcone(titre.firstChild, o);
-    if (titre.title !== texte) {
-      titre.lastChild.textContent = titre.title = texte;
+    if (titre.title !== aide) {
+      titre.title = aide;
+      titre.lastChild.textContent = texte;
       fermer.setAttribute("aria-label", `${T.fermer} : ${texte}`);
     }
     li.classList.toggle("charge", o.charge);
+    li.classList.toggle("veille", o.veille);
     if (liste.children[i] !== li) liste.insertBefore(li, liste.children[i] ?? null);
     if (o.id !== actif) titre.removeAttribute("aria-current");
     else if (!titre.hasAttribute("aria-current")) {

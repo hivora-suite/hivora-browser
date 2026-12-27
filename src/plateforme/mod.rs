@@ -9,6 +9,7 @@ pub use self::windows::*;
 compile_error!("Hivora Browser n'existe que pour Windows pour l'instant (voir docs/ROADMAP.md)");
 
 use crate::commandes::Raccourci;
+use crate::veille::Figee;
 
 /// Ce que le moteur signale à propos d'un onglet.
 #[derive(Debug, Clone)]
@@ -25,6 +26,8 @@ pub enum Signal {
     Icone(Vec<u8>),
     /// Le compte de blocages de la page a changé.
     Blocage,
+    /// La page est figée.
+    Figee(Figee),
     Plantage,
 }
 

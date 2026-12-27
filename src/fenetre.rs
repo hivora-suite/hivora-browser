@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -26,6 +27,7 @@ use crate::onglets::{Erreur, Id, Onglet, Onglets};
 use crate::plateforme::{self, Fin, INTERFACE, Signal};
 use crate::reglages::Reglages;
 use crate::telechargements::{Suivi, Telechargements};
+use crate::veille::{Delais, Geste, Veille};
 
 /// Place prise par l'interface autour du site. Les mêmes valeurs sont dans `ui/style.css`.
 const HAUT: f64 = 88.0;
@@ -56,6 +58,12 @@ pub struct Navigateur {
     operations: Rc<plateforme::Operations>,
     /// Onglets fermés dont un téléchargement continue : fermer la vue le couperait.
     en_sursis: HashMap<Id, WebView>,
+    /// Les onglets ouverts qu'on ne regarde pas.
+    veilles: HashMap<Id, Veille>,
+    delais: Delais,
+    prochaine_ronde: Instant,
+    /// Où remettre une page fermée par la veille, une fois rechargée.
+    a_defiler: HashMap<Id, f64>,
     volet: Option<Volet>,
     /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
     prevenue: bool,
@@ -118,6 +126,10 @@ impl Navigateur {
             telechargements: Telechargements::nouveau(plateforme::dossier_donnees()),
             operations: Rc::new(plateforme::Operations::depuis(maintenant() * 1000)),
             en_sursis: HashMap::new(),
+            veilles: HashMap::new(),
+            delais: plateforme::delais_de_veille(),
+            prochaine_ronde: Instant::now(),
+            a_defiler: HashMap::new(),
             volet: None,
             prevenue: false,
             plein_ecran: false,
@@ -206,6 +218,75 @@ impl Navigateur {
         }
     }
 
+    /// Endort les onglets oubliés. Rend le moment du prochain contrôle, s'il en faut un.
+    pub fn ronde(&mut self) -> Option<Instant> {
+        let maintenant = Instant::now();
+        if maintenant >= self.prochaine_ronde {
+            self.prochaine_ronde = maintenant + self.delais.ronde;
+            let gestes: Vec<_> = self
+                .veilles
+                .iter()
+                .filter(|(id, _)| !self.telechargements.occupe(**id))
+                .map(|(id, v)| (*id, v.geste(maintenant, &self.delais)))
+                .collect();
+            for (id, geste) in gestes {
+                match geste {
+                    Geste::Rien => {}
+                    Geste::Alleger => {
+                        if let (Some(vue), Some(v)) =
+                            (self.vues.get(&id), self.veilles.get_mut(&id))
+                        {
+                            v.allegee = true;
+                            signaler_echec(plateforme::alleger(vue, true));
+                        }
+                    }
+                    Geste::Figer => {
+                        if let Some(vue) = self.vues.get(&id) {
+                            let vers = self.canal.clone();
+                            signaler_echec(plateforme::figer(vue, move |s| {
+                                _ = vers.send_event(Evenement::Moteur(id, s))
+                            }));
+                        }
+                    }
+                    Geste::Fermer { defilement } => {
+                        self.vues.remove(&id);
+                        self.pages.remove(&id);
+                        self.veilles.remove(&id);
+                        self.a_defiler.insert(id, defilement);
+                    }
+                }
+            }
+        }
+        (!self.veilles.is_empty()).then_some(self.prochaine_ronde)
+    }
+
+    /// L'onglet actif se réveille ; les autres commencent à compter.
+    fn tenir_les_veilles(&mut self) {
+        let actif = self.id_actif();
+        if self.veilles.get(&actif).is_some_and(|v| v.allegee)
+            && let Some(vue) = self.vues.get(&actif)
+        {
+            signaler_echec(plateforme::alleger(vue, false));
+        }
+        self.veilles
+            .retain(|id, _| *id != actif && self.vues.contains_key(id));
+        for id in self.vues.keys().filter(|id| **id != actif) {
+            self.veilles
+                .entry(*id)
+                .or_insert_with(|| Veille::depuis(Instant::now()));
+        }
+        let Some(o) = self.onglets.trouver(actif) else {
+            return;
+        };
+        o.veille = false;
+        if o.montre_le_site() && !self.vues.contains_key(&actif) {
+            // Une vue neuve ne connaît pas les pages d'avant.
+            (o.retour, o.avance) = (false, false);
+            let adresse = o.adresse.clone();
+            self.aller(actif, adresse);
+        }
+    }
+
     /// Ferme la vue, sauf si elle télécharge encore : elle attend alors, cachée.
     fn lacher_vue(&mut self, id: Id) {
         if let Some(vue) = self.vues.remove(&id)
@@ -279,6 +360,7 @@ impl Navigateur {
                 self.aller(id, url);
             }
         }
+        self.tenir_les_veilles();
         self.actualiser();
     }
 
@@ -303,6 +385,8 @@ impl Navigateur {
                     self.demander_a_quitter();
                 }
                 self.pages.remove(&id);
+                self.veilles.remove(&id);
+                self.a_defiler.remove(&id);
                 if id == actif {
                     self.changer_d_onglet();
                 }
@@ -442,6 +526,13 @@ impl Navigateur {
                     o.situer(adresse);
                 }
             }
+            // Trop tard si l'onglet est revenu entre-temps.
+            Signal::Figee(page) => {
+                if let Some(v) = self.veilles.get_mut(&id) {
+                    v.figer(page);
+                    o.veille = true;
+                }
+            }
             Signal::Blocage => {
                 if let Some(page) = self.pages.get(&id) {
                     page.signale.set(false);
@@ -455,7 +546,13 @@ impl Navigateur {
                 signaler_echec(self.bilan.enregistrer());
                 o.charge = false;
                 match fin {
-                    Fin::Affichee => self.noter_visite(id),
+                    Fin::Affichee => {
+                        if let Some(y) = self.a_defiler.remove(&id) {
+                            let script = format!("scrollTo(0, {y})");
+                            noter(self.vues.get(&id).map(|v| v.evaluate_script(&script)));
+                        }
+                        self.noter_visite(id)
+                    }
                     Fin::Erreur(code) => {
                         o.erreur = Some(Erreur {
                             code,
@@ -699,6 +796,7 @@ impl Navigateur {
         if std::mem::take(&mut self.plein_ecran) {
             self.fenetre.set_fullscreen(None);
         }
+        self.tenir_les_veilles();
         self.placer();
         self.donner_clavier();
     }

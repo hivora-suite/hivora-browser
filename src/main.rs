@@ -13,6 +13,7 @@ mod onglets;
 mod plateforme;
 mod reglages;
 mod telechargements;
+mod veille;
 
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -42,7 +43,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut navigateur = Navigateur::nouveau(&boucle)?;
 
     boucle.run(move |evenement, _, suite| {
-        *suite = ControlFlow::Wait;
         match evenement {
             Event::UserEvent(e) => navigateur.traiter(e),
             Event::WindowEvent { event, .. } => match event {
@@ -57,8 +57,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::LoopDestroyed => navigateur.enregistrer(),
             _ => {}
         }
-        if navigateur.est_fini() {
-            *suite = ControlFlow::Exit;
-        }
+        *suite = if navigateur.est_fini() {
+            ControlFlow::Exit
+        } else {
+            navigateur
+                .ronde()
+                .map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+        };
     });
 }

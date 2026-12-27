@@ -26,7 +26,7 @@ Navigateur grand public, léger, au style Hivora.
 2. [x] Favoris : étoile ou Ctrl+D, accueil, colonne, renommer, retirer. Pas encore : dossiers, ordre à la souris, import d'un autre navigateur
 3. [x] Bloqueur de pub et de traqueurs : EasyList, EasyPrivacy, Liste FR ; compteur, arrêt par site, bilan du jour
 4. [ ] Espaces séparés (cookies et sessions isolés)
-5. [ ] Onglets en veille
+5. [x] Onglets en veille (6 vrais sites cachés : 873 Mo, 505 Mo allégés, 476 Mo figés, environ 200 Mo avec 5 fermés)
 6. [x] Historique, téléchargements et menu, dans un volet
 7. [ ] Avant de publier : mentions de licence (MPL-2.0 du moteur `adblock`, polices), réglages, installateur signé, mises à jour
 

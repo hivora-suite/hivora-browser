@@ -1,6 +1,6 @@
 # Architecture
 
-État : étapes 1 à 3 faites. Les fichiers des étapes 4 et 5 sont prévus, pas écrits.
+État : tout est fait sauf l'étape 4 (espaces). Ses fichiers sont prévus, pas écrits.
 
 ## Principe
 
@@ -35,7 +35,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | `src/listes.rs` | Listes de filtres : téléchargement et préparation, en arrière-plan | 3 |
 | `src/bilan.rs` | Nombre de blocages du jour | 3 |
 | `src/espaces.rs` | Espaces séparés | 4 |
-| `src/veille.rs` | Mise en veille des onglets | 5 |
+| `src/veille.rs` | Mise en veille des onglets : quand figer, quand fermer | 5 |
 
 ## Règles
 
@@ -54,7 +54,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | Espaces séparés | Un profil par espace (`with_profile_name`) | Un stockage par espace (`with_data_store_identifier`, macOS 14 ou plus) |
 | Veille | Suspension (`TrySuspend`), puis fermeture et rechargement au retour | Fermeture et rechargement au retour |
 
-La veille épargne les onglets qui jouent du son ou contiennent un formulaire commencé.
+Veille : mémoire réduite par le moteur après 30 secondes caché (la page continue de vivre), figé après 10 minutes sans visite (rien n'est perdu), fermé après 1 heure et rechargé au même endroit au retour. Jamais figé s'il joue du son ou télécharge ; jamais fermé s'il contient un texte commencé (dans la page elle-même, pas dans ses cadres). Limites : un onglet figé ne reçoit plus rien (messages, notifications) ; un onglet fermé perd ses pages précédentes.
 
 ## Bloqueur : ce qu'il ne fait pas
 
@@ -69,7 +69,7 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - `cargo test -- --ignored` : le vrai téléchargement des listes.
 
 - `cargo test` : logique et règles de sécurité.
-- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 25 s).
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille` en dernier pour la seconde suite ; les deux peuvent tourner ensemble.
 
 ## Données
 

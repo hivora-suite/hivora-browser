@@ -18,7 +18,7 @@ use webview2_com::{
     ExecuteScriptCompletedHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
     HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     ProcessFailedEventHandler, SourceChangedEventHandler, StateChangedEventHandler,
-    WebResourceRequestedEventHandler, take_pwstr,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Networking::WinHttp::*;
@@ -42,6 +42,7 @@ use crate::blocage::{Bloqueur, Page};
 use crate::commandes::{Raccourci, Volet};
 use crate::listes::Reponse;
 use crate::telechargements::{Etat, Suivi};
+use crate::veille::{Delais, Figee};
 
 /// Page de l'interface, servie par nous sous le protocole `hivora`.
 pub const INTERFACE: &str = "http://hivora.localhost/";
@@ -518,6 +519,73 @@ fn cacher_le_general(site: &ICoreWebView2, bloqueur: &Rc<Bloqueur>, page: &Rc<Pa
                     return Ok(());
                 };
                 cacher(&s, &b.a_cacher_parmi(&p.adresse.borrow(), &classes, &ids))
+            })),
+        )
+    }
+}
+
+/// Les essais n'attendent pas une heure : `HIVORA_VEILLE=figer,fermer`, en millisecondes.
+pub fn delais_de_veille() -> Delais {
+    let mut delais = Delais::default();
+    if cfg!(debug_assertions)
+        && let Ok(texte) = std::env::var("HIVORA_VEILLE")
+        && let Some((figer, fermer)) = texte.split_once(',')
+        && let (Ok(figer), Ok(fermer)) = (figer.parse(), fermer.parse())
+    {
+        delais.figer = Duration::from_millis(figer);
+        delais.fermer = Duration::from_millis(fermer);
+        delais.ronde = Duration::from_millis(200);
+    }
+    delais
+}
+
+/// La page continue de vivre ; le moteur vide ses caches et rend la mémoire dont elle ne se sert pas.
+pub fn alleger(vue: &WebView, oui: bool) -> Result<()> {
+    let niveau = if oui {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.webview()
+            .cast::<ICoreWebView2_19>()?
+            .SetMemoryUsageTargetLevel(niveau)
+    }
+}
+
+/// Fige une page cachée, sauf si elle joue du son. `envoyer` n'est appelé que si elle l'est vraiment ;
+/// le moteur la réveille tout seul quand on la montre.
+pub fn figer(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Page(bool, f64);
+    let page = vue.webview();
+    // SAFETY: la vue est vivante et appartient à ce fil ; les arguments sont valides pendant chaque appel.
+    unsafe {
+        let mut son = BOOL::default();
+        page.cast::<ICoreWebView2_8>()?
+            .IsDocumentPlayingAudio(&mut son)?;
+        if son.as_bool() {
+            return Ok(());
+        }
+        let page2 = page.cast::<ICoreWebView2_3>()?;
+        page.ExecuteScript(
+            w!(
+                "[[...document.querySelectorAll('input,textarea,[contenteditable]')].some(e=>e.isContentEditable?e.textContent.trim()!=='':e.type==='hidden'?false:e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.value!==e.defaultValue),scrollY]"
+            ),
+            &ExecuteScriptCompletedHandler::create(Box::new(move |_, reponse| {
+                // Dans le doute, on garde la page.
+                let Page(saisie, defilement) =
+                    serde_json::from_str(&reponse).unwrap_or(Page(true, 0.0));
+                let envoyer = envoyer.clone();
+                page2.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(
+                    move |_, reussi| {
+                        if reussi {
+                            envoyer(Signal::Figee(Figee { saisie, defilement }));
+                        }
+                        Ok(())
+                    },
+                )))
             })),
         )
     }

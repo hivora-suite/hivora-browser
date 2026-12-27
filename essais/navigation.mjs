@@ -1,5 +1,6 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille]
+// Les deux suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +8,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 
-const [exe, captures] = process.argv.slice(2);
+const [exe, captures, suite = "navigation"] = process.argv.slice(2);
 const INTERFACE = "http://hivora.localhost/";
 const HAUT = 88, BANDE = 41, COLONNE = 256, VOLET = 340; // src/fenetre.rs
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,6 +22,7 @@ async function attendre(quoi, test, ms = 8000) {
   throw new Error(`attendu : ${quoi} (dernier résultat : ${vu})`);
 }
 
+const battements = {}, chargements = {}; // les pages de l'essai de veille signalent qu'elles vivent
 const passees = []; // les pubs qui atteignent le serveur
 const serveur = http.createServer((q, r) => {
   if (q.url.startsWith("/pub-essai/")) { passees.push(q.url.slice(11)); return r.writeHead(200, { "Content-Type": "text/html" }).end("PUB"); }
@@ -28,6 +30,12 @@ const serveur = http.createServer((q, r) => {
     <div id="pub-fixe">pub</div><div class="pub-generale">pub</div><img src="/pub-essai/image"><script src="/pub-essai/script"></script>
     <iframe id="cadre" src="/pub-essai/cadre"></iframe><iframe src="http://localhost:${port}/cadre-pub"></iframe><script>fetch("/pub-essai/fetch").catch(() => {})</script>`);
   if (q.url === "/cadre-pub") return r.writeHead(200, { "Content-Type": "text/html" }).end(`<img src="/pub-essai/dans-un-cadre">`);
+  if (q.url.startsWith("/bat/")) { battements[q.url.slice(5)] = Date.now(); return r.end(); }
+  if (q.url.startsWith("/veille/")) {
+    const nom = q.url.slice(8);
+    (chargements[nom] ??= 0), chargements[nom]++;
+    return r.writeHead(200, { "Content-Type": "text/html" }).end(`<title>${nom}</title><textarea id="t"></textarea><div style="height:5000px"></div><a id="g" href="/gros">g</a><script>setInterval(() => fetch("/bat/${nom}"), 100)</script>`);
+  }
   if (q.url === "/gros") { // 3 Mo en 3 secondes
     r.writeHead(200, { "Content-Disposition": "attachment; filename=gros.bin", "Content-Length": 3e6 });
     let n = 0;
@@ -53,7 +61,7 @@ fs.writeFileSync(path.join(donnees, "filtres", "easylist.txt"), "/pub-essai/\n##
 fs.writeFileSync(path.join(donnees, "filtres", "etat.json"), JSON.stringify({ verifie: Math.floor(Date.now() / 1000), etags: {} }));
 const programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debogage}` },
 });
 let sortie;
 programme.on("exit", (code) => { sortie = code; });
@@ -112,13 +120,15 @@ async function capture(nom) {
   }
 }
 
-const essais = {
+const demarrage = {
   async "démarre sur l'accueil"() {
     ui = await attendre("l'interface", async () => (await pages()).find((p) => p.url === INTERFACE), 20000);
     await quand("l'accueil", (e) => e.accueil && e.onglets.length === 1 && !e.site);
     assert.ok(await js(ui, `document.activeElement === document.getElementById("recherche").elements[0]`), "le clavier est dans le grand champ");
     await capture("accueil");
   },
+};
+const navigation = {
   async "ouvre une page, son titre et son adresse"() {
     await taper(`${site}/a`);
     await vue("/a");
@@ -424,8 +434,56 @@ const essais = {
   },
 };
 
+const veille = {
+  async "les onglets oubliés se figent, sauf son et téléchargement"() {
+    for (const nom of ["simple", "texte", "son", "telecharge"]) {
+      if (nom !== "simple") await clic("nouveau");
+      await taper(`${site}/veille/${nom}`);
+      await quand(nom, (e) => e.actif === nom && !e.charge);
+      const page = await vue(`/veille/${nom}`);
+      if (nom === "simple") await js(page, "scrollTo(0, 1200)");
+      if (nom === "texte") await js(page, `t.value = "brouillon"`);
+      // Presque inaudible, mais c'est du son pour le moteur.
+      if (nom === "son") await js(page, `(async () => { const c = new AudioContext(), g = c.createGain(), o = c.createOscillator(); g.gain.value = 0.003; o.connect(g).connect(c.destination); o.start(); await c.resume(); })()`);
+      if (nom === "telecharge") await js(page, "g.click()");
+    }
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    const endormis = () => js(ui, `[...document.querySelectorAll("#onglets .veille b")].map((b) => b.textContent).join()`);
+    await attendre("deux onglets endormis", async () => (await endormis()) === "simple,texte");
+    await capture("veille");
+    await pause(500);
+    const age = (nom) => Date.now() - battements[nom];
+    assert.ok(age("simple") > 400 && age("texte") > 400, "figés pour de vrai");
+    assert.ok(age("son") < 1500, "le son continue");
+  },
+  async "fermé ensuite, sauf s'il contient un texte commencé"() {
+    await attendre("la vue de « simple » fermée", async () => !(await pages()).some((p) => p.url.endsWith("/veille/simple")));
+    await pause(700);
+    for (const nom of ["texte", "son"]) assert.ok((await pages()).some((p) => p.url.endsWith(`/veille/${nom}`)), nom);
+  },
+  async "au retour, chacun reprend où il en était"() {
+    const aller = (nom) => js(ui, `[...document.querySelectorAll("#onglets .titre")].find((t) => t.lastChild.textContent === "${nom}").click()`);
+    await aller("texte");
+    await quand("texte", (e) => e.actif === "texte" && e.site);
+    await attendre("sa reprise", async () => Date.now() - battements.texte < 300);
+    assert.equal(await js(await vue("/veille/texte"), "t.value"), "brouillon");
+    await aller("simple");
+    await quand("simple", (e) => e.actif === "simple" && !e.charge && e.site);
+    const page = await vue("/veille/simple");
+    await attendre("sa place dans la page", async () => (await js(page, "scrollY")) === 1200);
+    assert.deepEqual([chargements.simple, chargements.texte], [2, 1]);
+    assert.equal(await js(ui, `document.querySelector("#onglets [aria-current]").parentElement.classList.contains("veille")`), false);
+    assert.equal(fs.readFileSync(path.join(donnees, "historique.jsonl"), "utf8").split("veille/simple").length - 1, 1, "une seule visite");
+    // Quitter un onglet en ouvrant un lien compte aussi.
+    await js(page, `Object.assign(document.createElement("a"), { href: "/b", target: "_blank" }).click()`);
+    await quand("le lien", (e) => e.actif === "Page /b");
+    await attendre("« simple » rendormi", () => js(ui, `[...document.querySelectorAll("#onglets .veille b")].some((b) => b.textContent === "simple")`));
+  },
+};
+
 let rates = 0;
-for (const [nom, essai] of Object.entries(essais)) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }
