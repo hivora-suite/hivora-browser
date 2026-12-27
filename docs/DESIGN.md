@@ -17,7 +17,7 @@ Validée sur `docs/maquettes/index.html`, puis `docs/maquettes/espaces.html` (es
 
 ## Dispositions, au choix (dans les réglages)
 
-L'espace est un bouton avec sa couleur et son nom, à côté de l'adresse. Son menu montre les espaces, puis les favoris : les dossiers (en sous-menus) et ceux en accès rapide. En option, une barre de gauche de 60 px le remplace : l'espace, ses favoris, les autres espaces.
+L'espace est un bouton avec sa couleur et son nom, à côté de l'adresse. Son panneau montre les espaces, puis les favoris : les dossiers et ceux en accès rapide. En option, une barre de gauche de 60 px le remplace : l'espace, ses favoris, les autres espaces.
 
 - **En haut** (d'origine) : onglets sur la ligne des boutons de la fenêtre, puis navigation, avec les trois mêmes boutons à droite.
 - **Sur le côté** : colonne de 232 px avec navigation, adresse, onglets, et en bas historique, téléchargements et menu.
@@ -27,6 +27,11 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 - Adresse : le domaine ressort, le reste est atténué. « Non sécurisé » est écrit en toutes lettres en `http`.
 - Onglet : icône du site, ou première lettre de son nom.
 - Groupe : une étiquette centrée sur la même ligne que le nom des onglets, repliée ou non (un essai le mesure), et un trait de sa couleur. Replié, il garde visible l'onglet affiché.
+- Tout le vide des barres prend la fenêtre, et il en reste toujours 44 px à droite des onglets (un essai le mesure).
+- Clic droit sur un onglet, ou sur plusieurs choisis avec Maj ou Ctrl : les fermer, ou fermer tous les autres de l'espace, ceux au repos compris. Le nombre est écrit.
+- Trop d'onglets pour la largeur : une flèche de chaque côté, une réglette fine au-dessus d'eux et la molette. Rien de tout ça si tout tient.
+- Ligne de repos (maquette `lignes.html`) : un onglet pas regardé depuis 1 heure descend en petit sous la rangée, avec le temps écoulé ; en bas de la colonne si les onglets sont sur le côté. Seulement en changeant d'onglet, jamais pendant la lecture. Un clic le remonte et l'ouvre, à sa place et dans son groupe. À la main : glisser d'une ligne à l'autre, ou clic droit. Vide, la ligne disparaît.
+- Déplacer : l'onglet suit la souris, cerné de miel, et les autres se poussent. Il prend la couleur du groupe où il entrerait. L'étiquette déplace tout le groupe ; plusieurs onglets choisis partent ensemble ; Échap annule. Au clavier : Ctrl+Maj+Page haut ou bas.
 
 ## Volets
 
@@ -36,9 +41,15 @@ Menu, réglages, historique et téléchargements s'ouvrent dans un volet de 340 
 
 La recherche monte prendre la place de l'adresse (420 ms) pendant que le texte s'efface ; le fond reste. Le site n'apparaît qu'une fois dessiné, après un glissement vers sa couleur de fond : jamais de page vide qui clignote. S'il tarde, un trait passe en haut. « Réduire les animations » coupe tout, sauf l'attente.
 
+## Panneaux
+
+Maquette : `docs/maquettes/menus.html`. Jamais le menu gris de Windows. Étoile et espace : 330 px, coins de 18 px, ombre ; les espaces en boutons de leur couleur, les favoris et dossiers en grille d'icônes, un dossier s'ouvre sur place avec un retour. Un clic droit sur un favori ou un dossier ouvre sa fiche (nom, dossier, retirer) ; un favori se glisse sur un dossier, ou sur le retour pour en sortir. Clic droit et « ⋯ » : une liste de 268 px, une icône par choix. Échap, un clic ailleurs ou le même bouton ferme ; flèches pour s'y déplacer.
+
 ## Accueil
 
 Un fond animé sur toute la page, et peu de choses dessus : espace et date, « Bonjour » avec le nom, recherche. En haut à droite, le thème et le profil ; en bas, les blocages du jour et le fond suivant. Pas de liste de favoris (ils sont dans le menu de l'espace), aucune actualité ni publicité.
+
+L'étoile (ou Ctrl+D) ajoute la page tout de suite, puis ouvre son panneau : nom modifiable, dossiers, nouveau dossier, accès rapide, retirer. Sur une page déjà en favori, elle n'enlève rien d'elle-même.
 
 - Sept paysages : Collines, Mer, Neige et Forêt (le ciel suit l'heure), Étang, Aurore, Récif. Rien d'abstrait : Soie et Relief ont été retirés, l'utilisateur ne les aimait pas. Le texte garde un contraste AA sur chacun, à toute heure et dans les deux thèmes : un essai le mesure.
 - Ce qui est posé sur le fond a sa propre surface (`--carte`), sauf le bonjour et la date.
@@ -50,5 +61,5 @@ Maquette : `docs/maquettes/meteo.html`. Une carte par ville sous la recherche, s
 
 ## Vue scindée
 
-- Les deux pages ont un contour de 2 px, miel pour l'active ; la poignée reste ainsi au milieu. Leurs onglets se touchent, séparés par un trait miel ; 4 px entre les autres onglets, 8 px autour d'une paire.
+- Les deux pages ont un contour de 2 px, miel pour l'active ; la poignée reste ainsi au milieu. Leurs onglets se touchent, séparés par un trait miel ; 4 px entre les autres onglets, 8 px autour d'une paire. Un onglet de dehors et un des deux, choisis ensemble, s'échangent au clic droit ; avec Maj, ce sont le premier et le dernier cliqués.
 - Séparation : souris, flèches du clavier, double-clic ou Entrée pour moitié-moitié ; jamais moins d'un quart.

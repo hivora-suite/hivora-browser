@@ -38,6 +38,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | `src/session.rs` | Onglets et groupes retrouvés au démarrage, dans `session.json` | 8 |
 | `src/profil.rs` | Nom, couleur, photo et fond de l'accueil, dans `profil.json` | 10 |
 | `ui/accueil.js`, `ui/fonds.js` | Accueil, bienvenue et profil ; les fonds animés | 10 |
+| `ui/panneaux.js`, `ui/panneau.html` | Panneaux de l'étoile, de l'espace et du clic droit, dans leur fenêtre | 2 |
 | `src/meteo.rs`, `ui/meteo.js` | Météo de l'accueil : villes et prévisions dans `meteo.json` ; cartes et bulle | 12 |
 | `src/veille.rs` | Mise en veille des onglets : quand figer, quand fermer | 5 |
 
@@ -58,6 +59,8 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | Espaces séparés | Un profil par espace (`with_profile_name`) | Un stockage par espace (`with_data_store_identifier`, macOS 14 ou plus) |
 | Veille | Suspension (`TrySuspend`), puis fermeture et rechargement au retour | Fermeture et rechargement au retour |
 
+Panneaux (étoile, espace, clic droit) : un site est toujours dessiné par-dessus l'interface, ils ont donc leur propre petite fenêtre, sans cadre et transparente autour. L'interface l'ouvre avec `window.open` (`/panneau`) peu après le démarrage : même origine et même processus, elle la remplit directement (`ui/panneaux.js`). Rust ne fait que la placer, la montrer et la cacher. Elle se ferme quand elle perd le clavier.
+
 Processus : un par site et non par onglet (`--process-per-site`) ; deux sites différents restent séparés, et chaque espace a les siens. Avec huit onglets sur quatre sites : 10 processus au lieu de 14, 673 Mo au lieu de 886. En contrepartie, une page qui plante ou qui rame touche les autres onglets du même site.
 
 Veille : mémoire réduite par le moteur après 30 secondes caché (la page continue de vivre), figé après 3 minutes sans visite (rien n'est perdu), fermé après 30 minutes et rechargé au même endroit au retour. Jamais figé s'il joue du son ou télécharge ; jamais fermé s'il contient un texte commencé (dans la page elle-même, pas dans ses cadres). Limites : un onglet figé ne reçoit plus rien (messages, notifications) ; un onglet fermé perd ses pages précédentes.
@@ -77,13 +80,14 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - `cargo test -- --ignored` : le vrai téléchargement des listes et le vrai service météo.
 
 - `cargo test` : logique et règles de sécurité.
-- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages`, `profil`, `scindee` ou `meteo` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages`, `profil`, `scindee`, `meteo` ou `repos` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
 
 ## Données
 
 - Windows : `%LOCALAPPDATA%\Hivora Browser`. Jamais dans le kDrive.
 - Accès rapide : les favoris hors dossier dont `montre` est vrai. Supprimer un dossier en sort ses favoris, sans les retirer. Groupes (`src/onglets.rs`) : les onglets d'un groupe se suivent toujours dans la liste ; un groupe vide disparaît.
 - Un site neuf reste visible mais derrière l'interface (`attentes`) : le moteur le dessine sans qu'on le voie vide. Au premier contenu dessiné (`Page.lifecycleEvent`), l'interface finit sa transition puis envoie `MontrerSite`. Au plus 5 s, et tout de suite si le site demande un mot de passe.
+- Ligne de repos : `repos` et `vu` sur chaque onglet (`onglets.rs`), qui garde son rang dans la liste ; l'interface le dessine ailleurs et `zone` descend le site de 33 px. `tenir_les_veilles` range quand l'onglet affiché change. Jamais l'onglet affiché d'un espace, un groupe replié, ni la moitié d'une paire. Le temps où Hivora est fermé ne compte pas.
 - Vue scindée : une `Paire` d'onglets voisins dans `onglets.rs`, qui en garde l'ordre et le groupe. `placer` pose les deux sites ; l'interface dessine derrière le tour, la séparation et ce qui n'est pas un site. Un clic dans la page d'à côté arrive par `Signal::Clavier`. Seul l'actif est montré en plein écran ou si la zone fait moins de 502 px.
 - Volet à côté d'un site : le cadre du site glisse à chaque image de l'écran (`Glissement`), sa page garde sa plus grande largeur et n'est refaite qu'une fois. Coupé si Windows n'affiche pas les animations.
 - Menus (clic droit, bouton de l'espace) : l'interface envoie les lignes et leur commande, `plateforme::menu` montre un menu du système (lui seul passe par-dessus un site), puis la commande choisie est exécutée.

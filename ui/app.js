@@ -71,13 +71,15 @@ function creerOnglet(id) {
   fermer.onclick = () => envoyer("fermer", { id });
   li.onauxclick = (e) => { if (e.button === 1) envoyer("fermer", { id }); };
   li.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
+  li.onanimationend = (e) => { if (e.target === li) { li.style.animation = "none"; mesurerRangee(); } }; // changer de place n'est pas arriver
   li.append(titre, fermer);
+  deplacable(li, () => ({ ids: avecPaires(choisis.has(id) ? [...choisis] : [id]) }));
   return li;
 }
 
 // ---- Plusieurs onglets à la fois : Maj+clic pour une suite, Ctrl+clic un par un.
 const choisis = new Set();
-let ancre = 0, rangement = "";
+let ancre = 0, bout = 0, rangement = ""; // le premier et le dernier cliqués avec Maj
 const visibles = () => [...document.querySelectorAll("#onglets li[data-id]:not([hidden])")].map((li) => Number(li.dataset.id));
 function choisirJusqua(id) {
   const ids = visibles();
@@ -85,13 +87,13 @@ function choisirJusqua(id) {
   const [a, b] = [ids.indexOf(depuis), ids.indexOf(id)].sort((x, y) => x - y);
   choisis.clear();
   for (const i of ids.slice(a, b + 1)) choisis.add(i);
-  ancre = depuis;
+  [ancre, bout] = [depuis, id];
   marquerChoisis();
 }
 function choisirAussi(id) {
   if (!choisis.size) choisis.add(dernier.actif);
   if (!choisis.delete(id)) choisis.add(id);
-  ancre = id;
+  [ancre, bout] = [id, 0];
   marquerChoisis();
 }
 function marquerChoisis() {
@@ -105,23 +107,33 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && choisis.size) { choisis.clear(); marquerChoisis(); }
 });
 
-// ---- Groupes. Le menu est celui du système : lui seul passe par-dessus un site.
+// ---- Groupes. Les menus sont dans `panneaux.js`.
 let aNommer = 0;
 const nomGroupe = (g) => g.nom || T.groupe;
 const TRAIT = {};
-function ouvrirMenu(e, choix) {
-  e.preventDefault();
-  envoyer("menu", { x: e.clientX, y: e.clientY, choix });
+function lignesFermer(ids) {
+  const autres = dernier.onglets.map((o) => o.id).filter((id) => !ids.includes(id));
+  return [TRAIT, { texte: ids.length > 1 ? T.fermerCes(ids.length) : T.fermer, commande: { action: "fermerOnglets", ids } },
+    ...(autres.length ? [{ texte: T.fermerAutres(autres.length), commande: { action: "fermerOnglets", ids: autres } }] : [])];
 }
 function choixOnglets(ids) {
-  const duo = choixDuo(ids);
+  const fermer = lignesFermer(ids); // ceux-là seulement, pas celui d'à côté dans la vue scindée
+  const duo = choixDuo(ids), deux = ids.length === 2 ? ids : ids.includes(ancre) && ids.includes(bout) ? [ancre, bout] : [];
+  // Avec Maj, ceux d'entre les deux sont pris aussi : ce sont le premier et le dernier cliqués qui s'échangent.
+  if (deux.length && deux.some(paireDe) && paireDe(deux[0]) !== paireDe(deux[1])) {
+    const nom = (id) => { const o = onglet(id), n = o.titre || o.adresse || T.accueil; return n.length > 18 ? `${n.slice(0, 17).trim()}…` : n; };
+    if (ids.length > 2) duo.length = 0; // « deux au plus » n'aide pas ici
+    duo.push({ texte: T.permuter(...deux.map(nom)), commande: { action: "permuter", a: deux[0], b: deux[1] } });
+  }
   ids = dernier.onglets.map((o) => o.id).filter((id) => { const p = paireDe(id); return ids.includes(id) || p && (ids.includes(p.gauche) || ids.includes(p.droite)); });
   const de = (id) => dernier.onglets.find((o) => o.id === id)?.groupe;
   const choix = [{ texte: T.nouveauGroupe(ids.length), commande: { action: "grouper", ids, groupe: null } }, ...duo];
   for (const g of dernier.groupes) {
     if (!ids.every((id) => de(id) === g.id)) choix.push({ texte: T.versGroupe(nomGroupe(g)), commande: { action: "grouper", ids, groupe: g.id } });
   }
+  if (dernier.onglets.some((o) => !o.repos && !ids.includes(o.id))) choix.push(TRAIT, { texte: T.mettreAuRepos, commande: { action: "reposer", ids, repos: true } });
   if (ids.some(de)) choix.push(TRAIT, { texte: T.sortirGroupe, commande: { action: "degrouper", ids } });
+  choix.push(...fermer);
   return choix;
 }
 function choixGroupe(g) {
@@ -272,7 +284,9 @@ function creerEtiquette(id) {
   const b = element("button", "etiquette b");
   b.onclick = () => envoyer("plierGroupe", { id });
   li.oncontextmenu = (e) => ouvrirMenu(e, choixGroupe(dernier.groupes.find((g) => g.id === id)));
+  li.onanimationend = (e) => { if (e.target === li) li.style.animation = "none"; };
   li.append(b);
+  deplacable(li, () => ({ ids: dernier.onglets.filter((o) => o.groupe === id).map((o) => o.id), entier: id }));
   return li;
 }
 function dessinerEtiquette(li, g, n) {
@@ -300,9 +314,16 @@ function dessinerEtiquette(li, g, n) {
   li.append(nom);
 }
 
+// Le garde en vue pendant qu'il grandit.
+function montrerOnglet(li) {
+  li.scrollIntoView({ block: "nearest", inline: "nearest" });
+  mesurerRangee();
+  if (li.isConnected && li.getAnimations().some((a) => a.animationName?.startsWith("grandir"))) requestAnimationFrame(() => montrerOnglet(li));
+}
 function afficherOnglets(onglets, actif) {
   const liste = $("onglets");
-  const range = JSON.stringify([actif, onglets.map((o) => [o.id, o.groupe])]);
+  const range = JSON.stringify([actif, onglets.map((o) => [o.id, o.groupe, o.repos])]);
+  if (range !== rangement) abandonner?.(); // un onglet s'est ouvert ou fermé pendant qu'on en déplaçait un
   if (range !== rangement) choisis.clear(); // la sélection a servi, ou on est passé à autre chose
   rangement = range;
   const cle = (li) => li.dataset.id ?? `g${li.dataset.groupe}`;
@@ -313,8 +334,11 @@ function afficherOnglets(onglets, actif) {
     if (liste.children[place] !== li) liste.insertBefore(li, liste.children[place] ?? null);
     place++;
   };
+  // Ceux qui restent glissent pour combler la place d'un onglet parti.
+  const leves = onglets.filter((o) => !o.repos), la = new Set(leves.map((o) => String(o.id)));
+  if (!poses && [...liste.children].some((li) => li.dataset.id && !la.has(li.dataset.id))) poses = { ou: new Map([...liste.children].map((l) => [l, l.getBoundingClientRect()])), effacer() {} };
   let ouvert = null;
-  for (const o of onglets) {
+  for (const o of leves) {
     const g = o.groupe && dernier.groupes.find((g) => g.id === o.groupe);
     if (g && ouvert !== g.id) {
       const tete = avant.get(`g${g.id}`) ?? creerEtiquette(g.id);
@@ -342,14 +366,175 @@ function afficherOnglets(onglets, actif) {
     if (o.id !== actif) titre.removeAttribute("aria-current");
     else if (!titre.hasAttribute("aria-current")) {
       titre.setAttribute("aria-current", "page");
-      li.scrollIntoView({ block: "nearest", inline: "nearest" });
+      montrerOnglet(li);
     }
   }
   for (const [quoi, li] of avant) {
     li.remove();
-    icones.delete(Number(quoi));
+    if (!onglet(Number(quoi))) icones.delete(Number(quoi));
   }
   marquerChoisis();
+  reposer();
+  mesurerRangee();
+}
+
+// ---- Trop d'onglets pour la largeur : des flèches, une réglette et la molette pour s'y déplacer.
+const rangee = $("onglets"), zoneOnglets = rangee.parentElement, reglette = $("reglette");
+function mesurerRangee() {
+  // Sans les flèches, et sans compter un onglet qui glisse vers sa place : sinon elles iraient et viendraient sans fin.
+  const lis = [...rangee.children].filter((li) => !li.hidden), fin = lis.at(-1);
+  const large = fin ? fin.offsetLeft + fin.offsetWidth - lis[0].offsetLeft : 0;
+  const deborde = !cote && large > zoneOnglets.clientWidth - $("nouveau").offsetWidth - 62; // marges 60, écart 3, arrondi
+  zoneOnglets.classList.toggle("deborde", deborde);
+  const { scrollWidth: tout, clientWidth: vu, scrollLeft: x } = rangee;
+  if (!deborde) return;
+  $("vers-gauche").disabled = x < 1;
+  $("vers-droite").disabled = x > tout - vu - 1;
+  [reglette.style.left, reglette.style.width] = [`${rangee.offsetLeft}px`, `${vu}px`];
+  [reglette.firstChild.style.left, reglette.firstChild.style.width] = [`${x / tout * 100}%`, `${vu / tout * 100}%`];
+}
+rangee.onscroll = mesurerRangee;
+new ResizeObserver(mesurerRangee).observe(zoneOnglets);
+let vise = null; // où va le défilement en cours : deux clics rapides s'ajoutent
+rangee.onscrollend = () => { vise = null; };
+for (const [id, sens] of [["vers-gauche", -1], ["vers-droite", 1]]) $(id).onclick = () => {
+  const ou = Math.max(0, Math.min((vise ?? rangee.scrollLeft) + sens * rangee.clientWidth * 0.7, rangee.scrollWidth - rangee.clientWidth));
+  if (Math.abs(ou - rangee.scrollLeft) < 1) return;
+  vise = ou;
+  rangee.scrollTo({ left: ou, behavior: calme.matches ? "auto" : "smooth" });
+};
+for (const liste of [rangee, $("au-repos")]) liste.addEventListener("wheel", (e) => {
+  if (cote || e.ctrlKey || liste.scrollWidth <= liste.clientWidth) return;
+  e.preventDefault();
+  liste.scrollLeft += (e.deltaY || e.deltaX) * (e.deltaMode ? 30 : 1);
+}, { passive: false });
+reglette.onpointerdown = (e) => {
+  if (e.button) return;
+  const r = reglette.getBoundingClientRect(), curseur = reglette.firstChild.getBoundingClientRect();
+  const prise = e.clientX >= curseur.left && e.clientX <= curseur.right ? e.clientX - curseur.left : curseur.width / 2;
+  const aller = (e) => { rangee.scrollLeft = (e.clientX - prise - r.left) / r.width * rangee.scrollWidth; };
+  reglette.setPointerCapture(e.pointerId);
+  reglette.onpointermove = aller;
+  reglette.onlostpointercapture = () => { reglette.onpointermove = null; };
+  aller(e);
+};
+
+// ---- La ligne de repos : les onglets pas regardés depuis une heure, en petit. Un clic les remonte et les ouvre.
+const duree = (s) => s < 60 ? "" : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h` : T.jours(Math.floor(s / 86400));
+function creerAuRepos(id) {
+  const li = element("li", ""), b = element("button", "");
+  li.dataset.repos = id;
+  b.append(element("span", "fav"), element("b", ""), element("small", ""));
+  b.firstChild.setAttribute("aria-hidden", "true");
+  b.onclick = () => envoyer("activer", { id });
+  li.onauxclick = (e) => { if (e.button === 1) envoyer("fermer", { id }); };
+  li.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
+  li.oncontextmenu = (e) => ouvrirMenu(e, [{ texte: T.remonter, commande: { action: "reposer", ids: [id], repos: false } }, ...lignesFermer([id])]);
+  glissable(li, () => onglet(id), (e) => e?.closest(".z-onglets") && { e: document.querySelector(".z-onglets") }, () => envoyer("reposer", { ids: [id], repos: false }));
+  li.append(b);
+  return li;
+}
+function afficherRepos(repos) {
+  const liste = $("au-repos"), avant = new Map([...liste.children].map((li) => [Number(li.dataset.repos), li])), ici = Date.now() / 1000;
+  $("repos").hidden = !repos.length;
+  document.body.classList.toggle("avec-repos", repos.length > 0);
+  const lis = repos.sort((a, b) => b.vu - a.vu).map((o) => {
+    const li = avant.get(o.id) ?? creerAuRepos(o.id), [fav, nom, temps] = li.firstChild.children, texte = o.titre || o.adresse || T.accueil, d = duree(ici - o.vu);
+    dessinerIcone(fav, o);
+    nom.textContent = texte;
+    temps.textContent = d;
+    li.firstChild.title = [texte, d && T.pasVuDepuis(d)].filter(Boolean).join("\n");
+    const g = dernier.groupes.find((g) => g.id === o.groupe);
+    if (g) li.dataset.c = g.couleur; else delete li.dataset.c;
+    return li;
+  });
+  if (lis.length !== liste.children.length || lis.some((li, i) => li !== liste.children[i])) liste.replaceChildren(...lis);
+}
+
+// ---- Déplacer des onglets, en haut ou dans la colonne : ils suivent la souris, les autres se poussent.
+const avecPaires = (ids) => dernier.onglets.map((o) => o.id).filter((id) => { const p = paireDe(id); return ids.includes(id) || (p && ids.includes(p.gauche === id ? p.droite : p.gauche)); });
+let abandonner = null, poses = null; // de quoi arrêter le geste ; où étaient les onglets en les lâchant
+function deplacable(li, choisir) {
+  let g = null;
+  gesteSouris(li, {
+    debut(x, y, arreter) {
+      const { ids, entier } = choisir(), liste = $("onglets"), axe = cote ? ["top", "height", "scrollTop"] : ["left", "width", "scrollLeft"];
+      const tous = [...liste.children].filter((l) => !l.hidden).map((l) => {
+        const r = l.getBoundingClientRect(), id = Number(l.dataset.id) || null, groupe = l.dataset.groupe ? Number(l.dataset.groupe) : null;
+        return { l, id, tete: groupe, debut: r[axe[0]] + liste[axe[2]], taille: r[axe[1]] + 4, pris: id ? ids.includes(id) : groupe === entier && !!entier };
+      });
+      const pris = tous.filter((t) => t.pris), autres = tous.filter((t) => !t.pris);
+      if (!autres.some((t) => t.id)) return false; // rien à côté de quoi le mettre
+      const saisi = tous.find((t) => t.l === li), avant = pris.slice(0, pris.indexOf(saisi)).reduce((n, t) => n + t.taille, 0);
+      g = { ids, entier, liste, axe, pris, autres, x0: tous[0].debut, prise: (cote ? y : x) + liste[axe[2]] - saisi.debut + avant, large: pris.reduce((n, t) => n + t.taille, 0), couleur: li.dataset.c };
+      // Où commencerait chaque autre onglet, sans ceux qu'on déplace.
+      let ou = g.x0;
+      for (const t of autres) { t.sans = ou; ou += t.taille; }
+      g.bout = ou;
+      liste.classList.add("range");
+      for (const t of pris) t.l.classList.add("pris");
+      abandonner = arreter;
+    },
+    bouger(x, y) {
+      // Vers la ligne de repos, ou l'endroit où elle s'ouvrirait. Il en reste toujours un dans la rangée.
+      const r = $("repos"), z = document.querySelector(".z-onglets").getBoundingClientRect();
+      const bas = dernier.onglets.some((o) => o.repos) ? r.getBoundingClientRect().top : cote ? z.bottom - 34 : z.bottom;
+      g.repose = !g.entier && y > bas + 4 && x < z.right && g.autres.some((t) => t.id);
+      r.classList.toggle("visee", g.repose);
+      r.dataset.depot = T.mettreAuRepos;
+      const { autres, liste, axe } = g, bord = liste.getBoundingClientRect(), ici = cote ? y : x;
+      if (ici < bord[axe[0]] + 24) liste[axe[2]] -= 14; else if (ici > bord[axe[0]] + bord[axe[1]] - 24) liste[axe[2]] += 14;
+      const tete = Math.max(g.x0 - 6, Math.min(ici + liste[axe[2]] - g.prise, g.bout + 24));
+      const debutDe = (k) => autres[k]?.sans ?? g.bout, groupe = (t) => t?.id ? onglet(t.id)?.groupe ?? null : null;
+      const ouvert = (t) => t?.tete ? (dernier.groupes.find((x) => x.id === t.tete)?.plie ? null : t.tete) : groupe(t);
+      let mieux = null;
+      for (let k = 0; k <= autres.length; k++) {
+        const [a, b] = [autres[k - 1], autres[k]], dedans = ouvert(a) && ouvert(a) === groupe(b);
+        if ((g.entier && (dedans || (a?.tete && groupe(b) === a.tete))) || (a?.id && b?.id && paireDe(a.id)?.droite === b.id)) continue;
+        const loin = Math.abs(tete - debutDe(k));
+        // Au bout d'un groupe : dedans tant qu'on ne dépasse pas.
+        if (!mieux || loin < mieux.loin) mieux = { k, loin, groupe: g.entier ?? (dedans ? ouvert(a) : tete < debutDe(k) + 8 ? ouvert(a) : null) };
+      }
+      g.vers = mieux;
+      const bouge = (t, vers) => { t.l.style.transform = `translate${cote ? "Y" : "X"}(${vers - t.debut}px)`; };
+      autres.forEach((t, i) => bouge(t, t.sans + (i >= mieux.k ? g.large : 0)));
+      let ou = tete;
+      const c = dernier.groupes.find((x) => x.id === mieux.groupe)?.couleur;
+      for (const t of g.pris) {
+        bouge(t, ou);
+        ou += t.taille;
+        if (t.id) { if (c) t.l.dataset.c = c; else delete t.l.dataset.c; }
+      }
+    },
+    finir(lache) {
+      const { liste, ids, vers, autres, pris, repose } = g;
+      abandonner = null;
+      $("repos").classList.remove("visee");
+      // Rien ne bouge avant la réponse de Rust : `reposer` part de là.
+      poses = { ou: new Map([...liste.children].map((l) => [l, l.getBoundingClientRect()])), effacer() {
+        liste.classList.remove("range");
+        for (const t of [...autres, ...pris]) { t.l.style.transform = ""; t.l.classList.remove("pris"); }
+      } };
+      if (!lache || !vers) return afficherOnglets(dernier.onglets, dernier.actif);
+      if (repose) return envoyer("reposer", { ids, repos: true });
+      // Une étiquette vaut pour le premier onglet de son groupe, même replié.
+      const premier = (t) => t.id ?? dernier.onglets.find((o) => o.groupe === t.tete && !ids.includes(o.id))?.id;
+      const avant = autres.slice(vers.k).map(premier).find(Boolean) ?? null;
+      envoyer("deplacerOnglets", { ids, avant, groupe: vers.groupe });
+    },
+  });
+}
+// Chacun glisse de l'endroit où on l'a lâché jusqu'à sa vraie place.
+function reposer() {
+  if (!poses) return;
+  const { ou, effacer } = poses;
+  poses = null;
+  effacer();
+  for (const [l, r] of ou) {
+    if (!l.isConnected || l.hidden || !r.width || calme.matches) continue;
+    const n = l.getBoundingClientRect(), [dx, dy] = [r.left - n.left, r.top - n.top];
+    if (dx || dy) l.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+  }
 }
 
 function afficherAdresse(id, adresse) {
@@ -389,6 +574,7 @@ function afficher(etat) {
   afficherDuo(etat);
   $("adresse").placeholder = o.adresse === "" ? T.accueil : T.saisir;
   afficherOnglets(onglets, actif);
+  afficherRepos(onglets.filter((o) => o.repos));
   afficherAdresse(o.id, o.erreur?.adresse ?? o.adresse);
   $("precedent").disabled = !o.retour;
   $("suivant").disabled = !o.avance;
@@ -681,7 +867,7 @@ function afficherEtoile() {
   const mis = favoris.some((f) => f.adresse === o?.adresse);
   $("etoile").hidden = !o?.adresse || !!o.erreur;
   $("etoile").setAttribute("aria-pressed", mis);
-  nommer("etoile", mis ? "oterFavori" : "ajouterFavori");
+  nommer("etoile", mis ? "modifierFavori" : "ajouterFavori");
 }
 
 let dossiers = [], aRenommer = null; // l'adresse d'un favori, ou le numéro d'un dossier
@@ -693,6 +879,7 @@ function afficherFavoris(contenu) {
   ({ favoris, dossiers } = contenu);
   afficherEtoile();
   dessinerFavoris();
+  ouvert?.redessiner?.();
   dessinerRaccourcis();
 }
 
@@ -705,20 +892,11 @@ function commandeFavori(f) {
 }
 const executer = ({ action, ...reste }) => envoyer(action, reste);
 
-// ---- Les menus : le bouton de l'espace, un dossier, un favori.
+// ---- Ce que proposent les menus d'un dossier et d'un favori.
 const ligneFavori = (f) => ({ texte: court(f.titre), commande: commandeFavori(f) });
 function choixDossier(d) {
   const dedans = contenuDe(d.id);
   return dedans.length ? dedans.map(ligneFavori) : [{ texte: T.dossierVide }];
-}
-function choixEspace() {
-  const rapides = contenuDe(null).filter((f) => f.montre);
-  return [
-    { texte: T.espacesCourt }, ...espaces.map((e) => ({ texte: nomDe(e), coche: e.id === espace, commande: { action: "changerEspace", id: e.id } })), TRAIT,
-    { texte: T.favorisCourt }, ...dossiers.map((d) => ({ texte: nomDossier(d), sous: choixDossier(d) })), ...rapides.slice(0, 25).map(ligneFavori),
-    { texte: T.tousFavoris, commande: { action: "volet", nom: "favoris" } }, TRAIT,
-    { texte: T.gererEspaces, commande: { action: "volet", nom: "espaces" } },
-  ];
 }
 function choixFavori(f) {
   const vers = (id, texte) => ({ texte, coche: (f.dossier ?? null) === id, commande: { action: "rangerFavori", adresse: f.adresse, dossier: id } });
@@ -733,11 +911,7 @@ function choixFavori(f) {
 function choixDuDossier(d) {
   return [{ texte: T.renommer, commande: { action: "nommerDossier", id: d.id } }, { texte: T.supprimerDossier, commande: { action: "supprimerDossier", id: d.id } }];
 }
-function menuSous(bouton, choix) {
-  const r = bouton.getBoundingClientRect();
-  envoyer("menu", { x: r.left, y: r.bottom + 4, choix });
-}
-$("espace").onclick = () => menuSous($("espace"), choixEspace());
+
 
 // ---- Le volet des favoris : les dossiers, puis le reste.
 function nommerFavori(adresse) { renommer(adresse); }
@@ -788,9 +962,7 @@ function ligneDeFavori(f) {
   auClic(page, f.adresse);
   li.append(page, autres(f.titre, () => choixFavori(f)));
   li.oncontextmenu = (e) => ouvrirMenu(e, choixFavori(f));
-  li.draggable = true;
-  li.ondragstart = (e) => { glisse = f; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", f.titre); li.classList.add("glisse"); };
-  li.ondragend = () => { glisse = null; li.classList.remove("glisse"); viser(null); };
+  glissable(li, f, dossierVise);
   return li;
 }
 const IMAGE_DOSSIER = "M4 7.5A1.5 1.5 0 0 1 5.5 6H10l2 2h6.5A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z";
@@ -825,24 +997,12 @@ function dessinerFavoris() {
   // Garder le clavier où il est : la liste est redessinée après chaque changement.
   if (avant) ([...zone.children].find((l) => l.dataset.cle === avant)?.querySelector(`.${classe}`) ?? $("volet-fermer")).focus();
 }
-// Glisser un favori sur un dossier l'y range ; ailleurs dans la liste, il en sort.
-let glisse = null;
-function viser(cible) {
-  for (const l of $("liste-favoris").querySelectorAll(".visee")) l.classList.remove("visee");
-  cible?.classList.add("visee");
+// Glisser un favori sur un dossier, ou sur ce qu'il contient, l'y range ; ailleurs dans la liste, il en sort.
+function dossierVise(e) {
+  if (!e?.closest("#liste-favoris")) return null;
+  const li = e.closest("li"), dossier = li?.dataset.dossier ? Number(li.dataset.dossier) : favoris.find((f) => f.adresse === li?.dataset.cle)?.dossier ?? null;
+  return { e: $("liste-favoris").querySelector(`[data-dossier="${dossier}"]`), dossier };
 }
-const dossierSous = (e) => {
-  const li = e.target.closest?.("li");
-  return li?.dataset.dossier ? Number(li.dataset.dossier) : favoris.find((f) => f.adresse === li?.dataset.cle)?.dossier ?? null;
-};
-$("liste-favoris").ondragover = (e) => {
-  if (!glisse) return;
-  viser($("liste-favoris").querySelector(`[data-dossier="${dossierSous(e)}"]`));
-};
-$("liste-favoris").ondrop = (e) => {
-  const vers = dossierSous(e);
-  if (glisse && vers !== (glisse.dossier ?? null)) envoyer("rangerFavori", { adresse: glisse.adresse, dossier: vers });
-};
 $("nouveau-dossier").onclick = () => envoyer("creerDossier", { adresse: null });
 $("ajouter-site").onsubmit = (e) => {
   e.preventDefault();
@@ -853,18 +1013,19 @@ $("ajouter-site").onsubmit = (e) => {
 
 // ---- La barre de gauche, si elle est affichée : les dossiers et les favoris en accès rapide.
 function dessinerRaccourcis() {
-  const carre = (nom, dessin, action, classe = "") => {
+  const carre = (nom, dessin, action, classe = "", choix) => {
     const li = element("li", ""), b = element("button", `carre b${classe}`);
     b.title = nom;
     b.setAttribute("aria-label", nom);
     b.append(dessin);
     b.onclick = () => action(b);
+    if (choix) b.oncontextmenu = (e) => ouvrirMenu(e, choix());
     li.append(b);
     return li;
   };
   $("racc").replaceChildren(
-    ...dossiers.map((d) => carre(nomDossier(d), imageDossier(), (b) => menuSous(b, choixDossier(d)), " rangement")),
-    ...contenuDe(null).filter((f) => f.montre).map((f) => carre(f.titre, pastille(f), () => executer(commandeFavori(f)))),
+    ...dossiers.map((d) => carre(nomDossier(d), imageDossier(), (b) => menuSous(b, choixDossier(d)), " rangement", () => choixDuDossier(d))),
+    ...contenuDe(null).filter((f) => f.montre).map((f) => carre(f.titre, pastille(f), () => executer(commandeFavori(f)), "", () => choixFavori(f))),
     carre(T.tousFavoris, "+", () => envoyer("volet", { nom: "favoris" }), " plus"));
 }
 
@@ -883,7 +1044,6 @@ function auClic(bouton, adresse) {
   bouton.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
 }
 
-$("etoile").onclick = () => envoyer("basculerFavori");
 
 function nommer(id, texte) {
   $(id).title = T[texte];
@@ -899,9 +1059,13 @@ function viserAdresse() {
   champ.select();
 }
 
+// Le contour du clavier ne se montre pas à la souris : pour le moteur, tenir Maj ou Ctrl en cliquant, c'est déjà le clavier.
+document.addEventListener("pointerdown", () => document.body.classList.add("souris"), true);
+document.addEventListener("keydown", (e) => { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) document.body.classList.remove("souris"); }, true);
 // La fenêtre se prend par les zones vides du haut, comme une barre de titre.
+const prendLaFenetre = (e) => !!e.closest("[data-glisser]") && !e.closest("button, input, form, li, #reglette");
 document.addEventListener("mousedown", (e) => {
-  if (e.button !== 0 || !("glisser" in e.target.dataset)) return;
+  if (e.button !== 0 || !prendLaFenetre(e.target)) return;
   e.preventDefault();
   envoyer(e.detail === 2 ? "agrandir" : "deplacer");
 });

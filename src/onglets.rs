@@ -37,6 +37,10 @@ pub struct Onglet {
     pub bloques: u32,
     /// Figé ou fermé pour rendre sa mémoire.
     pub veille: bool,
+    /// Dernière fois qu'on l'a regardé, en secondes depuis 1970.
+    pub vu: u64,
+    /// Sur la ligne de repos. Il garde sa place dans la liste et dans son groupe.
+    pub repos: bool,
     pub charge: bool,
     pub retour: bool,
     pub avance: bool,
@@ -142,6 +146,8 @@ impl Onglets {
                 .iter()
                 .find(|p| p.gauche == o.id)
                 .map(|p| p.part),
+            vu: o.vu,
+            repos: o.repos,
         });
         let groupes = self.groupes.iter().map(|g| GroupeGarde {
             id: g.id,
@@ -202,6 +208,7 @@ impl Onglets {
             }
             if let Some(o) = self.trouver(id) {
                 o.titre = g.titre;
+                (o.vu, o.repos) = (g.vu, g.repos);
                 // Déjà dans l'historique : la recharger n'est pas une visite.
                 o.notee = g.adresse.split('#').next().unwrap_or_default().into();
                 o.adresse = g.adresse;
@@ -265,8 +272,13 @@ impl Onglets {
         let espace = self.liste.remove(i).espace;
         if self.actifs.get(&espace) == Some(&id) {
             let ici = |o: &&Onglet| o.espace == espace;
-            let voisin = self.liste[i..].iter().find(ici);
-            let voisin = voisin.or_else(|| self.liste[..i].iter().rfind(ici));
+            // Un onglet au repos y reste, sauf s'il n'y a plus que lui.
+            let leve = |o: &&Onglet| ici(o) && !o.repos;
+            let (avant, apres) = self.liste.split_at(i);
+            let voisin = apres.iter().find(leve);
+            let voisin = voisin.or_else(|| avant.iter().rfind(leve));
+            let voisin = voisin.or_else(|| apres.iter().find(ici));
+            let voisin = voisin.or_else(|| avant.iter().rfind(ici));
             match autre.or(voisin.map(|o| o.id)) {
                 Some(v) => self.actifs.insert(espace, v),
                 None => self.actifs.remove(&espace),
@@ -329,6 +341,40 @@ impl Onglets {
         };
         if let Some(i) = self.place(gauche) {
             self.liste.swap(i, i + 1);
+        }
+    }
+
+    /// Deux onglets de l'espace affiché prennent la place l'un de l'autre : rang, groupe et côté de la vue scindée.
+    /// Une paire affichée le reste.
+    pub fn permuter(&mut self, a: Id, b: Id) {
+        if self.paire_de(a).is_some_and(|p| p.a(b)) {
+            return self.echanger(a);
+        }
+        let ici = |x: Id| self.liste().iter().any(|o| o.id == x);
+        if a == b || !ici(a) || !ici(b) {
+            return;
+        }
+        let (Some(i), Some(j)) = (self.place(a), self.place(b)) else {
+            return;
+        };
+        let actif = self.id_actif();
+        let entrant = [(a, b), (b, a)]
+            .into_iter()
+            .find(|(sort, _)| *sort == actif && self.paire_de(*sort).is_some())
+            .map(|(_, entre)| entre);
+        self.liste.swap(i, j);
+        let (gi, gj) = (self.liste[i].groupe, self.liste[j].groupe);
+        (self.liste[i].groupe, self.liste[j].groupe) = (gj, gi);
+        let autre = |x: Id| match x {
+            x if x == a => b,
+            x if x == b => a,
+            x => x,
+        };
+        for p in &mut self.paires {
+            (p.gauche, p.droite) = (autre(p.gauche), autre(p.droite));
+        }
+        if let Some(id) = entrant {
+            self.activer(id);
         }
     }
 
@@ -403,6 +449,206 @@ impl Onglets {
         Some(id)
     }
 
+    /// Déplace des onglets juste avant `avant`, ou au bout, et dans ce groupe si la place le permet :
+    /// un groupe et une paire ne se coupent pas. Un groupe entier se déplace avec son propre numéro.
+    pub fn deplacer(&mut self, ids: &[Id], avant: Option<Id>, groupe: Option<u32>) {
+        let espace = self.espace.clone();
+        let ids = self.avec_leur_paire(ids);
+        let choisi = |o: &Onglet| o.espace == espace && ids.contains(&o.id);
+        let entier = groupe.filter(|g| {
+            let dedans = self.du_groupe(*g);
+            !dedans.is_empty()
+                && ids.iter().all(|id| dedans.contains(id))
+                && ids.len() == dedans.len()
+        });
+        let depuis = avant
+            .and_then(|a| self.place(a))
+            .unwrap_or(self.liste.len());
+        let suivant = self.liste[depuis..]
+            .iter()
+            .find(|o| o.espace == espace && !ids.contains(&o.id))
+            .map(|o| o.id);
+        let (mut choisis, reste): (Vec<_>, Vec<_>) = std::mem::take(&mut self.liste)
+            .into_iter()
+            .partition(choisi);
+        self.liste = reste;
+        let mut place = suivant
+            .and_then(|s| self.place(s))
+            .unwrap_or(self.liste.len());
+        let voisins = |o: &Self, place: usize| {
+            let (avant, apres) = o.liste.split_at(place);
+            let ici = |o: &&Onglet| o.espace == espace;
+            (
+                avant.iter().rfind(ici).map(|o| (o.id, o.groupe)),
+                apres.iter().find(ici).map(|o| (o.id, o.groupe)),
+            )
+        };
+        if let (Some((g, _)), Some((d, _))) = voisins(self, place)
+            && self.paires.iter().any(|p| p.gauche == g && p.droite == d)
+        {
+            place = self.place(d).map_or(place, |i| i + 1);
+        }
+        let (gauche, droite) = voisins(self, place);
+        let (gauche, droite) = (gauche.and_then(|v| v.1), droite.and_then(|v| v.1));
+        let au_milieu = gauche.filter(|_| gauche == droite);
+        let groupe = if entier.is_some() {
+            place = self.apres_le_groupe(au_milieu).unwrap_or(place);
+            entier
+        } else {
+            au_milieu.or(groupe.filter(|_| groupe == gauche || groupe == droite))
+        };
+        choisis.iter_mut().for_each(|o| o.groupe = groupe);
+        self.liste.splice(place..place, choisis);
+        self.oublier_groupes_vides();
+    }
+
+    /// Au clavier : l'onglet actif avance d'un cran. Au bord d'un groupe, il y entre ou en sort d'abord.
+    /// Ceux au repos ne se voient pas dans la rangée : ils ne comptent pas pour un cran.
+    pub fn decaler(&mut self, en_avant: bool) {
+        let ids = self.avec_leur_paire(&[self.id_actif()]);
+        let Some(groupe) = self.actif().map(|o| o.groupe) else {
+            return;
+        };
+        let tous: Vec<_> = self.liste().iter().map(|o| (o.id, o.groupe)).collect();
+        let leves = self.liste().into_iter().filter(|o| !o.repos);
+        let liste: Vec<_> = leves.map(|o| (o.id, o.groupe)).collect();
+        let Some(debut) = liste.iter().position(|(id, _)| ids.contains(id)) else {
+            return;
+        };
+        let fin = debut + ids.len();
+        let voisin = if en_avant {
+            liste.get(fin)
+        } else {
+            debut.checked_sub(1).and_then(|i| liste.get(i))
+        };
+        let premier_du = |g: u32| {
+            let dedans = tous.iter().find(|v| v.1 == Some(g) && !ids.contains(&v.0));
+            dedans.map(|v| v.0)
+        };
+        // Devant un autre groupe, c'est devant tout ce groupe, même ce qui en est au repos.
+        let devant = |i: usize| {
+            let (id, g) = *liste.get(i)?;
+            g.filter(|_| g != groupe).and_then(premier_du).or(Some(id))
+        };
+        let derriere = |id: Id| {
+            let suite = tous.iter().skip_while(|x| x.0 != id).skip(1);
+            suite.map(|x| x.0).find(|x| !ids.contains(x))
+        };
+        let seul = groupe.is_some_and(|g| self.du_groupe(g).len() == ids.len());
+        let (avant, vers) = match voisin {
+            // Seul dans son groupe, il part avec lui.
+            Some((v, g)) if *g == groupe || seul => {
+                let saut = match g.filter(|_| *g != groupe) {
+                    Some(_) => liste.iter().filter(|v| v.1 == *g).count(),
+                    None => self.avec_leur_paire(&[*v]).len(),
+                };
+                let avant = if en_avant {
+                    derriere(liste[fin + saut - 1].0)
+                } else {
+                    devant(debut - saut)
+                };
+                (avant, groupe)
+            }
+            None if groupe.is_none() || seul => return,
+            Some((v, g)) if groupe.is_none() => {
+                (if en_avant { Some(*v) } else { derriere(*v) }, *g)
+            }
+            _ if en_avant => (devant(fin), None),
+            _ => (groupe.and_then(premier_du), None),
+        };
+        self.deplacer(&ids, avant, vers);
+    }
+
+    /// Ceux-ci sont à l'écran.
+    pub fn regarder(&mut self, ids: &[Id], maintenant: u64) {
+        for o in self.liste.iter_mut().filter(|o| ids.contains(&o.id)) {
+            (o.vu, o.repos) = (maintenant, false);
+        }
+    }
+
+    /// On vient de les quitter. Mis au repos à la main, ils y restent.
+    pub fn quitter(&mut self, ids: &[Id], maintenant: u64) {
+        for o in self.liste.iter_mut().filter(|o| ids.contains(&o.id)) {
+            o.vu = maintenant;
+        }
+    }
+
+    /// Si l'actif en fait partie, un voisin de la rangée le remplace. Faux s'il n'y en a pas.
+    pub fn ceder_la_main(&mut self, ids: &[Id]) -> bool {
+        if !ids.contains(&self.id_actif()) {
+            return true;
+        }
+        let liste = self.liste();
+        let i = liste
+            .iter()
+            .position(|o| o.id == self.id_actif())
+            .unwrap_or(0);
+        let reste = |o: &&&Onglet| !o.repos && !ids.contains(&o.id);
+        let voisin = liste[i..].iter().find(reste);
+        let voisin = voisin.or_else(|| liste[..i].iter().rfind(reste));
+        let Some(id) = voisin.map(|o| o.id) else {
+            return false;
+        };
+        self.activer(id);
+        true
+    }
+
+    /// Met des onglets au repos. Il en reste toujours un dans la rangée, et l'actif cède la main.
+    pub fn reposer(&mut self, ids: &[Id]) {
+        let ids = self.avec_leur_paire(ids);
+        if !self.ceder_la_main(&ids) {
+            return;
+        }
+        for o in self.liste.iter_mut().filter(|o| ids.contains(&o.id)) {
+            o.repos = true;
+        }
+    }
+
+    /// Remet dans la rangée, sans ouvrir.
+    pub fn lever(&mut self, ids: &[Id], maintenant: u64) {
+        let ids = self.avec_leur_paire(ids);
+        self.regarder(&ids, maintenant);
+    }
+
+    /// Ceux qu'on n'a pas regardés depuis ce délai descendent, dans tous les espaces.
+    /// Jamais ce que chaque espace affiche, ni un groupe replié : il est déjà rangé.
+    pub fn ranger(&mut self, maintenant: u64, delai: u64) {
+        let affiches: Vec<Id> = self.actifs.values().copied().collect();
+        let affiches = self.avec_leur_paire(&affiches);
+        let plies: Vec<_> = self
+            .groupes
+            .iter()
+            .filter(|g| g.plie)
+            .map(|g| g.id)
+            .collect();
+        let vieux = |o: &Onglet| maintenant.saturating_sub(o.vu) >= delai;
+        let descend = |o: &&Onglet| {
+            // Une paire a été vue ensemble : elle descend ensemble.
+            let autre = self.paire_de(o.id).map(|p| p.autre(o.id));
+            let autre = autre.and_then(|a| self.liste.iter().find(|o| o.id == a));
+            vieux(o)
+                && autre.is_none_or(vieux)
+                && !affiches.contains(&o.id)
+                && !o.groupe.is_some_and(|g| plies.contains(&g))
+        };
+        let ids: Vec<Id> = self.liste.iter().filter(descend).map(|o| o.id).collect();
+        for o in self.liste.iter_mut().filter(|o| ids.contains(&o.id)) {
+            o.repos = true;
+        }
+    }
+
+    /// L'espace affiché a une ligne de repos.
+    pub fn se_repose(&self) -> bool {
+        self.liste().iter().any(|o| o.repos)
+    }
+
+    /// Une session gardée : le temps où Hivora était fermé ne compte pas, sauf pour ceux déjà au repos.
+    pub fn reveiller(&mut self, maintenant: u64) {
+        for o in self.liste.iter_mut().filter(|o| !o.repos) {
+            o.vu = maintenant;
+        }
+    }
+
     /// Les onglets sortent de leur groupe et se rangent derrière lui.
     pub fn degrouper(&mut self, ids: &[Id]) {
         for id in self.avec_leur_paire(ids).iter().rev() {
@@ -443,7 +689,8 @@ impl Onglets {
 
     /// Onglet suivant ou précédent, en boucle.
     pub fn tourner(&mut self, en_avant: bool) {
-        let ids: Vec<Id> = self.liste().iter().map(|o| o.id).collect();
+        let leves = self.liste().into_iter().filter(|o| !o.repos);
+        let ids: Vec<Id> = leves.map(|o| o.id).collect();
         if let Some(i) = ids.iter().position(|id| *id == self.id_actif()) {
             let n = ids.len();
             self.activer(ids[(i + if en_avant { 1 } else { n - 1 }) % n]);
@@ -700,5 +947,189 @@ mod tests {
             "un groupe reste dans son espace"
         );
         assert!(o.groupes().is_empty());
+    }
+
+    #[test]
+    fn deux_onglets_prennent_la_place_l_un_de_l_autre() {
+        let mut o = trois();
+        _ = o.ouvrir(true);
+        o.accoler(1, Some(2));
+        o.grouper(&[1], None);
+        o.partager(1, 0.7);
+        // L'actif, à droite de la paire, cède sa place : la paire reste affichée.
+        o.permuter(2, 4);
+        assert_eq!(groupes(&o), [(1, 1), (4, 1), (3, 0), (2, 0)]);
+        let p = o.paires()[0];
+        assert_eq!((p.gauche, p.droite, p.part), (1, 4, 0.7));
+        assert_eq!(o.id_actif(), 4);
+        // De dehors vers dedans, l'actif garde la main.
+        o.activer(3);
+        o.permuter(3, 1);
+        assert_eq!(ids(&o), [3, 4, 1, 2]);
+        assert_eq!((o.id_actif(), o.paires()[0].gauche), (3, 3));
+        // Les deux d'une même paire, puis un onglet inconnu.
+        o.permuter(3, 4);
+        assert_eq!((o.paires()[0].gauche, o.paires()[0].droite), (4, 3));
+        o.permuter(3, 99);
+        assert_eq!(ids(&o), [4, 3, 1, 2]);
+        // Entre deux paires.
+        o.accoler(1, Some(2));
+        o.permuter(4, 2);
+        assert_eq!(ids(&o), [2, 3, 1, 4]);
+        assert_eq!(o.paires().len(), 2);
+        assert!(o.paire_de(2).is_some_and(|p| p.a(3)));
+    }
+
+    #[test]
+    fn les_onglets_se_deplacent_sans_couper_groupe_ni_paire() {
+        let mut o = trois();
+        (0..3).for_each(|_| _ = o.ouvrir(true));
+        o.deplacer(&[5], Some(2), None);
+        assert_eq!(ids(&o), [1, 5, 2, 3, 4, 6]);
+        o.deplacer(&[1, 3], None, None);
+        assert_eq!(ids(&o), [5, 2, 4, 6, 1, 3]);
+        o.deplacer(&[5, 2], Some(5), None);
+        assert_eq!(ids(&o), [5, 2, 4, 6, 1, 3], "sur place, rien ne bouge");
+
+        // Un groupe : 2 et 4. Au milieu on y entre, au bord c'est au choix.
+        o.grouper(&[2, 4], None);
+        o.deplacer(&[3], Some(4), None);
+        assert_eq!(groupes(&o)[..4], [(5, 0), (2, 1), (3, 1), (4, 1)]);
+        o.deplacer(&[1], Some(6), Some(1));
+        o.deplacer(&[5], Some(6), None);
+        assert_eq!(
+            groupes(&o),
+            [(2, 1), (3, 1), (4, 1), (1, 1), (5, 0), (6, 0)]
+        );
+        o.deplacer(&[6], Some(2), Some(9));
+        assert_eq!(groupes(&o)[0], (6, 0), "groupe inconnu");
+        o.deplacer(&[4], None, Some(1));
+        assert_eq!(groupes(&o)[5], (4, 0), "loin de son groupe, il en sort");
+
+        // Un groupe entier passe devant l'autre, jamais dedans.
+        o.grouper(&[5, 4], None);
+        assert_eq!(
+            groupes(&o),
+            [(6, 0), (2, 1), (3, 1), (1, 1), (5, 2), (4, 2)]
+        );
+        o.deplacer(&[5, 4], Some(3), Some(2));
+        assert_eq!(ids(&o), [6, 2, 3, 1, 5, 4]);
+        o.deplacer(&[5, 4], Some(2), Some(2));
+        assert_eq!(
+            groupes(&o),
+            [(6, 0), (5, 2), (4, 2), (2, 1), (3, 1), (1, 1)]
+        );
+
+        // Une paire suit et ne se laisse pas couper.
+        o.accoler(2, Some(3));
+        o.deplacer(&[6], Some(3), None);
+        assert_eq!(ids(&o), [5, 4, 2, 3, 6, 1]);
+        o.deplacer(&[3], Some(5), None);
+        assert_eq!(groupes(&o)[..3], [(2, 0), (3, 0), (5, 2)]);
+        assert_eq!(o.paires().len(), 1);
+
+        // Au clavier, d'un bout à l'autre et retour : chaque cran change quelque chose.
+        o.separer(2);
+        o.activer(2);
+        let avant = groupes(&o);
+        let mut crans = 0;
+        loop {
+            let etat = groupes(&o);
+            o.decaler(true);
+            if groupes(&o) == etat {
+                break;
+            }
+            crans += 1;
+        }
+        assert_eq!((ids(&o).last(), crans), (Some(&2), 9));
+        (0..crans).for_each(|_| o.decaler(false));
+        assert_eq!(groupes(&o), avant);
+
+        // Ailleurs, rien ne bouge.
+        o.changer_d_espace("travail");
+        let la = o.ouvrir(true);
+        o.deplacer(&[2, la], Some(5), Some(2));
+        o.changer_d_espace("");
+        assert_eq!(groupes(&o), avant);
+    }
+
+    #[test]
+    fn les_onglets_oublies_descendent_et_gardent_leur_place() {
+        let au_repos = |o: &Onglets| -> Vec<Id> {
+            let liste = o.liste.iter().filter(|x| x.repos);
+            liste.map(|x| x.id).collect()
+        };
+        let mut o = trois();
+        (0..3).for_each(|_| _ = o.ouvrir(true));
+        o.regarder(&[1, 2, 3, 4, 5, 6], 100);
+        o.accoler(2, Some(3));
+        o.grouper(&[4, 5], None);
+        o.activer(1);
+        o.regarder(&[1, 3], 150);
+        o.ranger(160, 60);
+        assert_eq!(au_repos(&o), [4, 5, 6], "2 attend celui d'à côté");
+        assert_eq!(ids(&o), [1, 2, 3, 4, 5, 6]);
+        o.ranger(1000, 60);
+        assert_eq!(au_repos(&o), [2, 3, 4, 5, 6], "jamais l'affiché");
+        // Le clavier et la fermeture n'y vont pas, sauf s'il n'y a plus rien d'autre.
+        o.tourner(true);
+        assert_eq!(o.id_actif(), 1);
+        o.lever(&[2, 6], 1000);
+        assert_eq!(au_repos(&o), [4, 5]);
+        o.activer(3);
+        o.fermer(3);
+        o.fermer(2);
+        assert_eq!(o.id_actif(), 6);
+
+        // À la main : l'actif cède la main, mais pas le dernier de la rangée.
+        o.reposer(&[6]);
+        assert_eq!((o.id_actif(), au_repos(&o)), (1, vec![4, 5, 6]));
+        o.reposer(&[1]);
+        assert!(!au_repos(&o).contains(&1));
+        assert_eq!(o.garder().onglets.iter().filter(|g| g.repos).count(), 3);
+
+        // Un groupe replié est déjà rangé.
+        o.lever(&[4, 5, 6], 1000);
+        o.changer_groupe(1, |g| g.plie = true);
+        o.ranger(9000, 60);
+        assert_eq!(au_repos(&o), [6]);
+    }
+
+    #[test]
+    fn au_clavier_ceux_au_repos_ne_comptent_pas() {
+        // 2-3-4 forment un groupe ; 7 traverse toute la rangée, puis revient par les mêmes crans.
+        for repos in [
+            vec![2],
+            vec![4],
+            vec![3],
+            vec![1, 5],
+            vec![2, 4, 1],
+            vec![5, 6],
+        ] {
+            let mut o = trois();
+            (0..4).for_each(|_| _ = o.ouvrir(true));
+            o.grouper(&[2, 3, 4], None);
+            o.activer(7);
+            o.reposer(&repos);
+            let vus = |o: &Onglets| -> Vec<(Id, u32)> {
+                let liste = o.liste.iter().filter(|x| !x.repos);
+                liste.map(|x| (x.id, x.groupe.unwrap_or(0))).collect()
+            };
+            let mut etats = vec![vus(&o)];
+            loop {
+                o.decaler(false);
+                let etat = vus(&o);
+                if etats.last() == Some(&etat) {
+                    break;
+                }
+                etats.push(etat);
+                assert!(etats.len() < 20, "{repos:?} tourne en rond");
+            }
+            assert_eq!(vus(&o)[0], (7, 0), "{repos:?} arrive au début");
+            for etat in etats.iter().rev().skip(1) {
+                o.decaler(true);
+                assert_eq!(&vus(&o), etat, "{repos:?}");
+            }
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! La fenêtre : l'interface, et une vue web par onglet ouvert sur un site.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -11,10 +11,13 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::json;
 use tao::dpi::LogicalSize as TailleFenetre;
 use tao::event_loop::{EventLoop, EventLoopProxy};
-use tao::window::{Fullscreen, ResizeDirection, Window, WindowBuilder};
+use tao::window::{Fullscreen, ResizeDirection, Window, WindowBuilder, WindowId};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::http::{Request, Response};
-use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
+use wry::{
+    NewWindowFeatures, NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder,
+    WebViewExtWindows,
+};
 
 use crate::Evenement;
 use crate::adresse;
@@ -27,7 +30,7 @@ use crate::historique::{Historique, Visite};
 use crate::listes;
 use crate::meteo::{self, Meteo};
 use crate::onglets::{Erreur, Id, Onglet, Onglets, Paire};
-use crate::plateforme::{self, Fin, INTERFACE, Signal};
+use crate::plateforme::{self, Fin, INTERFACE, PANNEAU, Signal};
 use crate::profil::Profil;
 use crate::reglages::Reglages;
 use crate::session::Session;
@@ -37,6 +40,8 @@ use crate::veille::{Delais, Geste, Veille};
 /// Place prise par l'interface autour du site. Les mêmes valeurs sont dans `ui/style.css`.
 const HAUT: f64 = 88.0;
 const BANDE: f64 = 41.0;
+/// La ligne de repos, quand elle sert.
+const REPOS: f64 = 33.0;
 /// La barre de gauche, si la personne la demande.
 const RAIL: f64 = 60.0;
 const COLONNE: f64 = 232.0;
@@ -78,10 +83,46 @@ impl Glissement {
 
 type Resultat<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// Étoile, espace, clic droit : au-dessus du site. L'interface en ouvre la page et la dessine.
+struct Panneau {
+    vue: OnceCell<WebView>,
+    fenetre: Window,
+}
+
+impl Panneau {
+    fn ouvrir(&self, url: &str, ouvrante: &NewWindowFeatures) -> NewWindowResponse {
+        if url != PANNEAU || self.vue.get().is_some() {
+            return NewWindowResponse::Deny;
+        }
+        let vue = plateforme::vue_liee(ouvrante)
+            .with_custom_protocol("hivora".into(), |_, demande| servir(&demande))
+            .with_navigation_handler(|url| url == PANNEAU)
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_transparent(true)
+            .with_visible(false)
+            .with_focused(false)
+            .with_devtools(cfg!(debug_assertions))
+            .build(&self.fenetre);
+        match vue.and_then(|v| {
+            plateforme::brancher_raccourcis(&v, Box::new(|_| ()))?;
+            Ok(v)
+        }) {
+            Ok(vue) => NewWindowResponse::Create {
+                webview: self.vue.get_or_init(|| vue).webview(),
+            },
+            Err(e) => {
+                eprintln!("panneau : {e}");
+                NewWindowResponse::Deny
+            }
+        }
+    }
+}
+
 pub struct Navigateur {
     // Les vues avant la fenêtre : elles doivent disparaître les premières.
     vues: HashMap<Id, WebView>,
     interface: WebView,
+    panneau: Rc<Panneau>,
     contexte: WebContext,
     fenetre: Window,
     onglets: Onglets,
@@ -106,14 +147,14 @@ pub struct Navigateur {
     veilles: HashMap<Id, Veille>,
     delais: Delais,
     prochaine_ronde: Instant,
+    /// Ce qui était à l'écran au dernier contrôle.
+    regardes: Vec<Id>,
     /// Où remettre une page fermée par la veille, une fois rechargée.
     a_defiler: HashMap<Id, f64>,
     volet: Option<Volet>,
     /// Où sont les sites affichés, et si un volet est ouvert à côté.
     posees: RefCell<HashMap<Id, (bool, Place)>>,
     glissements: RefCell<HashMap<Id, Glissement>>,
-    /// Quand et où le dernier menu s'est fermé.
-    dernier_menu: Option<(Instant, (f64, f64))>,
     /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
     prevenue: bool,
     plein_ecran: bool,
@@ -131,7 +172,12 @@ impl Navigateur {
         let canal = boucle.create_proxy();
         let mut contexte = WebContext::new(Some(plateforme::dossier_donnees()));
 
-        let vers = canal.clone();
+        let panneau = Rc::new(Panneau {
+            vue: OnceCell::new(),
+            fenetre: plateforme::fenetre_flottante(boucle, &fenetre)?,
+        });
+
+        let (vers, flottant) = (canal.clone(), panneau.clone());
         let interface = plateforme::regler(WebViewBuilder::new_with_web_context(&mut contexte))
             .with_custom_protocol("hivora".into(), |_, demande| servir(&demande))
             .with_ipc_handler(move |message: Request<String>| {
@@ -140,7 +186,7 @@ impl Navigateur {
                 }
             })
             .with_navigation_handler(|url| url == INTERFACE)
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_new_window_req_handler(move |url, o| flottant.ouvrir(&url, &o))
             .with_devtools(cfg!(debug_assertions))
             .with_url(INTERFACE)
             .build_as_child(&fenetre)?;
@@ -169,6 +215,7 @@ impl Navigateur {
         let (session, contenu) = Session::ouvrir(plateforme::dossier_donnees());
         if !reglages.accueil {
             onglets.reprendre(contenu, |e| espaces.existe(e));
+            onglets.reveiller(maintenant());
         }
         if onglets.liste().is_empty() {
             onglets.ouvrir(true);
@@ -176,6 +223,7 @@ impl Navigateur {
         let navigateur = Self {
             vues: HashMap::new(),
             interface,
+            panneau,
             contexte,
             fenetre,
             onglets,
@@ -196,17 +244,21 @@ impl Navigateur {
             veilles: HashMap::new(),
             delais: plateforme::delais_de_veille(),
             prochaine_ronde: Instant::now(),
+            regardes: Vec::new(),
             a_defiler: HashMap::new(),
             volet: None,
             posees: RefCell::default(),
             glissements: RefCell::default(),
-            dernier_menu: None,
             prevenue: false,
             plein_ecran: false,
             quitter: false,
         };
         navigateur.placer();
         Ok(navigateur)
+    }
+
+    pub fn est_la_fenetre(&self, id: WindowId) -> bool {
+        id == self.fenetre.id()
     }
 
     /// Le dernier onglet est fermé, ou la croix a été cliquée.
@@ -427,6 +479,14 @@ impl Navigateur {
     /// Les onglets regardés se réveillent ; les autres commencent à compter.
     fn tenir_les_veilles(&mut self) {
         let regardes = self.regardes();
+        // Seulement en changeant d'onglet : rien ne bouge pendant qu'on lit.
+        if regardes != self.regardes {
+            let avant = std::mem::replace(&mut self.regardes, regardes.clone());
+            self.onglets.quitter(&avant, maintenant());
+            self.onglets.regarder(&regardes, maintenant());
+            let delai = self.delais.reposer.as_secs();
+            self.onglets.ranger(maintenant(), delai);
+        }
         for id in &regardes {
             if self.veilles.get(id).is_some_and(|v| v.allegee)
                 && let Some(vue) = self.vues.get(id)
@@ -515,9 +575,13 @@ impl Navigateur {
                 Raccourci::Recharger => self.commander(Commande::Recharger),
                 Raccourci::Precedent => self.commander(Commande::Precedent),
                 Raccourci::Suivant => self.commander(Commande::Suivant),
-                Raccourci::Favori => self.commander(Commande::BasculerFavori),
+                Raccourci::Favori => {
+                    let clic = r#"$("etoile").hidden || $("etoile").click()"#;
+                    return noter(Some(self.interface.evaluate_script(clic)));
+                }
                 Raccourci::Volet(nom) => self.commander(Commande::Volet { nom }),
                 Raccourci::Adresse => return self.viser_adresse(),
+                Raccourci::Decaler { en_avant } => self.onglets.decaler(en_avant),
                 Raccourci::OngletSuivant | Raccourci::OngletPrecedent => {
                     self.onglets.tourner(r == Raccourci::OngletSuivant);
                     self.changer_d_onglet();
@@ -708,11 +772,16 @@ impl Navigateur {
             }
             Commande::NommerFavori { adresse } => self.nommer("Favori", json!(adresse)),
             Commande::NommerDossier { id } => self.nommer("Dossier", json!(id)),
-            Commande::CreerDossier { adresse } => {
+            Commande::CreerDossier { adresse, nom } => {
                 match self.favoris.creer_dossier(adresse.as_deref()) {
                     Ok(id) => {
+                        if let Some(nom) = &nom {
+                            signaler_echec(self.favoris.renommer_dossier(id, nom));
+                        }
                         self.montrer_favoris();
-                        self.nommer("Dossier", json!(id));
+                        if nom.is_none() {
+                            self.nommer("Dossier", json!(id));
+                        }
                     }
                     Err(e) => eprintln!("favoris : {e}"),
                 }
@@ -728,6 +797,9 @@ impl Navigateur {
             Commande::RangerFavori { adresse, dossier } => {
                 signaler_echec(self.favoris.ranger(&adresse, dossier));
                 self.montrer_favoris();
+            }
+            Commande::DeplacerOnglets { ids, avant, groupe } => {
+                self.onglets.deplacer(&ids, avant, groupe);
             }
             Commande::Grouper { ids, groupe } => {
                 let id = self.onglets.grouper(&ids, groupe);
@@ -752,6 +824,10 @@ impl Navigateur {
                 self.fermer_les_vides(avant.into_iter().flatten().collect());
                 self.changer_d_onglet();
             }
+            Commande::Permuter { a, b } => {
+                self.onglets.permuter(a, b);
+                self.changer_d_onglet();
+            }
             Commande::Echanger { id } => self.onglets.echanger(id),
             Commande::Separer { id } => {
                 // Rien n'a été choisi à côté : l'onglet vide se ferme, et l'autre reprend sa place.
@@ -767,7 +843,19 @@ impl Navigateur {
             Commande::Partager { part } => self.onglets.partager(actif, part),
             Commande::Degrouper { ids } => self.onglets.degrouper(&ids),
             Commande::NommerGroupe { id } => self.nommer("Groupe", json!(id)),
-            Commande::PlierGroupe { id } => self.onglets.changer_groupe(id, |g| g.plie = !g.plie),
+            Commande::PlierGroupe { id } => {
+                self.onglets.changer_groupe(id, |g| g.plie = !g.plie);
+                // Replié, il a tous ses onglets ; déplié, ils ne partent pas aussitôt.
+                self.onglets
+                    .lever(&self.onglets.du_groupe(id), maintenant());
+            }
+            Commande::Reposer { ids, repos: true } => {
+                self.onglets.reposer(&ids);
+                if self.id_actif() != actif {
+                    self.changer_d_onglet();
+                }
+            }
+            Commande::Reposer { ids, repos: false } => self.onglets.lever(&ids, maintenant()),
             Commande::RenommerGroupe { id, nom } => {
                 self.onglets.changer_groupe(id, |g| g.nom = nom)
             }
@@ -775,22 +863,51 @@ impl Navigateur {
                 self.onglets.changer_groupe(id, |g| g.couleur = couleur)
             }
             Commande::FermerGroupe { id } => {
-                for id in self.onglets.du_groupe(id) {
+                let ids = self.onglets.du_groupe(id);
+                self.commander(Commande::FermerOnglets { ids });
+            }
+            Commande::FermerOnglets { ids } => {
+                // D'abord aller sur un onglet qui reste : sinon chaque voisin se chargerait avant d'être fermé.
+                self.onglets.ceder_la_main(&ids);
+                if self.id_actif() != actif {
+                    self.changer_d_onglet();
+                }
+                for id in ids {
                     self.commander(Commande::Fermer { id });
                 }
             }
-            Commande::Menu { x, y, choix } => {
-                // Le clic qui ferme un menu arrive aussi à son bouton : il ne doit pas le rouvrir.
-                let encore = |(quand, ou): (Instant, _)| {
-                    ou == (x, y) && quand.elapsed() < Duration::from_millis(250)
-                };
-                if self.dernier_menu.take().is_some_and(encore) {
+            Commande::MontrerPanneau {
+                x,
+                y,
+                largeur,
+                hauteur,
+            } => {
+                let Some(vue) = self.panneau.vue.get() else {
                     return;
+                };
+                let f = &self.panneau.fenetre;
+                let echelle = self.fenetre.scale_factor();
+                let Ok(coin) = self.fenetre.inner_position() else {
+                    return;
+                };
+                let en_pixels = |v: f64| (v * echelle).round() as i32;
+                f.set_outer_position(tao::dpi::PhysicalPosition::new(
+                    coin.x + en_pixels(x),
+                    coin.y + en_pixels(y),
+                ));
+                f.set_inner_size(tao::dpi::PhysicalSize::new(
+                    en_pixels(largeur),
+                    en_pixels(hauteur),
+                ));
+                if !f.is_visible() {
+                    noter(Some(vue.set_visible(true)));
+                    f.set_visible(true); // Windows lui donne aussi le clavier
                 }
-                let choisie = plateforme::menu(&self.fenetre, x, y, &choix);
-                self.dernier_menu = Some((Instant::now(), (x, y)));
-                if let Some(c) = choisie {
-                    self.commander(c);
+            }
+            Commande::CacherPanneau => {
+                self.panneau.fenetre.set_visible(false);
+                if let Some(vue) = self.panneau.vue.get() {
+                    noter(Some(vue.set_visible(false)));
                 }
             }
             Commande::SupprimerEspace { id } => self.supprimer_espace(&id),
@@ -1213,6 +1330,7 @@ impl Navigateur {
         let (x, y) = match (self.plein_ecran, self.reglages.cote) {
             (true, _) => (0.0, 0.0),
             (false, true) => (self.rail() + COLONNE, BANDE),
+            (false, false) if self.onglets.se_repose() => (self.rail(), HAUT + REPOS),
             (false, false) => (self.rail(), HAUT),
         };
         // Le volet est contre la colonne, ou à droite si les onglets sont en haut.
@@ -1430,6 +1548,8 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     }
     let (etat, genre, corps) = match demande.uri().path() {
         "/" => fichier!("text/html; charset=utf-8", "index.html"),
+        "/panneau" => fichier!("text/html; charset=utf-8", "panneau.html"),
+        "/panneaux.js" => fichier!("text/javascript; charset=utf-8", "panneaux.js"),
         "/style.css" => fichier!("text/css; charset=utf-8", "style.css"),
         "/textes.js" => fichier!("text/javascript; charset=utf-8", "textes.js"),
         "/fonds.js" => fichier!("text/javascript; charset=utf-8", "fonds.js"),

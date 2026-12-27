@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Icon, Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -22,9 +23,8 @@ use webview2_com::{
     SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::System::Com::IStream;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -34,20 +34,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_STYLE, GetWindowLongW, HMENU, HWND_BOTTOM,
-    HWND_TOP, IsZoomed, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION,
-    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCCALCSIZE, WS_THICKFRAME,
+    GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS,
+    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, SystemParametersInfoW,
+    WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
-use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{
+    NewWindowFeatures, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
+};
 
 use super::{Fin, Signal, SurRaccourci};
+use crate::Evenement;
 use crate::adresse;
 use crate::blocage::{Bloqueur, Page};
-use crate::commandes::{Choix, Commande, Raccourci, Volet};
+use crate::commandes::{Raccourci, Volet};
 use crate::espaces::PERSONNEL;
 use crate::listes::Reponse;
 use crate::reglages::Theme;
@@ -56,6 +57,7 @@ use crate::veille::{Delais, Figee};
 
 /// Page de l'interface, servie par nous sous le protocole `hivora`.
 pub const INTERFACE: &str = "http://hivora.localhost/";
+pub const PANNEAU: &str = "http://hivora.localhost/panneau";
 
 pub fn dossier_donnees() -> PathBuf {
     // Les essais ont leur propre dossier.
@@ -131,51 +133,26 @@ unsafe extern "system" fn sans_titre(
     }
 }
 
-/// Un menu du système à cet endroit de la fenêtre. Rend la commande choisie.
-pub fn menu(fenetre: &Window, x: f64, y: f64, choix: &[Choix]) -> Option<Commande> {
-    let echelle = fenetre.scale_factor();
-    let hwnd = HWND(fenetre.hwnd() as _);
-    let mut point = POINT {
-        x: (x * echelle) as i32,
-        y: (y * echelle) as i32,
-    };
-    let mut commandes = Vec::new();
-    // SAFETY: la fenêtre est vivante et appartient à ce fil ; le menu est détruit ici, sous-menus compris.
-    unsafe {
-        let menu = remplir_menu(choix, &mut commandes).ok()?;
-        _ = ClientToScreen(hwnd, &mut point);
-        _ = SetForegroundWindow(hwnd); // sinon un clic ailleurs ne le ferme pas
-        let options = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
-        let choisi = TrackPopupMenu(menu, options, point.x, point.y, None, hwnd, None);
-        _ = DestroyMenu(menu);
-        let rang = usize::try_from(choisi.0).ok()?.checked_sub(1)?;
-        commandes.get(rang).map(|c| Commande::clone(c))
-    }
+/// La fenêtre des panneaux : au-dessus de la nôtre et des sites, sans cadre, transparente autour.
+pub fn fenetre_flottante(
+    boucle: &EventLoopWindowTarget<Evenement>,
+    dessous: &Window,
+) -> std::result::Result<Window, tao::error::OsError> {
+    WindowBuilder::new()
+        .with_title("Hivora")
+        .with_owner_window(dessous.hwnd())
+        .with_decorations(false)
+        .with_undecorated_shadow(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_visible(false)
+        .with_focused(false)
+        .build(boucle)
 }
 
-/// Le numéro d'une ligne est la place de sa commande dans `commandes`, plus un.
-fn remplir_menu<'a>(choix: &'a [Choix], commandes: &mut Vec<&'a Commande>) -> Result<HMENU> {
-    // SAFETY: les menus viennent d'être créés ; les textes vivent pendant chaque appel.
-    unsafe {
-        let menu = CreatePopupMenu()?;
-        for c in choix {
-            // Un « & » seul soulignerait la lettre suivante.
-            let texte = HSTRING::from(c.texte.replace('&', "&&"));
-            let coche = if c.coche { MF_CHECKED } else { MF_STRING };
-            let (genre, numero) = if let Some(commande) = &c.commande {
-                commandes.push(commande);
-                (MF_STRING | coche, commandes.len())
-            } else if !c.sous.is_empty() {
-                (MF_POPUP, remplir_menu(&c.sous, commandes)?.0 as usize)
-            } else if c.texte.is_empty() {
-                (MF_SEPARATOR, 0)
-            } else {
-                (MF_STRING | MF_GRAYED, 0)
-            };
-            _ = AppendMenuW(menu, genre, numero, &texte);
-        }
-        Ok(menu)
-    }
+/// La vue ouverte par l'interface avec `open` : même moteur et même processus, elle peut la remplir.
+pub fn vue_liee(ouvrante: &NewWindowFeatures) -> WebViewBuilder<'static> {
+    WebViewBuilder::new().with_environment(ouvrante.opener.environment.clone())
 }
 
 /// Bouge le cadre d'un site sans redimensionner sa page : ce qui dépasse est coupé. En pixels de l'écran.
@@ -305,6 +282,10 @@ fn raccourci(touche: u32, ctrl: bool, maj: bool, alt: bool) -> Option<Raccourci>
             Raccourci::OngletPrecedent
         } else {
             Raccourci::OngletSuivant
+        }),
+        // Ctrl+Maj+Page haut ou Page bas.
+        (true, false, true) if touche == 0x21 || touche == 0x22 => Some(Raccourci::Decaler {
+            en_avant: touche == 0x22,
         }),
         // Ctrl et Alt ensemble, c'est AltGr : du texte.
         (true, false, false) => match lettre {
@@ -751,6 +732,12 @@ pub fn delais_de_veille() -> Delais {
         delais.figer = Duration::from_millis(figer);
         delais.fermer = Duration::from_millis(fermer);
         delais.ronde = Duration::from_millis(200);
+    }
+    if cfg!(debug_assertions)
+        && let Ok(texte) = std::env::var("HIVORA_REPOS")
+        && let Ok(secondes) = texte.parse()
+    {
+        delais.reposer = Duration::from_secs(secondes);
     }
     delais
 }
@@ -1208,6 +1195,10 @@ mod tests {
         assert_eq!(
             raccourci(0x09, true, true, false),
             Some(Raccourci::OngletPrecedent)
+        );
+        assert_eq!(
+            raccourci(0x22, true, true, false),
+            Some(Raccourci::Decaler { en_avant: true })
         );
         assert_eq!(
             raccourci(0x25, false, false, true),

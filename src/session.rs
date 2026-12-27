@@ -35,6 +35,10 @@ pub struct OngletGarde {
     pub icone: String,
     /// À côté de l'onglet suivant, avec cette part de la largeur.
     pub duo: Option<f64>,
+    /// Dernière fois qu'on l'a regardé, en secondes depuis 1970.
+    pub vu: u64,
+    /// Sur la ligne de repos.
+    pub repos: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

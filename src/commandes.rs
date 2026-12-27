@@ -56,6 +56,8 @@ pub enum Commande {
     /// Avec ce favori dedans, s'il y en a un.
     CreerDossier {
         adresse: Option<String>,
+        /// Sans nom, le volet s'ouvre pour le demander.
+        nom: Option<String>,
     },
     NommerDossier {
         id: u32,
@@ -73,6 +75,17 @@ pub enum Commande {
         adresse: String,
         dossier: Option<u32>,
     },
+    /// Juste avant cet onglet, ou au bout ; dans ce groupe, si la place le permet.
+    DeplacerOnglets {
+        ids: Vec<Id>,
+        avant: Option<Id>,
+        groupe: Option<u32>,
+    },
+    /// Sur la ligne de repos, ou de retour dans la rangée sans l'ouvrir.
+    Reposer {
+        ids: Vec<Id>,
+        repos: bool,
+    },
     /// Sans groupe : un nouveau.
     Grouper {
         ids: Vec<Id>,
@@ -85,6 +98,11 @@ pub enum Commande {
     Accoler {
         id: Id,
         avec: Option<Id>,
+    },
+    /// Deux onglets prennent la place l'un de l'autre.
+    Permuter {
+        a: Id,
+        b: Id,
     },
     /// Les deux côtés changent de place.
     Echanger {
@@ -112,15 +130,20 @@ pub enum Commande {
         id: u32,
         couleur: Couleur,
     },
+    FermerOnglets {
+        ids: Vec<Id>,
+    },
     FermerGroupe {
         id: u32,
     },
-    /// Un menu du système, qui passe par-dessus le site ; la commande choisie est exécutée.
-    Menu {
+    /// La petite fenêtre des panneaux, que l'interface a déjà remplie.
+    MontrerPanneau {
         x: f64,
         y: f64,
-        choix: Vec<Choix>,
+        largeur: f64,
+        hauteur: f64,
     },
+    CacherPanneau,
     OuvrirACote {
         adresse: String,
     },
@@ -210,18 +233,6 @@ pub enum Volet {
     Apropos,
 }
 
-/// Une ligne de menu : une commande, un sous-menu, un simple titre, ou un trait si elle est vide.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Choix {
-    #[serde(default)]
-    pub texte: String,
-    #[serde(default)]
-    pub coche: bool,
-    pub commande: Option<Box<Commande>>,
-    #[serde(default)]
-    pub sous: Vec<Choix>,
-}
-
 /// `source` : la page qui envoie le message, d'après le moteur.
 pub fn accepter(source: &str, corps: &str) -> Option<Commande> {
     if source != crate::plateforme::INTERFACE {
@@ -237,6 +248,10 @@ pub enum Raccourci {
     Fermer,
     OngletSuivant,
     OngletPrecedent,
+    /// L'onglet change de place.
+    Decaler {
+        en_avant: bool,
+    },
     Adresse,
     Recharger,
     Precedent,

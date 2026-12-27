@@ -10,6 +10,8 @@ pub struct Delais {
     pub figer: Duration,
     /// La page sera rechargée au retour.
     pub fermer: Duration,
+    /// L'onglet descend sur la ligne de repos.
+    pub reposer: Duration,
     /// Entre deux contrôles.
     pub ronde: Duration,
 }
@@ -20,6 +22,7 @@ impl Default for Delais {
             alleger: Duration::from_secs(30),
             figer: Duration::from_secs(3 * 60),
             fermer: Duration::from_secs(30 * 60),
+            reposer: Duration::from_secs(60 * 60),
             ronde: Duration::from_secs(10),
         }
     }

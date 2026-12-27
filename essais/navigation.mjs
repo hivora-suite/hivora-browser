@@ -1,5 +1,5 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo|repos]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import fs from "node:fs";
@@ -73,7 +73,7 @@ function lancer() {
   sortie = undefined;
   programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -128,6 +128,12 @@ const place = (page, x, y) => attendre(`le site à ${x}, ${y}`, async () => {
   throw new Error(JSON.stringify({ site: [l, h], fenetre: [tl, th] }));
 });
 const quand = (quoi, test) => attendre(quoi, async () => { const e = await etat(); return test(e) ? e : (() => { throw new Error(JSON.stringify(e)); })(); });
+async function capturePanneau(nom) {
+  if (!captures) return;
+  const page = (await pages()).find((p) => p.url.endsWith("/panneau"));
+  await pause(300);
+  fs.writeFileSync(path.join(captures, `panneau-${nom}.png`), Buffer.from((await cdp(page, "Page.captureScreenshot")).data, "base64"));
+}
 async function capture(nom) {
   if (!captures) return;
   fs.mkdirSync(captures, { recursive: true });
@@ -262,7 +268,9 @@ const navigation = {
       await quand(p, (e) => e.actif === `Page ${p}` && !e.charge);
       if (p === "/icone") await attendre("son icône", () => js(ui, `!!document.querySelector("#onglets .fav img")`));
       assert.equal(await etoile(), "false");
-      await clic("etoile");
+      await ouvrirPanneau("etoile");
+      assert.equal(await dansPanneau(`p.querySelector(".annonce").innerText`), await js(ui, "T.favoriAjoute"));
+      await js(ui, "fermerPanneau()");
       await attendre("l'étoile pleine", async () => (await etoile()) === "true");
     }
     assert.deepEqual(lu().map((f) => [f.adresse, f.icone.slice(0, 15)]), [[`${site}/b`, ""], [`${site}/icone`, "data:image/png;"]]);
@@ -287,7 +295,7 @@ const navigation = {
     await attendre("le volet", () => js(ui, `document.querySelectorAll("#liste-favoris .favori").length === 2 && document.getElementById("volet-titre").textContent === T.favorisCourt`));
     const menuFavori = (n) => js(ui, `choixFavori(favoris[${n}])`);
     const choisirPour = async (n, texte) => { const m = await menuFavori(n); await choisir(m, m.findIndex((c) => c.texte === texte)); };
-    const T = await js(ui, `({ accesRapide: T.accesRapide, renommer: T.renommer, retirer: T.retirer })`);
+    const T = JSON.parse(await js(ui, "JSON.stringify(T)"));
     await choisirPour(0, T.accesRapide);
     await attendre("un seul en accès rapide", async () => (await noms()).join() === "Page /icone" && lu().length === 2 && lu()[0].montre === false);
     await choisirPour(0, T.accesRapide);
@@ -305,22 +313,14 @@ const navigation = {
     await saisie();
     await saisir("<i>Cuisine");
     await attendre("le dossier nommé", async () => contenu().dossiers[0]?.nom === "<i>Cuisine");
-    const glisser = (de, vers) => js(ui, `(() => {
-      const li = (cle) => [...document.querySelectorAll("#liste-favoris li")].find((l) => l.dataset.cle === cle), dataTransfer = new DataTransfer();
-      const lancer = (ou, genre) => ou.dispatchEvent(new DragEvent(genre, { bubbles: true, cancelable: true, dataTransfer }));
-      const source = li(${JSON.stringify(de)}), cible = li(${JSON.stringify(vers)});
-      lancer(source, "dragstart");
-      const accepte = !lancer(cible, "dragover");
-      lancer(cible, "drop"); lancer(source, "dragend");
-      return accepte;
-    })()`);
-    assert.equal(await glisser(`${site}/b`, "1"), true, "le dossier accepte le dépôt");
+    const ligneFavori = (cle) => `[...document.querySelectorAll("#liste-favoris li")].find((l) => l.dataset.cle === ${JSON.stringify(cle)})`;
+    const glisser = (de, vers) => glisserDans(ui, ligneFavori(de), ligneFavori(vers));
+    await glisser(`${site}/b`, "1");
     await attendre("rangé", async () => lu()[0].dossier === 1 && (await js(ui, `document.querySelectorAll("#liste-favoris .range").length`)) === 1);
     await capture("favoris-dossiers");
-    const menu = await js(ui, `choixEspace()`);
-    const dossier = menu.find((c) => c.texte === "<i>Cuisine");
-    assert.deepEqual(dossier.sous.map((c) => c.texte), ["<b>Mon nom</b>"], "le menu montre le dossier et son contenu");
-    assert.ok(menu.some((c) => c.texte === "Page /icone") && !menu.some((c) => c.texte === "<b>Mon nom</b>"));
+    await ouvrirPanneau("espace");
+    assert.deepEqual(await dansPanneau(`[...p.querySelectorAll(".case")].map((c) => c.innerText.trim())`), ["<i>Cuisine", "Page /icone"], "le dossier, sans son contenu");
+    await js(ui, "fermerPanneau()");
     await js(ui, `document.querySelector("#liste-favoris .dossier .page").click()`);
     assert.equal(await js(ui, `document.querySelectorAll("#liste-favoris .range").length`), 0, "replié");
     await js(ui, `document.querySelector("#liste-favoris .dossier .page").click()`);
@@ -348,7 +348,64 @@ const navigation = {
     await taper(`${site}/b`);
     await quand("/b", (e) => e.actif === "Page /b");
     assert.equal(await etoile(), "true");
-    await clic("etoile");
+    // Déjà favori : le clic ne retire rien, il propose de le ranger.
+    await ouvrirPanneau("etoile");
+    assert.equal(await etoile(), "true");
+    assert.equal((await lignesPanneau())[0], `*${T.sansDossier}`);
+    // Son nom se change sur place, et un clic ailleurs le garde.
+    await dansPanneau(`(() => { const n = p.querySelector("input"); n.focus(); n.select(); flottante.document.execCommand("insertText", false, "Ma page"); })()`);
+    await js(ui, `document.getElementById("onglets").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))`);
+    await panneauFerme();
+    await attendre("le nom gardé", () => lu()[0].titre === "Ma page");
+    await ouvrirPanneau("etoile");
+    await appuyer(T.nouveauDossier);
+    assert.ok(await js(ui, `flottante.document.activeElement.matches(".tape input")`));
+    await dansPanneau(`(() => { const n = p.querySelector(".tape input"); n.value = "<u>Desserts"; n.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+    await attendre("rangé dans le nouveau dossier", async () => contenu().dossiers[0]?.nom === "<u>Desserts" && lu()[0].dossier === 1 && (await lignesPanneau())[1] === "*<u>Desserts");
+    await capturePanneau("etoile");
+    assert.equal(await dansPanneau(`!!p.querySelector("[role=switch]")`), false, "déjà montré avec son dossier");
+    await js(ui, `document.getElementById("etoile").click()`);
+    await panneauFerme();
+    // L'espace montre ce dossier, et le dossier la page.
+    await ouvrirPanneau("espace");
+    await capturePanneau("espace");
+    await dansPanneau(`p.querySelector(".case").click()`);
+    assert.deepEqual(await dansPanneau(`[p.querySelector(".tete").innerText.trim(), ...[...p.querySelectorAll(".case")].map((c) => c.title)]`), ["<u>Desserts", "Ma page"]);
+    await dansPanneau(`p.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    await panneauFerme();
+    // Dans la grille : clic droit pour renommer, glisser pour ranger et pour sortir, clic droit pour retirer.
+    const page = (await pages()).find((p) => p.url.endsWith("/panneau")), uneCase = (titre) => `[...document.querySelectorAll(".case")].find((c) => c.title === ${JSON.stringify(titre)})`;
+    const droit = (titre) => js(page, `${uneCase(titre)}.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))`);
+    const titres = () => dansPanneau(`[...p.querySelectorAll(".case")].map((c) => c.title).join()`);
+    const nommer = (texte) => js(page, `(() => { const n = document.querySelector(".carte-page input"); n.focus(); n.value = ""; document.execCommand("insertText", false, ${JSON.stringify(texte)}); n.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+    await ouvrirPanneau("espace");
+    await droit("<u>Desserts");
+    await capturePanneau("fiche-dossier");
+    await nommer("Gâteaux");
+    await attendre("le dossier renommé", async () => contenu().dossiers[0].nom === "Gâteaux" && (await titres()) === "Gâteaux");
+    await js(page, `${uneCase("Gâteaux")}.click()`);
+    await glisserDans(page, uneCase("Ma page"), `document.querySelector(".tete")`);
+    await attendre("sorti par le retour", () => lu()[0].dossier === null);
+    assert.equal(await js(ui, "!!ouvert"), true, "lâcher n'ouvre pas la page");
+    await js(page, `document.querySelector(".tete button").click()`);
+    await glisserDans(page, uneCase("Ma page"), uneCase("Gâteaux"), async () => { assert.equal(await js(page, `document.querySelectorAll(".visee, .fantome").length`), 2); await capturePanneau("glisser"); });
+    await attendre("rangé en glissant", async () => lu()[0].dossier === 1 && (await titres()) === "Gâteaux");
+    await js(page, `${uneCase("Gâteaux")}.click()`);
+    await droit("Ma page");
+    await nommer("Ma <b>page");
+    await attendre("le favori renommé", async () => lu()[0].titre === "Ma <b>page" && (await titres()) === "Ma <b>page");
+    await js(ui, "fermerPanneau()");
+    await panneauFerme();
+    // Un choix du clic droit s'exécute ; un sous-menu s'ouvre à la place.
+    await js(ui, `ouvrirMenu({ preventDefault() {}, clientX: 200, clientY: 200 }, choixFavori(favoris[0]))`);
+    await attendre("la liste", () => js(ui, "!!ouvert"));
+    await appuyer(T.deplacerVers);
+    await capturePanneau("liste");
+    await appuyer(T.sansDossier);
+    await attendre("sorti du dossier", () => lu()[0].dossier === null);
+    await panneauFerme();
+    await ouvrirPanneau("etoile");
+    await appuyer(T.retirer);
     await attendre("l'étoile vide", async () => (await etoile()) === "false" && lu().length === 0);
   },
   async "les pubs sont bloquées, cachées et comptées, sauf si on le coupe sur le site"() {
@@ -397,7 +454,7 @@ const navigation = {
     await taper(`${site}/b`);
     await quand("/b", (e) => e.actif === "Page /b" && !e.erreur && e.site);
     const page = await vue("/b");
-    await js(page, "document.documentElement.requestFullscreen()");
+    await attendre("le plein écran accordé", () => js(page, "document.documentElement.requestFullscreen().then(() => true)")); // refusé si une autre fenêtre vient de passer devant
     await attendre("tout l'écran", () => js(page, "innerHeight >= screen.height - 1"));
     await js(page, "document.exitFullscreen()");
     await attendre("la fenêtre normale", () => js(page, `innerHeight < screen.height - ${HAUT}`));
@@ -621,7 +678,8 @@ const espaces = {
     const avant = await decor();
     await ouvrir("/connecter/alice", "connecté");
     await ouvrir("/qui", "alice");
-    await clic("etoile");
+    await ouvrirPanneau("etoile");
+    await js(ui, "fermerPanneau()");
     await attendre("le favori", async () => (await favoris()) === 1);
     await capture("espace-haut");
 
@@ -663,9 +721,9 @@ const espaces = {
   async "un espace se crée, se nomme, se colore et se supprime avec ses données"() {
     const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "espaces.json"), "utf8")).espaces;
     const ligne = (n, quoi) => js(ui, `document.querySelectorAll("#liste-espaces li")[${n}].querySelector(${JSON.stringify(quoi)}).click()`);
-    const menu = await js(ui, `choixEspace()`);
-    assert.equal(menu.filter((c) => c.commande?.action === "changerEspace").length, 2);
-    await choisir(menu, menu.length - 1);
+    await ouvrirPanneau("espace");
+    assert.equal(await dansPanneau(`p.querySelectorAll(".un-espace").length`), 2);
+    await appuyer(await js(ui, "T.gererEspaces"));
     await attendre("le volet des espaces", () => js(ui, `document.getElementById("volet-titre").textContent === T.espacesCourt || document.querySelector("[data-nom=espaces]").offsetWidth > 0`));
     await clic("nouvel-espace");
     await attendre("son nom à saisir", () => js(ui, `document.body.dataset.c === "violet" && document.activeElement === document.querySelector("#nom-espace input")`));
@@ -696,6 +754,70 @@ const espaces = {
   },
 };
 
+const repos = {
+  async "un onglet oublié descend quand on change d'onglet, et la page garde sa place"() {
+    for (const [i, p] of ["/a", "/b", "/n"].entries()) {
+      if (i) { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); }
+      await taper(site + p);
+      await quand(p, (e) => e.actif === `Page ${p}` && !e.charge);
+    }
+    await pause(4200);
+    assert.equal(await enBas(), "", "rien ne bouge pendant qu'on lit");
+    await rangeeClic("/b");
+    await attendre("/a en bas", async () => (await enBas()) === "Page /a");
+    assert.equal(await rangee(), "Page /b,Page /n", "celui qu'on vient de quitter reste");
+    await place(await vue("/b"), RAIL, HAUT + 33);
+    assert.equal(await js(ui, `document.getElementById("repos").getBoundingClientRect().height`), 33);
+    await capture("repos");
+    await clic("menu");
+    await attendre("le volet sous la barre", () => js(ui, `document.getElementById("volet").getBoundingClientRect().top === ${HAUT + 33}`));
+    await clic("menu");
+  },
+  async "un clic le remonte à sa place, et la ligne disparaît"() {
+    await js(ui, `document.querySelector("#au-repos button").click()`);
+    await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    assert.equal(await rangee(), "Page /a,Page /b,Page /n");
+    assert.equal(await js(ui, "repos.hidden"), true);
+    await place(await vue("/a"), RAIL, HAUT);
+  },
+  async "à la souris et au clic droit, dans les deux sens, en haut et dans la colonne"() {
+    const li = (p) => `[...document.querySelectorAll("#onglets li[data-id]")].find((l) => l.innerText.includes("Page ${p}"))`;
+    for (const cote of [false, true]) {
+      if (cote) { await disposer(); await pause(400); }
+      await js(ui, `envoyer("reposer", { ids: dernier.onglets.map((o) => o.id), repos: false })`); // le temps repart
+      const cible = cote ? "document.querySelector('.z-outils')" : "document.querySelector('.z-adresse')";
+      await glisserDans(ui, li("/n"), cible, async () => {
+        assert.equal(await js(ui, `getComputedStyle(repos).display + repos.classList.contains("visee")`), "flextrue");
+        await capture(cote ? "vers-repos-colonne" : "vers-repos");
+      });
+      await attendre("/n au repos", async () => (await enBas()) === "Page /n");
+      assert.equal(await js(ui, "dernier.onglets.map((o) => o.titre).join()"), "Page /a,Page /b,Page /n", "l'ordre ne change pas");
+      if (cote) { await place(await vue("/a"), COLONNE, BANDE); await capture("repos-colonne"); }
+      await glisserDans(ui, `document.querySelector("#au-repos li")`, li("/b"));
+      await attendre("/n remonté", async () => (await enBas()) === "" && (await rangee()) === "Page /a,Page /b,Page /n");
+      assert.equal((await etat()).actif, "Page /a", "sans s'ouvrir");
+    }
+    await disposer();
+    // L'actif aussi : son voisin prend la main.
+    const menu = await js(ui, "choixOnglets([dernier.actif])");
+    await choisir(menu, menu.findIndex((c) => c.commande?.action === "reposer"));
+    await quand("/b", (e) => e.actif === "Page /b");
+    assert.equal(await enBas(), "Page /a");
+  },
+  async "la ligne revient au démarrage"() {
+    await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    lancer();
+    await demarrer();
+    await quand("/b", (e) => e.actif === "Page /b" && e.site);
+    assert.equal(await enBas(), "Page /a");
+    await place(await vue("/b"), RAIL, HAUT + 33);
+  },
+};
+const enBas = () => js(ui, `[...document.querySelectorAll("#au-repos b")].map((b) => b.textContent).join()`);
+const rangee = () => js(ui, `[...document.querySelectorAll("#onglets li[data-id] .titre b")].map((b) => b.textContent).join()`);
+const rangeeClic = (p) => js(ui, `[...document.querySelectorAll("#onglets .titre")].find((t) => t.innerText.includes("Page ${p}")).click()`);
 const groupes = {
   async "les textes restent lisibles dans les cinq couleurs, en clair et en sombre"() {
     const faibles = [];
@@ -780,8 +902,8 @@ const groupes = {
     await quand("/n", (e) => e.actif === "Page /n" && e.onglets.length === 6);
     assert.deepEqual(await rangs(), [0, 1, 1, 1, 1, 0]);
     const sortir = (await js(ui, `choixOnglets([dernier.actif])`)).filter((c) => c.commande);
-    assert.deepEqual(sortir.map((c) => c.commande.action), ["grouper", "accoler", "degrouper"]);
-    await choisir(sortir, 2);
+    assert.deepEqual(sortir.map((c) => c.commande.action), ["grouper", "accoler", "reposer", "degrouper", "fermerOnglets", "fermerOnglets"]);
+    await choisir(sortir, sortir.findIndex((c) => c.commande.action === "degrouper"));
     await attendre("sorti, derrière", async () => String(await rangs()) === "0,1,1,1,0,0");
     const menu = await js(ui, `choixGroupe(dernier.groupes[0])`);
     await choisir(menu, menu.findIndex((c) => c.commande?.couleur === "rouge"));
@@ -790,6 +912,197 @@ const groupes = {
     await quand("trois onglets", (e) => e.onglets.length === 3);
     assert.equal(await js(ui, `document.querySelectorAll(".tete-groupe").length`), 0);
     await attendre("leurs vues fermées", async () => !(await pages()).some((p) => /\/[bcd]$/.test(p.url)));
+  },
+  async "un nouvel onglet ne fait pas sauter les autres"() {
+    const ouvrir = () => js(ui, `new Promise((fin) => {
+      const liste = document.getElementById("onglets"), avant = [...liste.children], vus = [], t0 = performance.now();
+      const lire = () => {
+        vus.push(avant.map((l) => { const r = l.getBoundingClientRect(); return [r.top, r.left, r.width]; }));
+        if (performance.now() - t0 < 500) return requestAnimationFrame(lire);
+        const r = liste.lastElementChild.getBoundingClientRect(), z = liste.getBoundingClientRect();
+        fin({ vus, entier: r.right <= z.right + 1 && r.left >= z.left - 1 && r.width >= 88 });
+      };
+      document.getElementById("nouveau").click();
+      lire();
+    })`);
+    const n = await js(ui, "dernier.onglets.length");
+    for (let i = 0; i < 9; i++) {
+      const { vus, entier } = await ouvrir();
+      assert.ok(entier, "le nouveau se voit en entier");
+      assert.equal(new Set(vus.flat().map(([haut]) => haut)).size, 1, "aucun ne bouge de haut en bas");
+      const larges = vus.map((v) => v.at(-1)[2]);
+      if (larges[0] - larges.at(-1) > 12) assert.ok(new Set(larges.map(Math.round)).size > 3, `resserrés peu à peu : ${larges.map(Math.round)}`);
+    }
+    await js(ui, `dernier.onglets.slice(${n}).forEach((o) => envoyer("fermer", { id: o.id }))`);
+    await attendre("refermés", () => js(ui, `dernier.onglets.length === ${n}`));
+  },
+  async "le clic droit ferme les onglets choisis, ou tous les autres, sans charger les voisins"() {
+    await js(ui, `envoyer("fermerOnglets", { ids: dernier.onglets.filter((o) => o.id !== dernier.actif).map((o) => o.id) })`);
+    await attendre("un seul", () => js(ui, `dernier.onglets.length === 1`));
+    for (const p of ["/a", "/b", "/veille/ferme", "/n", "/icone"]) {
+      if (p !== "/a") { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); }
+      await taper(site + p);
+      await quand(p, (e) => e.adresse === site + p && !e.charge && e.site);
+    }
+    // Maj+clic du 2e au 3e : ces deux-là, ou les trois autres.
+    const lignes = async () => (await menuOnglets()).filter((c) => c.commande?.action === "fermerOnglets");
+    await cliquer(1);
+    await quand("/b", (e) => e.actif === "Page /b");
+    await cliquer(2, { shiftKey: true });
+    let menu = await lignes();
+    assert.deepEqual(menu.map((c) => c.texte), ["Fermer ces 2 onglets", "Fermer les 3 autres onglets"]);
+    await choisir(menu, 0);
+    await quand("les deux fermés", (e) => e.onglets.join() === "Page /a,Page /n,Page /icone" && e.actif === "Page /n");
+    // Un simple clic droit, sur un onglet qui n'est pas affiché ; un autre est au repos.
+    await js(ui, `envoyer("reposer", { ids: [dernier.onglets[2].id], repos: true })`);
+    await attendre("au repos", () => js(ui, "!repos.hidden"));
+    menu = (await js(ui, `choixOnglets([dernier.onglets[0].id])`)).filter((c) => c.commande?.action === "fermerOnglets");
+    assert.deepEqual(menu.map((c) => c.texte), ["Fermer l'onglet", "Fermer les 2 autres onglets"]);
+    await choisir(menu, 1);
+    await quand("il ne reste que lui", (e) => e.onglets.join() === "Page /a" && e.actif === "Page /a" && e.site);
+    assert.equal((await js(ui, `choixOnglets([dernier.actif])`)).filter((c) => c.commande?.action === "fermerOnglets").length, 1, "plus d'autres à fermer");
+    assert.equal(chargements.ferme, 1, "jamais rechargé");
+    for (const p of ["/b", "/n"]) { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); await taper(site + p); await quand(p, (e) => e.actif === `Page ${p}` && !e.charge); }
+  },
+  async "à la souris, pas de contour dans l'onglet ; au clavier, il revient"() {
+    const contour = () => js(ui, `[...document.querySelectorAll("#onglets button")].filter((b) => getComputedStyle(b).outlineStyle !== "none").map((b) => b.innerText).join()`);
+    const touche = async (key, code, n, modifiers = 0) => { for (const type of ["rawKeyDown", "keyUp"]) await cdp(ui, "Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: n, modifiers: type === "keyUp" ? 0 : modifiers }); };
+    const cliquerVrai = async (n, modifiers) => {
+      const [x, y] = await js(ui, `(() => { const r = document.querySelectorAll("#onglets .titre")[${n}].getBoundingClientRect(); return [r.left + 60, r.top + 15]; })()`);
+      if (modifiers) await cdp(ui, "Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16, modifiers });
+      for (const type of ["mousePressed", "mouseReleased"]) await cdp(ui, "Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1, modifiers });
+      if (modifiers) await cdp(ui, "Input.dispatchKeyEvent", { type: "keyUp", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+      await pause(200);
+    };
+    await cliquerVrai(0, 0);
+    assert.equal(await contour(), "", "clic simple");
+    await cliquerVrai(1, 8);
+    assert.deepEqual(await choisis(), [0, 1]);
+    assert.equal(await contour(), "", "Maj+clic");
+    const vus = {};
+    const maj = async (type, repete) => cdp(ui, "Input.dispatchKeyEvent", { type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16, modifiers: type === "keyUp" ? 0 : 8, autoRepeat: !!repete });
+    await maj("rawKeyDown"); await maj("rawKeyDown", true); await pause(100);
+    vus["Maj enfoncée après le clic"] = await contour();
+    await maj("keyUp");
+    await cliquerVrai(0, 0);
+    vus["puis un clic simple"] = await contour();
+    await maj("rawKeyDown"); await pause(100);
+    vus["clic simple puis Maj"] = await contour();
+    await cliquerVrai(1, 8);
+    vus["et Maj+clic"] = await contour();
+    await js(ui, `document.querySelectorAll("#onglets li[data-id]")[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 30 }))`);
+    await pause(500);
+    vus["menu ouvert"] = await contour();
+    await js(ui, "fermerPanneau()"); await pause(400);
+    vus["menu refermé"] = await contour();
+    assert.deepEqual(Object.entries(vus).filter(([, v]) => v), [], "jamais à la souris");
+    await touche("Tab", "Tab", 9);
+    assert.notEqual(await contour(), "", "au clavier, on voit où on est");
+    await cliquerVrai(0, 0);
+  },
+  async "la fenêtre se prend par tout le vide du haut, même avec beaucoup d'onglets"() {
+    const n = await js(ui, "dernier.onglets.length");
+    // Chaque point des barres : soit quelque chose à cliquer, soit de quoi prendre la fenêtre.
+    const points = () => js(ui, `(() => {
+      const morts = new Set(), pris = new Set(), utiles = "button, input, form, li, #reglette, #bord";
+      let vides = 0, rangeeVide = 0;
+      const bas = cote ? innerHeight : document.querySelector(".z-adresse").getBoundingClientRect().bottom, droite = cote ? 232 : innerWidth;
+      for (let y = 5; y < bas - 1; y += 4) for (let x = 2; x < innerWidth - 1; x += 4) {
+        if (x >= droite && y >= 40) continue;
+        const e = document.elementFromPoint(x, y);
+        if (e.closest(utiles)) { if (prendLaFenetre(e)) pris.add(e.outerHTML.slice(0, 60)); continue; }
+        vides++;
+        if (y === 25) rangeeVide += 4;
+        if (!prendLaFenetre(e)) morts.add(e.id || e.className || e.tagName);
+      }
+      return { morts: [...morts], pris: [...pris], vides, rangeeVide };
+    })()`);
+    const verifier = async (quand) => {
+      const { morts, pris, vides, rangeeVide } = await points();
+      assert.deepEqual([morts, pris], [[], []], quand);
+      assert.ok(vides > 200 && rangeeVide >= 40, `${quand} : ${vides} points vides, ${rangeeVide} px à côté des onglets`);
+    };
+    await verifier("peu d'onglets");
+    await js(ui, `envoyer("reposer", { ids: [dernier.onglets.find((o) => o.id !== dernier.actif).id], repos: true })`);
+    await attendre("la ligne de repos", () => js(ui, "!repos.hidden"));
+    await verifier("avec la ligne de repos");
+    await disposer();
+    await pause(300);
+    await verifier("dans la colonne");
+    await disposer();
+    await js(ui, `envoyer("reposer", { ids: dernier.onglets.map((o) => o.id), repos: false })`);
+    for (let i = n; i < 20; i++) { await clic("nouveau"); await attendre("un de plus", () => js(ui, `dernier.onglets.length === ${i + 1}`)); }
+    await pause(400);
+    await verifier("vingt onglets");
+    await js(ui, `dernier.onglets.slice(${n}).forEach((o) => envoyer("fermer", { id: o.id }))`);
+    await attendre("refermés", () => js(ui, `dernier.onglets.length === ${n}`));
+    await pause(300);
+  },
+  async "trop d'onglets : les flèches, la réglette et la molette font défiler la rangée"() {
+    const n = await js(ui, "dernier.onglets.length");
+    const mesure = () => js(ui, `({ deborde: zoneOnglets.classList.contains("deborde"), x: rangee.scrollLeft, fin: rangee.scrollWidth - rangee.clientWidth, g: $("vers-gauche").disabled, d: $("vers-droite").disabled, plus: $("nouveau").getBoundingClientRect().right <= document.querySelector(".ctl").getBoundingClientRect().left })`);
+    assert.equal((await mesure()).deborde, false);
+    // Un onglet qui glisse vers sa place dépasse un instant : ce n'est pas un débordement.
+    assert.equal(await js(ui, `(() => { const s = rangee.lastElementChild.style; s.transform = "translateX(20px)"; mesurerRangee(); s.transform = ""; return zoneOnglets.classList.contains("deborde"); })()`), false);
+    for (let i = n; i < 20; i++) { await clic("nouveau"); await attendre("un de plus", () => js(ui, `dernier.onglets.length === ${i + 1}`)); }
+    await attendre("au bout", async () => { const m = await mesure(); return m.deborde && m.fin > 300 && m.x >= m.fin - 1 && m.d && !m.g && m.plus; });
+    await capture("deborde");
+    await clic("vers-gauche");
+    await clic("vers-gauche");
+    await attendre("au début", async () => { const m = await mesure(); return m.x < 1 && m.g && !m.d; });
+    // La réglette, à la vraie souris : jusqu'au bout, puis la molette revient un peu.
+    await glisserDans(ui, `reglette.firstChild`, `$("nouveau")`);
+    await attendre("glissé au bout", async () => { const m = await mesure(); return m.x >= m.fin - 1; });
+    const [x, y] = await js(ui, `(() => { const r = rangee.getBoundingClientRect(); return [r.left + 200, r.top + 15]; })()`);
+    await cdp(ui, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: -120 });
+    await attendre("la molette", async () => { const m = await mesure(); return m.x < m.fin - 60; });
+    await js(ui, `dernier.onglets.slice(${n}).forEach((o) => envoyer("fermer", { id: o.id }))`);
+    await attendre("tout tient", async () => (await js(ui, `dernier.onglets.length === ${n}`)) && !(await mesure()).deborde);
+    await pause(300);
+  },
+  async "les onglets se déplacent à la souris, dans un groupe et dehors, en haut et dans la colonne"() {
+    const ordre = () => js(ui, `dernier.onglets.map((o) => o.titre.slice(-2) + (o.groupe ? "*" : "")).join(" ")`);
+    const li = (p) => `[...document.querySelectorAll("#onglets li[data-id]")].find((l) => l.innerText.includes("Page ${p}"))`;
+    await js(ui, `envoyer("degrouper", { ids: dernier.onglets.map((o) => o.id) })`);
+    await attendre("sans groupe", () => js(ui, `!dernier.groupes.length`));
+    for (const p of ["/x", "/y"]) { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); await taper(site + p); await quand(p, (e) => e.actif === `Page ${p}` && !e.charge); }
+    await pause(400);
+    const debut = (await ordre()).split(" "), [a, b, c] = debut;
+    assert.ok(debut.length >= 4, debut.join());
+    const actif = await js(ui, "dernier.actif");
+    // Le dernier devant le premier : un peu à gauche de lui, pour ne pas dépendre de sa largeur.
+    await glisserDans(ui, li(debut.at(-1)), li(a), () => capture("deplacer"));
+    await attendre("le dernier en premier", async () => (await ordre()) === [debut.at(-1), ...debut.slice(0, -1)].join(" "));
+    assert.equal(await js(ui, "dernier.actif"), actif, "déplacer n'active pas");
+    assert.equal(await js(ui, `document.querySelectorAll("#onglets .pris, #onglets.range, #onglets li[style*=translate]").length`), 0);
+    await glisserDans(ui, li(debut.at(-1)), li(debut.at(-2)));
+    await attendre("revenu au bout", async () => (await ordre()) === debut.join(" "));
+    // Un groupe de deux : y entrer, en sortir, puis le déplacer entier par son étiquette.
+    await js(ui, `envoyer("grouper", { ids: dernier.onglets.slice(0, 2).map((o) => o.id), groupe: null })`);
+    await attendre("un groupe", () => js(ui, `dernier.groupes.length === 1`));
+    await js(ui, `document.activeElement.blur()`);
+    await pause(350);
+    await glisserDans(ui, li(c), li(b));
+    await attendre("entré dans le groupe", async () => (await ordre()).startsWith(`${a}* ${c}* ${b}*`));
+    await pause(300);
+    await glisserDans(ui, li(c), li(debut.at(-1)));
+    await attendre("sorti du groupe", async () => (await ordre()).endsWith(` ${c}`) && (await ordre()).startsWith(`${a}* ${b}* `));
+    await pause(300);
+    await glisserDans(ui, `document.querySelector(".etiquette")`, li(c));
+    await attendre("le groupe déplacé", async () => (await ordre()).includes(`${a}* ${b}*`) && !(await ordre()).startsWith(a));
+    // Échap remet tout en place.
+    const avant = await ordre();
+    await pause(300);
+    await glisserDans(ui, li(a), li(c), () => js(ui, `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`));
+    await pause(300);
+    assert.equal(await ordre(), avant);
+    // La même chose dans la colonne.
+    await disposer();
+    await pause(400);
+    const [x, y] = [avant.split(" ")[0], avant.split(" ").at(-1).replace("*", "")];
+    await glisserDans(ui, li(y), li(x), () => capture("deplacer-colonne"));
+    await attendre("en tête de la colonne", async () => (await ordre()).startsWith(y));
+    await disposer();
   },
 };
 
@@ -1170,6 +1483,32 @@ const scindee = {
     await touche("Enter");
     await part(0.5);
   },
+  async "un onglet de dehors prend la place d'un des deux"() {
+    const texte = (a, b) => js(ui, `T.permuter("Page ${a}", "Page ${b}")`);
+    // Maj+clic depuis la page de gauche jusqu'à celui de dehors : l'autre de la paire est entre les deux.
+    await cliquer(0);
+    await quand("/n", (e) => e.actif === "Page /n");
+    await cliquer(2, { shiftKey: true });
+    // Choisis, les trois se voient pareil, dans la paire comme dehors.
+    await pause(250);
+    const fonds = () => js(ui, `[...document.querySelectorAll("#onglets li[data-id]")].map((l) => { const s = getComputedStyle(l); return s.backgroundColor + s.boxShadow; })`);
+    const surlignes = await fonds();
+    assert.equal(new Set(surlignes).size, 1, surlignes.join(" / "));
+    await capture("paire-choisie");
+    const menu = await menuOnglets(), n = menu.findIndex((c) => c.commande?.action === "permuter");
+    assert.equal(menu[n]?.texte, await texte("/n", "/b"));
+    await choisir(menu, n);
+    await quand("/b à gauche", (e) => e.onglets.join() === "Page /b,Page /icone,Page /n" && e.actif === "Page /b");
+    await moities("/b", "/icone");
+    // Et retour, avec Ctrl.
+    await cliquer(2, { ctrlKey: true });
+    const retour = await menuOnglets(), m = retour.findIndex((c) => c.commande?.action === "permuter");
+    await choisir(retour, m);
+    await quand("comme avant", (e) => e.onglets.join() === "Page /n,Page /icone,Page /b" && e.actif === "Page /n");
+    await moities("/n", "/icone");
+    await cliquer(1);
+    await quand("/icone", (e) => e.actif === "Page /icone");
+  },
   async "une paire se groupe entière, et une page en panne le dit de son côté"() {
     const menu = await js(ui, `choixOnglets([dernier.actif])`);
     assert.equal(menu[0].texte, await js(ui, `T.nouveauGroupe(2)`));
@@ -1198,7 +1537,7 @@ const scindee = {
     await moities("/n", "/icone");
     // Le plein écran d'une page cache l'autre.
     const page = await vue("/icone");
-    await js(page, "document.documentElement.requestFullscreen()");
+    await attendre("le plein écran accordé", () => js(page, "document.documentElement.requestFullscreen().then(() => true)")); // refusé si une autre fenêtre vient de passer devant
     await attendre("tout l'écran", () => js(page, "innerHeight >= screen.height - 1 && innerWidth >= screen.width - 1"));
     await js(page, "document.exitFullscreen()");
     await moities("/n", "/icone");
@@ -1334,6 +1673,22 @@ const choisis = () => js(ui, `${LI}.flatMap((l, i) => l.classList.contains("choi
 const rangs = () => js(ui, `${LI}.map((l) => dernier.onglets.find((o) => o.id === +l.dataset.id).groupe ?? 0)`);
 const menuOnglets = () => js(ui, `choixOnglets(visibles().filter((i) => window.choisis?.has(i) ?? choisis.has(i)))`);
 // Le menu du système bloquerait l'essai : on envoie la commande de la ligne.
+// De vrais mouvements de souris, d'un élément à l'autre.
+async function glisserDans(page, de, vers, pendant) {
+  const milieu = (e) => js(page, `(() => { const r = (${e}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  const [[x, y], [a, b]] = [await milieu(de), await milieu(vers)];
+  const souris = (type, x, y) => cdp(page, "Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  await souris("mousePressed", x, y);
+  for (const k of [0.1, 0.5, 1]) await souris("mouseMoved", x + (a - x) * k, y + (b - y) * k);
+  await pendant?.();
+  await souris("mouseReleased", a, b);
+}
+// Un panneau est dessiné par l'interface dans sa propre fenêtre.
+const ouvrirPanneau = async (id) => { await pause(300); await clic(id); await attendre("le panneau", () => js(ui, `!!ouvert && flottante.document.visibilityState === "visible"`)); };
+const dansPanneau = (code) => js(ui, `((p) => ${code})(ouvert?.e)`);
+const appuyer = (texte) => dansPanneau(`[...p.querySelectorAll("button")].find((b) => b.innerText.trim() === ${JSON.stringify(texte)}).click()`);
+const lignesPanneau = () => dansPanneau(`[...p.querySelectorAll(".rang")].map((b) => (b.getAttribute("aria-current") ? "*" : "") + b.innerText.trim())`);
+const panneauFerme = () => attendre("le panneau fermé", async () => (await js(ui, "!ouvert")) && (await js((await pages()).find((p) => p.url.endsWith("/panneau")), "document.visibilityState")) === "hidden");
 const choisir = (menu, n) => js(ui, `window.ipc.postMessage(${JSON.stringify(JSON.stringify(menu[n].commande))})`);
 const alignes = async () => {
   // Une étiquette qui arrive glisse encore : attendre qu'elle soit posée.
@@ -1344,7 +1699,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

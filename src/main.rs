@@ -55,6 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     boucle.run(move |evenement, _, suite| {
         match evenement {
             Event::UserEvent(e) => navigateur.traiter(e),
+            // Celle des panneaux n'a que son contenu ; l'interface la ferme.
+            Event::WindowEvent { window_id, .. } if !navigateur.est_la_fenetre(window_id) => {}
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => navigateur.demander_a_quitter(),
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {

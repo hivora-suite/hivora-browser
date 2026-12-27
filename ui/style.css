@@ -46,10 +46,12 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; padding: 0; background: none; }
 img { display: block; flex: none; }
 :focus-visible { outline: 2px solid var(--miel); outline-offset: 1px; }
+.souris button:focus-visible { outline: none; }
 .i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* ---- Disposition. Les tailles (60, 88, 41, 232) sont aussi dans src/fenetre.rs. ---- */
+/* ---- Disposition. Les tailles (60, 88, 41, 33, 232) sont aussi dans src/fenetre.rs. ---- */
 body { display: grid; grid-template: "rail ong ong ctl" 41px "rail bou adr out" 47px "rail scene scene scene" minmax(0, 1fr) / var(--rail) auto minmax(0, 1fr) auto; }
+body:not(.cote).avec-repos { grid-template: "rail ong ong ctl" 41px "rail rep rep rep" 33px "rail bou adr out" 47px "rail scene scene scene" minmax(0, 1fr) / var(--rail) auto minmax(0, 1fr) auto; }
 .z-onglets { grid-area: ong; } .ctl { grid-area: ctl; } .z-boutons { grid-area: bou; } .z-adresse { grid-area: adr; }
 .scene { grid-area: scene; } #nom { grid-area: nom; } .z-outils { grid-area: out; } .z-rail { grid-area: rail; }
 #nom, .z-onglets h2 { display: none; }
@@ -60,7 +62,7 @@ body { display: grid; grid-template: "rail ong ong ctl" 41px "rail bou adr out" 
 .z-outils { justify-content: end; gap: 2px; padding: 0 10px; }
 .scene { position: relative; overflow: auto; }
 
-.cote { grid-template: "rail bou nom ctl" 41px "rail adr scene scene" 51px "rail ong scene scene" minmax(0, 1fr) "rail out scene scene" 47px / var(--rail) 232px minmax(0, 1fr) auto; }
+.cote { grid-template: "rail bou nom ctl" 41px "rail adr scene scene" 51px "rail ong scene scene" minmax(0, 1fr) "rail rep scene scene" auto "rail out scene scene" 47px / var(--rail) 232px minmax(0, 1fr) auto; }
 .cote #nom { display: grid; place-items: center; min-width: 0; padding: 0 12px; background: var(--barre); border-bottom: 1px solid var(--trait); color: var(--doux); font-size: 12.5px; }
 .cote .ctl { background: var(--barre); }
 .cote .z-boutons, .cote .z-adresse, .cote .z-outils { background: var(--coque); }
@@ -136,7 +138,7 @@ body { --rail: 60px; } body.sans-rail { --rail: 0px; }
 .dossier { background: color-mix(in oklab, var(--coque), transparent 55%); } .dossier .i { color: var(--e); } .dossier .page { min-height: 44px; } .dossier .page b { grid-area: auto / 2 / span 2; } .dossier .page small { grid-row: span 2; }
 .dossier [aria-expanded="false"] b { color: var(--doux); }
 .favori.range .page { padding-left: 34px; } .favori.range > .fav { margin-left: 34px; }
-.favori.glisse { opacity: 0.45; } .dossier.visee { box-shadow: inset 0 0 0 2px var(--miel); }
+.glisse { opacity: 0.4; } .fantome { position: fixed; left: 0; top: 0; z-index: 90; display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--miel); border-radius: 14px; background: var(--carte); box-shadow: 0 10px 24px -8px var(--ombre); pointer-events: none; } .fantome .fav { width: 24px; height: 24px; } .dossier.visee { box-shadow: inset 0 0 0 2px var(--miel); }
 .autres-choix { flex: none; width: 30px; height: 30px; margin-right: 8px; border-radius: 8px; font-size: 17px; line-height: 1; opacity: 0.55; } .element:hover > .autres-choix, .autres-choix:focus-visible { opacity: 1; } .autres-choix:hover { background: color-mix(in oklch, var(--miel), transparent 80%); }
 .carre .i { color: var(--e); }
 /* Retirer et supprimer : au survol ou au clavier seulement, pour une liste calme. */
@@ -158,8 +160,11 @@ body:not(.agrandie) .petit, .agrandie .grand { display: none; }
 .z-onglets { display: flex; align-items: end; gap: 3px; min-width: 0; padding: 0 8px; }
 #onglets { display: flex; gap: 4px; min-width: 0; margin: 0 0 -1px; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
 #onglets li { position: relative; display: flex; align-items: center; flex: 0 1 auto; width: 210px; min-width: 88px; height: 34px;
-  border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; color: var(--doux); transition: background 0.15s; animation: arriver 0.24s var(--net); }
-@keyframes arriver { from { opacity: 0; transform: translateY(8px); } }
+  border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; color: var(--doux); transition: background 0.15s; animation: grandir 0.22s var(--net); }
+/* Un nouvel onglet grandit sur place : les autres se resserrent sans sauter. Jamais de mouvement vertical ici, la liste défilerait. */
+@keyframes grandir { from { opacity: 0; width: 0; min-width: 0; margin-left: -4px; overflow: clip; } to { overflow: clip; } }
+@keyframes grandir-cote { from { opacity: 0; height: 0; margin-top: -4px; overflow: clip; } to { overflow: clip; } }
+@keyframes paraitre { from { opacity: 0; } }
 #onglets li:hover { background: color-mix(in oklch, var(--barre), transparent 45%); }
 #onglets li:has([aria-current]) { background: var(--barre); border-color: var(--trait); color: var(--texte); box-shadow: inset 0 2px 0 var(--miel); }
 #onglets li:not(:has([aria-current])) + li:not(:has([aria-current]))::before { content: ""; position: absolute; left: -4px; width: 1px; height: 16px; background: var(--trait); }
@@ -178,20 +183,49 @@ li:hover .fermer, [aria-current] + .fermer, .fermer:focus-visible { opacity: 0.8
 .fermer:hover { background: color-mix(in oklch, var(--texte), transparent 86%); }
 .z-onglets > .ic { margin-bottom: 1px; }
 
+/* Trop d'onglets pour la largeur. La réglette tient dans les 7 px au-dessus d'eux. */
+.z-onglets { position: relative; } body:not(.cote) .z-onglets { padding-right: 52px; } /* toujours de quoi prendre la fenêtre */
+.z-onglets:not(.deborde) :is(.fleche, #reglette), .z-onglets:not(.deborde) > .fleche { display: none; }
+.z-onglets > .fleche { width: 26px; } .fleche .i { width: 16px; height: 16px; }
+#reglette { position: absolute; top: 2px; height: 9px; z-index: 10; }
+#reglette::before, #reglette i { content: ""; position: absolute; top: 1px; height: 3px; border-radius: 3px; } #reglette::before { inset-inline: 0; background: color-mix(in oklch, var(--texte), transparent 90%); }
+#reglette i { min-width: 24px; background: color-mix(in oklch, var(--texte), transparent 52%); } #reglette:is(:hover, :active) i { height: 5px; background: var(--miel); } #reglette:is(:hover, :active)::before { height: 5px; }
+/* On déplace des onglets : ils suivent la souris, les autres se poussent. */
+#onglets.range { cursor: grabbing; } #onglets.range li { transition: transform 0.2s var(--net); } #onglets.range li > * { pointer-events: none; }
+#onglets.range li.pris { z-index: 3; transition: none; background: var(--barre); color: var(--texte); box-shadow: 0 6px 18px -6px var(--ombre), inset 0 0 0 1px var(--miel); }
+
+/* La ligne de repos : les onglets oubliés, en petit. Elle n'existe que si elle sert. */
+#repos { grid-area: rep; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px 0 14px; background: color-mix(in oklab, var(--coque), var(--fond) 55%); border-bottom: 1px solid var(--trait); }
+#repos > .i { width: 15px; height: 15px; color: var(--doux); }
+#au-repos { flex: 1; display: flex; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+#au-repos li { flex: 0 1 auto; min-width: 74px; max-width: 180px; height: 25px; border-radius: 13px; color: var(--doux); animation: paraitre 0.3s; }
+#au-repos li[data-c] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c) 55%, transparent); }
+#au-repos li:hover { background: color-mix(in oklch, var(--texte), transparent 91%); color: var(--texte); }
+#au-repos button { display: flex; align-items: center; gap: 6px; width: 100%; height: 100%; padding: 0 10px 0 6px; border-radius: 13px; font-size: 12.5px; text-align: left; } #au-repos button:focus-visible { outline-offset: -2px; }
+#au-repos b { flex: 1; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #au-repos small { flex: none; font-size: 11px; }
+#au-repos .fav { width: 16px; height: 16px; font-size: 10px; } #au-repos .fav img { width: 16px; height: 16px; } #au-repos li:not(:hover) .fav { filter: grayscale(1); opacity: 0.75; }
+/* On y glisse un onglet, ou on en sort un. */
+#repos.visee { display: flex !important; box-shadow: inset 0 0 0 2px var(--miel); } #repos[hidden].visee { position: fixed; z-index: 4; top: 41px; left: var(--rail); right: 0; height: 33px; } .cote #repos[hidden].visee { position: static; }
+#repos[hidden].visee::after { content: attr(data-depot); font-size: 12.5px; color: var(--doux); } #repos[hidden].visee #au-repos { display: none; }
+.z-onglets.visee { box-shadow: inset 0 0 0 2px var(--miel); }
+.cote #repos { align-items: start; max-height: 38vh; padding: 8px 10px; border: 0; border-top: 1px solid var(--trait); border-right: 1px solid var(--trait); } .cote #repos > .i { margin-top: 5px; }
+.cote #au-repos { flex-direction: column; max-height: calc(38vh - 17px); overflow: hidden auto; } .cote #au-repos li { flex: none; max-width: none; }
+
 /* Groupes : une étiquette, et un trait de sa couleur sous ses onglets. */
-#onglets li.tete-groupe { flex: none; width: auto; min-width: 0; margin-left: 3px; padding: 0 5px; box-shadow: inset 0 -3px 0 var(--c); }
+#onglets li.tete-groupe { animation-name: paraitre; flex: none; width: auto; min-width: 0; margin-left: 3px; padding: 0 5px; box-shadow: inset 0 -3px 0 var(--c); }
 #onglets li.tete-groupe:hover { background: none; }
 #onglets li.tete-groupe::before, #onglets li.tete-groupe + li::before, #onglets li[hidden] + li::before { display: none; }
 /* Le trait passe sous l'écart entre deux onglets du groupe. */
 body:not(.cote) #onglets li[data-id][data-c]::after { content: ""; position: absolute; left: -5px; right: -1px; bottom: 0; height: 3px; background: var(--c); pointer-events: none; }
 .etiquette { height: 23px; max-width: 160px; padding: 0 9px; border-radius: 12px; background: var(--c); color: var(--sur); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tete-groupe input { width: 120px; height: 25px; padding: 0 8px; outline: 0; font-size: 12.5px; user-select: text; }
-#onglets li.choisi { background: color-mix(in oklab, var(--e) 38%, var(--barre)); color: var(--texte); }
+/* `[data-id]` : passe devant l'onglet affiché, la vue scindée et le survol. */
+#onglets li[data-id].choisi { background: color-mix(in oklab, var(--e) 38%, var(--barre)); color: var(--texte); box-shadow: inset 0 0 0 2px var(--e); }
 
 .cote .z-onglets { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px; }
 .cote .z-onglets h2 { display: block; margin: 0 4px; font-size: 12px; font-weight: 500; color: var(--doux); pointer-events: none; }
 .cote #onglets { flex-direction: column; gap: 4px; margin: 0; overflow: hidden auto; scrollbar-width: thin; }
-.cote #onglets li { flex: none; width: 100%; border: 1px solid transparent; border-radius: 9px; }
+.cote #onglets li { animation-name: grandir-cote; flex: none; width: 100%; border: 1px solid transparent; border-radius: 9px; }
 .cote #onglets li:has([aria-current]) { border-color: var(--trait); box-shadow: inset 2px 0 0 var(--miel); }
 .cote #onglets li::before { display: none; }
 .cote #onglets li.tete-groupe { width: 100%; height: 30px; margin: 4px 0 0; padding: 0; box-shadow: none; }
@@ -245,7 +279,7 @@ input::placeholder { color: var(--doux); opacity: 1; }
 #autre-fond { transition: background 0.15s, opacity 0.15s, transform 0.32s var(--ressort), translate 0.26s var(--sortie); }
 .avec-volet #centre { width: min(720px, 100% - 388px); translate: -170px; } .cote.avec-volet #centre { translate: 170px; }
 .avec-volet:not(.cote) :is(#coin, #autre-fond) { translate: -340px; } .cote.avec-volet #bilan { translate: 340px; }
-.cote #volet { top: 41px; left: calc(var(--rail) + 232px); right: auto; border-left: 0; border-right: 1px solid var(--trait); animation-name: glisser-cote; }
+body:not(.cote).avec-repos #volet { top: 121px; } .cote #volet { top: 41px; left: calc(var(--rail) + 232px); right: auto; border-left: 0; border-right: 1px solid var(--trait); animation-name: glisser-cote; }
 /* Il sort de derrière la colonne : ce qui serait dessus est coupé. */
 @keyframes glisser-cote { from { transform: translateX(-100%); clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
 .cote #volet.sort { animation-name: ranger-cote; }
@@ -421,6 +455,49 @@ h1 b { font-weight: 600; }
 .detail footer { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 9px; border-top: 1px solid #ffffff38; font-size: 12.5px; } .detail footer button { text-decoration: underline; text-underline-offset: 3px; }
 .ciel :focus-visible, .ciel:focus-visible { outline-color: #fff; }
 @media (max-width: 720px) { .bulle.detail { grid-template-columns: minmax(0, 1fr); } .semaine { margin-top: 12px; } }
+
+/* ---- Les panneaux : étoile, espace, clic droit. Dans leur propre fenêtre, transparente autour (`panneaux.js`). ---- */
+body.flottant { display: block; background: none; } html:has(> .flottant) { background: none; }
+.panneau, .panneau * { scrollbar-width: thin; scrollbar-color: var(--trait) transparent; }
+.panneau { position: absolute; width: 330px; overflow: hidden auto; padding: 8px; border: 1px solid var(--trait); border-radius: 18px; background: var(--carte); box-shadow: 0 18px 34px -14px oklch(0 0 0 / 0.5), 0 3px 10px var(--ombre); transform-origin: var(--ou, 50%) 0; animation: deplier 0.24s var(--net); }
+.panneau:focus { outline: 0; }
+.panneau.liste { width: 268px; padding: 6px; border-radius: 15px; }
+.panneau {
+  h3 { margin: 10px 10px 6px; font-size: 12.5px; font-weight: 500; color: var(--doux); }
+  .rang { position: relative; display: flex; align-items: center; gap: 11px; width: 100%; min-height: 38px; padding: 0 11px; border-radius: 11px; text-align: left; overflow: hidden; }
+  .rang > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rang .i { color: var(--doux); } .rang small { color: var(--doux); font-size: 12px; }
+  .rang:hover, .rang:focus-visible { background: color-mix(in oklch, var(--texte), transparent 92%); } .rang:active { transform: scale(0.98); }
+  .rang.ici { background: color-mix(in oklch, var(--miel), transparent 82%); font-weight: 500; } .rang.ici .i { color: var(--texte); }
+  .rang .coche { width: 17px; height: 17px; stroke-width: 2.4; } .rang.danger, .rang.danger .i { color: var(--danger); } .rang.danger:hover { background: color-mix(in oklch, var(--danger), transparent 88%); }
+  .vignette.pile.seul { grid-template-columns: auto; } .rang:focus-visible { outline-offset: -2px; }
+  .case.visee .vignette { box-shadow: 0 0 0 2.5px var(--miel); transform: scale(1.12); } .tete.visee { border-radius: 11px; box-shadow: inset 0 0 0 2px var(--miel); }
+  .crayon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; color: var(--doux); } .crayon:hover { background: color-mix(in oklch, var(--texte), transparent 92%); color: var(--texte); }
+  .teinte { flex: none; width: 14px; height: 14px; margin: 0 2px; border-radius: 5px; background: var(--c); }
+  .trait { height: 1px; margin: 6px 10px; background: var(--trait); }
+  /* L'étoile. */
+  .carte-page { display: flex; align-items: center; gap: 12px; padding: 8px 8px 10px; } .carte-page .vignette { width: 44px; height: 44px; border-radius: 13px; }
+  .carte-page div { flex: 1; min-width: 0; } .carte-page input { width: 100%; height: 30px; margin: 0 0 1px -8px; padding: 0 8px; border: 1px solid transparent; border-radius: 9px; background: none; font-size: 15.5px; font-weight: 600; user-select: text; text-overflow: ellipsis; }
+  .carte-page input:hover { background: var(--champ); } .carte-page input:focus { outline: 0; border-color: var(--miel); background: var(--champ); } .carte-page small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--doux); }
+  .vignette { display: grid; place-items: center; flex: none; border-radius: 15px; background: color-mix(in oklab, var(--texte) 7%, var(--carte)); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--texte), transparent 92%); }
+  .vignette > :is(img, .fav) { width: 22px; height: 22px; font-size: 13px; }
+  .annonce { display: flex; align-items: center; gap: 8px; margin: -8px -8px 4px; padding: 10px 18px; background: color-mix(in oklch, var(--miel), transparent 84%); font-size: 13px; font-weight: 500; } .annonce .i { width: 16px; height: 16px; fill: var(--miel); stroke: var(--miel); animation: briller 0.6s var(--ressort); }
+  .rangs { max-height: 194px; overflow: hidden auto; } .rang input { flex: 1; min-width: 0; height: 28px; padding: 0; border: 0; outline: 0; background: none; user-select: text; } .rang.tape { box-shadow: inset 0 0 0 1.5px var(--miel); }
+  .inter { position: relative; flex: none; width: 38px; height: 22px; border-radius: 11px; background: color-mix(in oklab, var(--texte) 28%, var(--carte)); transition: background 0.2s; } .inter::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: transform 0.25s var(--ressort); }
+  [aria-checked="true"] > .inter { background: var(--c-vert); } [aria-checked="true"] > .inter::after { transform: translateX(16px); }
+  .pied { display: flex; gap: 4px; } .pied .rang { width: auto; flex: 1 1 auto; justify-content: center; font-size: 13px; } .pied .rang > span { flex: none; }
+  /* L'espace et les favoris. */
+  .les-espaces { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 2px; }
+  .un-espace { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px; border-radius: 13px; background: color-mix(in oklab, var(--c) 9%, var(--carte)); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--c), transparent 76%); text-align: left; } .un-espace i { flex: none; width: 13px; height: 13px; border-radius: 5px; background: var(--c); }
+  .un-espace span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .un-espace:hover { background: color-mix(in oklab, var(--c) 18%, var(--carte)); } .un-espace.ici { box-shadow: inset 0 0 0 2px var(--c); font-weight: 600; } .un-espace .coche { width: 16px; height: 16px; stroke-width: 2.6; color: var(--c); }
+  .cases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 2px; max-height: 270px; overflow: hidden auto; } .case { display: grid; justify-items: center; gap: 6px; padding: 8px 4px 7px; border-radius: 13px; } .case:hover, .case:focus-visible { background: color-mix(in oklch, var(--texte), transparent 93%); }
+  .case .vignette:not(.pile) > .fav, .case .vignette:not(.pile) img { width: 26px; height: 26px; } .case .vignette { width: 48px; height: 48px; transition: transform 0.28s var(--ressort); } .case:hover .vignette { transform: translateY(-2px) scale(1.05); } .case:active .vignette { transform: scale(0.93); } .case > span:last-child { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 12px; }
+  .vignette.pile { grid-template-columns: 15px 15px; gap: 4px; align-content: center; justify-content: center; background: color-mix(in oklab, var(--miel) 20%, var(--carte)); } .pile > :is(img, .fav) { width: 15px; height: 15px; font-size: 9px; border-radius: 4px; }
+  .tete { display: flex; align-items: center; gap: 6px; padding: 2px 2px 6px; font-weight: 600; } .tete button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; } .tete button:hover { background: color-mix(in oklch, var(--texte), transparent 92%); }
+  .vide-ici { margin: 6px 12px 14px; font-size: 13px; line-height: 1.45; color: var(--doux); }
+  .glisse-g { animation: glisse-g 0.24s var(--net); }
+}
+@keyframes briller { from { transform: scale(0) rotate(-80deg); } }
+@keyframes glisse-g { from { opacity: 0; transform: translateX(18px); } }
 
 /* ---- La bienvenue : toute la fenêtre, sous ses seuls boutons. ---- */
 #bienvenue { position: fixed; inset: 0; z-index: 5; display: grid; overflow: hidden auto; background: var(--fond); }

@@ -44,7 +44,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 4. [x] Espaces séparés : connexions, onglets, favoris et historique propres à chacun ; couleur et raccourcis au choix ; ajouter, renommer, supprimer. Pas encore : déplacer un onglet d'un espace à l'autre, ordre des raccourcis à la souris
 5. [x] Onglets en veille (6 vrais sites cachés : 873 Mo, 505 Mo allégés, 476 Mo figés, environ 200 Mo avec 5 fermés)
 6. [x] Historique, téléchargements et menu, dans un volet
-7. [x] Groupes d'onglets : Maj+clic ou Ctrl+clic pour en choisir plusieurs, clic droit pour grouper ; nom, couleur, repli. Pas encore : glisser à la souris
+7. [x] Groupes d'onglets : Maj+clic ou Ctrl+clic pour en choisir plusieurs, clic droit pour grouper ; nom, couleur, repli. Onglets et groupes se déplacent à la souris ou au clavier. Ligne de repos pour les onglets oubliés
 8. [x] Onglets et groupes retrouvés au démarrage, dans chaque espace ; un site se recharge quand on y va. Pas encore : place dans la page et pages précédentes
 9. [x] Réglages dans un volet : thème, teinte du sombre, place des onglets, démarrage, moteur de recherche ; bouton du thème sur l'accueil
 10. [x] Profil (nom, couleur, photo) demandé au premier lancement sur toute la fenêtre ; accueil avec bonjour, recherche et quatre fonds animés
