@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::espaces::Couleur;
 use crate::onglets::Id;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -30,6 +31,47 @@ pub enum Commande {
     RenommerFavori {
         adresse: String,
         titre: String,
+    },
+    /// Une adresse tapée dans les raccourcis.
+    AjouterFavori {
+        texte: String,
+    },
+    /// Dans les raccourcis, ou seulement dans les favoris.
+    MontrerFavori {
+        adresse: String,
+        montre: bool,
+    },
+    /// Sans groupe : un nouveau.
+    Grouper {
+        ids: Vec<Id>,
+        groupe: Option<u32>,
+    },
+    Degrouper {
+        ids: Vec<Id>,
+    },
+    PlierGroupe {
+        id: u32,
+    },
+    /// Ouvre le champ de son nom.
+    NommerGroupe {
+        id: u32,
+    },
+    RenommerGroupe {
+        id: u32,
+        nom: String,
+    },
+    ColorerGroupe {
+        id: u32,
+        couleur: Couleur,
+    },
+    FermerGroupe {
+        id: u32,
+    },
+    /// Un menu du système, qui passe par-dessus le site ; la commande choisie est exécutée.
+    Menu {
+        x: f64,
+        y: f64,
+        choix: Vec<Choix>,
     },
     OuvrirACote {
         adresse: String,
@@ -60,6 +102,23 @@ pub enum Commande {
         id: Option<u64>,
     },
     Imprimer,
+    ChangerEspace {
+        id: String,
+    },
+    CreerEspace {
+        nom: String,
+    },
+    RenommerEspace {
+        id: String,
+        nom: String,
+    },
+    ColorerEspace {
+        id: String,
+        couleur: Couleur,
+    },
+    SupprimerEspace {
+        id: String,
+    },
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
     /// Onglets sur le côté, ou en haut.
@@ -80,6 +139,19 @@ pub enum Volet {
     Menu,
     Historique,
     Telechargements,
+    Espaces,
+    Raccourcis,
+    Favoris,
+}
+
+/// Une ligne de menu ; sans commande, un trait.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Choix {
+    #[serde(default)]
+    pub texte: String,
+    #[serde(default)]
+    pub coche: bool,
+    pub commande: Option<Box<Commande>>,
 }
 
 /// `source` : la page qui envoie le message, d'après le moteur.

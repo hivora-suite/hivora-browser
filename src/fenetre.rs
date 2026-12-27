@@ -20,6 +20,7 @@ use crate::adresse;
 use crate::bilan::Bilan;
 use crate::blocage::{self, Bloqueur, Page};
 use crate::commandes::{self, Commande, Raccourci, Volet};
+use crate::espaces::{Espaces, PERSONNEL};
 use crate::favoris::{Favori, Favoris};
 use crate::historique::{Historique, Visite};
 use crate::listes;
@@ -32,7 +33,9 @@ use crate::veille::{Delais, Geste, Veille};
 /// Place prise par l'interface autour du site. Les mêmes valeurs sont dans `ui/style.css`.
 const HAUT: f64 = 88.0;
 const BANDE: f64 = 41.0;
-const COLONNE: f64 = 256.0;
+/// La barre de l'espace, à gauche dans les deux dispositions.
+const RAIL: f64 = 60.0;
+const COLONNE: f64 = 232.0;
 const VOLET: f64 = 340.0;
 /// Moins large que ça, le site laisse toute la place au volet.
 const SITE_MIN: f64 = 240.0;
@@ -53,7 +56,7 @@ pub struct Navigateur {
     bloqueur: Rc<Bloqueur>,
     pages: HashMap<Id, Rc<Page>>,
     bilan: Bilan,
-    historique: Historique,
+    espaces: Espaces,
     telechargements: Telechargements,
     operations: Rc<plateforme::Operations>,
     /// Onglets fermés dont un téléchargement continue : fermer la vue le couperait.
@@ -108,7 +111,13 @@ impl Navigateur {
         let vers = canal.clone();
         listes::suivre(!pret, move |m| _ = vers.send_event(Evenement::Filtres(m)));
 
-        let mut onglets = Onglets::default();
+        let espaces = Espaces::lire(plateforme::dossier_donnees());
+        for e in espaces.liste() {
+            if let Err(e) = Historique::ouvrir(espaces.dossier(&e.id), maintenant()) {
+                eprintln!("historique : {e}");
+            }
+        }
+        let mut onglets = Onglets::dans(espaces.actif());
         onglets.ouvrir(true);
         let navigateur = Self {
             vues: HashMap::new(),
@@ -118,13 +127,13 @@ impl Navigateur {
             onglets,
             canal,
             reglages,
-            favoris: Favoris::lire(&plateforme::dossier_donnees()),
+            favoris: Favoris::lire(&espaces.dossier(espaces.actif())),
             bloqueur,
             pages: HashMap::new(),
             bilan: Bilan::lire(plateforme::dossier_donnees()),
-            historique: Historique::ouvrir(plateforme::dossier_donnees(), maintenant())?,
+            espaces,
             telechargements: Telechargements::nouveau(plateforme::dossier_donnees()),
-            operations: Rc::new(plateforme::Operations::depuis(maintenant() * 1000)),
+            operations: Rc::new(plateforme::Operations::depuis(millisecondes())),
             en_sursis: HashMap::new(),
             veilles: HashMap::new(),
             delais: plateforme::delais_de_veille(),
@@ -141,7 +150,7 @@ impl Navigateur {
 
     /// Le dernier onglet est fermé, ou la croix a été cliquée.
     pub fn est_fini(&self) -> bool {
-        self.quitter || self.onglets.liste().is_empty()
+        self.quitter || self.onglets.est_vide()
     }
 
     /// Quitter coupe les téléchargements : la première demande les montre, la seconde quitte.
@@ -198,6 +207,61 @@ impl Navigateur {
         ))));
     }
 
+    /// Celui de l'espace affiché.
+    fn historique(&self) -> Historique {
+        Historique::dans(self.espaces.dossier(self.espaces.actif()))
+    }
+
+    /// Les onglets de l'espace quitté restent ouverts, et s'endorment comme les autres.
+    fn changer_d_espace(&mut self, id: &str) {
+        if !self.espaces.existe(id) || self.espaces.actif() == id {
+            return;
+        }
+        signaler_echec(self.espaces.activer(id));
+        self.onglets.changer_d_espace(id);
+        if self.onglets.liste().is_empty() {
+            self.onglets.ouvrir(true);
+        }
+        self.favoris = Favoris::lire(&self.espaces.dossier(id));
+        self.montrer_favoris();
+        self.changer_d_onglet();
+    }
+
+    /// Avec ses onglets, ses connexions, ses favoris et son historique.
+    fn supprimer_espace(&mut self, id: &str) {
+        if id == PERSONNEL || !self.espaces.existe(id) {
+            return;
+        }
+        if self.espaces.actif() == id {
+            self.changer_d_espace(PERSONNEL);
+        }
+        let onglets: Vec<Id> = self.onglets.de_l_espace(id).iter().map(|o| o.id).collect();
+        let mut vues: Vec<WebView> = Vec::new();
+        for onglet in onglets {
+            self.onglets.fermer(onglet);
+            vues.extend(self.vues.remove(&onglet));
+            self.pages.remove(&onglet);
+            self.veilles.remove(&onglet);
+            self.a_defiler.remove(&onglet);
+        }
+        // Seule une vue du profil peut l'effacer.
+        if vues.is_empty() {
+            let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
+            match plateforme::dans_le_profil(vue, id)
+                .with_visible(false)
+                .with_focused(false)
+                .build_as_child(&self.fenetre)
+            {
+                Ok(vue) => vues.push(vue),
+                Err(e) => eprintln!("espaces : {e}"),
+            }
+        }
+        if let Some(vue) = vues.first() {
+            signaler_echec(plateforme::supprimer_profil(vue));
+        }
+        signaler_echec(self.espaces.supprimer(id));
+    }
+
     /// Une page compte une fois chargée, ou quand elle change d'adresse et de titre sans se recharger.
     fn noter_visite(&mut self, id: Id) {
         let Some(o) = self.onglets.trouver(id) else {
@@ -208,7 +272,8 @@ impl Navigateur {
             return;
         }
         o.notee = page.into();
-        signaler_echec(self.historique.ajouter(&Visite {
+        let historique = Historique::dans(self.espaces.dossier(&o.espace));
+        signaler_echec(historique.ajouter(&Visite {
             quand: maintenant(),
             adresse: page.into(),
             titre: if o.titre.is_empty() { page } else { &o.titre }.into(),
@@ -355,8 +420,8 @@ impl Navigateur {
                     eprintln!("échec : filtres refusés");
                 }
             }
-            Evenement::Lien(url) => {
-                let id = self.onglets.ouvrir(false);
+            Evenement::Lien(origine, url) => {
+                let id = self.onglets.ouvrir_depuis(origine);
                 self.aller(id, url);
             }
         }
@@ -380,9 +445,15 @@ impl Navigateur {
                 self.onglets.fermer(id);
                 self.lacher_vue(id);
                 // Le dernier onglet quitte, mais pas en coupant un téléchargement sans le dire.
-                if self.onglets.liste().is_empty() && self.telechargements.nombre_en_cours() > 0 {
+                // Il ne ferme pas non plus les onglets des autres espaces.
+                let dernier = self.onglets.est_vide();
+                if self.onglets.liste().is_empty()
+                    && (!dernier || self.telechargements.nombre_en_cours() > 0)
+                {
                     self.onglets.ouvrir(true);
-                    self.demander_a_quitter();
+                    if dernier {
+                        self.demander_a_quitter();
+                    }
                 }
                 self.pages.remove(&id);
                 self.veilles.remove(&id);
@@ -419,6 +490,7 @@ impl Navigateur {
                     adresse: o.adresse.clone(),
                     titre: titre.clone(),
                     icone: o.icone.clone(),
+                    montre: true,
                 }));
                 self.montrer_favoris();
             }
@@ -440,7 +512,7 @@ impl Navigateur {
                 self.ouvrir_volet(Some(nom).filter(|v| self.volet != Some(*v)))
             }
             Commande::FermerVolet => self.ouvrir_volet(None),
-            Commande::ChercherHistorique { texte } => match self.historique.chercher(&texte) {
+            Commande::ChercherHistorique { texte } => match self.historique().chercher(&texte) {
                 Ok(liste) => noter(Some(
                     self.interface
                         .evaluate_script(&format!("afficherHistorique({})", json!(liste))),
@@ -448,12 +520,18 @@ impl Navigateur {
                 Err(e) => eprintln!("historique : {e}"),
             },
             Commande::RetirerVisite { adresse } => {
-                signaler_echec(self.historique.retirer(&adresse));
+                signaler_echec(self.historique().retirer(&adresse));
                 noter(Some(self.interface.evaluate_script("chercherVisites()")));
             }
             Commande::EffacerHistorique => {
-                signaler_echec(self.historique.effacer());
-                signaler_echec(plateforme::effacer_historique(&self.interface));
+                signaler_echec(self.historique().effacer());
+                // Le moteur garde le sien par profil : il faut une vue de cet espace.
+                let ici = self.onglets.liste();
+                let vue = ici.iter().find_map(|o| self.vues.get(&o.id));
+                let personnel = self.espaces.actif() == PERSONNEL;
+                if let Some(vue) = vue.or(personnel.then_some(&self.interface)) {
+                    signaler_echec(plateforme::effacer_historique(vue));
+                }
                 noter(Some(self.interface.evaluate_script("chercherVisites()")));
             }
             Commande::OuvrirFichier { id } => {
@@ -471,6 +549,63 @@ impl Navigateur {
                 signaler_echec(self.telechargements.oublier(id));
                 self.montrer_telechargements();
             }
+            Commande::ChangerEspace { id } => self.changer_d_espace(&id),
+            Commande::CreerEspace { nom } => match self.espaces.creer(&nom, millisecondes()) {
+                Ok(Some(id)) => {
+                    self.changer_d_espace(&id);
+                    self.ouvrir_volet(Some(Volet::Espaces));
+                    self.actualiser(); // le volet doit montrer le nouvel espace
+                    noter(Some(self.interface.evaluate_script("nommerEspace()")));
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("espaces : {e}"),
+            },
+            Commande::RenommerEspace { id, nom } => {
+                signaler_echec(self.espaces.renommer(&id, &nom))
+            }
+            Commande::ColorerEspace { id, couleur } => {
+                signaler_echec(self.espaces.colorer(&id, couleur))
+            }
+            Commande::AjouterFavori { texte } => {
+                signaler_echec(self.favoris.ajouter(&texte));
+                self.montrer_favoris();
+            }
+            Commande::MontrerFavori { adresse, montre } => {
+                signaler_echec(self.favoris.montrer(&adresse, montre));
+                self.montrer_favoris();
+            }
+            Commande::Grouper { ids, groupe } => {
+                let id = self.onglets.grouper(&ids, groupe);
+                if let (Some(id), None) = (id, groupe) {
+                    self.actualiser(); // son étiquette doit exister
+                    self.commander(Commande::NommerGroupe { id });
+                }
+            }
+            Commande::Degrouper { ids } => self.onglets.degrouper(&ids),
+            Commande::NommerGroupe { id } => {
+                noter(Some(self.interface.focus()));
+                let script = format!("nommerGroupe({id})");
+                noter(Some(self.interface.evaluate_script(&script)));
+            }
+            Commande::PlierGroupe { id } => self.onglets.changer_groupe(id, |g| g.plie = !g.plie),
+            Commande::RenommerGroupe { id, nom } => {
+                self.onglets.changer_groupe(id, |g| g.nom = nom)
+            }
+            Commande::ColorerGroupe { id, couleur } => {
+                self.onglets.changer_groupe(id, |g| g.couleur = couleur)
+            }
+            Commande::FermerGroupe { id } => {
+                for id in self.onglets.du_groupe(id) {
+                    self.commander(Commande::Fermer { id });
+                }
+            }
+            Commande::Menu { x, y, choix } => {
+                let rang = plateforme::menu(&self.fenetre, x, y, &choix);
+                if let Some(c) = rang.and_then(|i| choix.into_iter().nth(i)?.commande) {
+                    self.commander(*c);
+                }
+            }
+            Commande::SupprimerEspace { id } => self.supprimer_espace(&id),
             Commande::Imprimer => noter(vue.map(WebView::print)),
             Commande::BasculerBlocage => {
                 let Some(o) = self.onglets.actif().filter(|o| o.montre_le_site()) else {
@@ -569,6 +704,8 @@ impl Navigateur {
                         {
                             *o = Onglet {
                                 id,
+                                espace: std::mem::take(&mut o.espace),
+                                groupe: o.groupe,
                                 ..Onglet::default()
                             };
                             self.lacher_vue(id);
@@ -583,7 +720,9 @@ impl Navigateur {
                     format!("data:image/png;base64,{}", BASE64.encode(png))
                 };
                 o.icone = image.clone();
-                match self.favoris.rafraichir_icone(&o.adresse, &image) {
+                let ici = o.espace == self.espaces.actif();
+                let icone = if ici { image.as_str() } else { "" };
+                match self.favoris.rafraichir_icone(&o.adresse, icone) {
                     Ok(true) => self.montrer_favoris(),
                     Ok(false) => {}
                     Err(e) => eprintln!("favoris : {e}"),
@@ -648,7 +787,9 @@ impl Navigateur {
             self.canal.clone(),
             self.canal.clone(),
         );
-        let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte))
+        let espace = self.onglets.trouver(id).map(|o| o.espace.clone());
+        let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
+        let vue = plateforme::dans_le_profil(vue, espace.as_deref().unwrap_or(PERSONNEL))
             .with_visible(false)
             .with_focused(false)
             .with_devtools(true)
@@ -662,7 +803,7 @@ impl Navigateur {
                     return NewWindowResponse::Allow;
                 }
                 if adresse::est_web(&url) {
-                    let _ = lien.send_event(Evenement::Lien(url));
+                    let _ = lien.send_event(Evenement::Lien(id, url));
                 }
                 NewWindowResponse::Deny
             })
@@ -709,6 +850,9 @@ impl Navigateur {
             "onglets": self.onglets.liste(),
             "actif": actif.id,
             "cote": self.reglages.cote,
+            "groupes": self.onglets.groupes(),
+            "espaces": self.espaces.liste(),
+            "espace": self.espaces.actif(),
             "volet": self.volet,
             "enCours": self.telechargements.nombre_en_cours(),
             "prevenue": self.prevenue,
@@ -737,7 +881,7 @@ impl Navigateur {
             .inner_size()
             .to_logical(self.fenetre.scale_factor());
         let colonne = if self.reglages.cote { COLONNE } else { 0.0 };
-        fenetre.width - colonne - VOLET
+        fenetre.width - RAIL - colonne - VOLET
     }
 
     /// Place l'interface et montre la vue de l'onglet actif par-dessus.
@@ -765,8 +909,8 @@ impl Navigateur {
         };
         let (x, y) = match (self.plein_ecran, self.reglages.cote) {
             (true, _) => (0.0, 0.0),
-            (false, true) => (COLONNE, BANDE),
-            (false, false) => (0.0, HAUT),
+            (false, true) => (RAIL + COLONNE, BANDE),
+            (false, false) => (RAIL, HAUT),
         };
         noter(Some(self.interface.set_bounds(zone(0.0, 0.0))));
         if let Some(vue) = site {
@@ -819,7 +963,7 @@ impl Navigateur {
     }
 
     fn id_actif(&self) -> Id {
-        self.onglets.actif().map_or(0, |o| o.id)
+        self.onglets.id_actif()
     }
 }
 
@@ -828,6 +972,12 @@ fn maintenant() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+fn millisecondes() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Une action refusée par le moteur ou le système ne doit pas fermer le navigateur.

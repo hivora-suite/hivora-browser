@@ -28,9 +28,13 @@ pub struct Historique {
 }
 
 impl Historique {
+    pub fn dans(dossier: PathBuf) -> Self {
+        Self { dossier }
+    }
+
     /// Oublie au passage les visites trop vieilles.
     pub fn ouvrir(dossier: PathBuf, maintenant: u64) -> io::Result<Self> {
-        let historique = Self { dossier };
+        let historique = Self::dans(dossier);
         let toutes = historique.lire()?;
         let limite = maintenant.saturating_sub(JOURS_GARDES * 24 * 3600);
         let en_trop = toutes.len().saturating_sub(VISITES_GARDEES);

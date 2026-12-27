@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::adresse::est_web;
+use crate::adresse::{comme_adresse, est_web};
 use crate::fichiers;
 
 const FICHIER: &str = "favoris.json";
@@ -22,6 +22,13 @@ pub struct Favori {
     /// Image `data:`, vide si le site n'en a pas.
     #[serde(default)]
     pub icone: String,
+    /// Dans les raccourcis de l'espace.
+    #[serde(default = "oui")]
+    pub montre: bool,
+}
+
+fn oui() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,6 +72,34 @@ impl Favoris {
 
     pub fn retirer(&mut self, adresse: &str) -> io::Result<()> {
         self.changer(|liste| liste.retain(|f| f.adresse != adresse))
+    }
+
+    /// Une adresse tapée. Rien ne change si elle y est déjà ou si ce n'est pas celle d'un site.
+    pub fn ajouter(&mut self, texte: &str) -> io::Result<()> {
+        let Some(adresse) = comme_adresse(texte.trim()) else {
+            return Ok(());
+        };
+        if self.liste.iter().any(|f| f.adresse == adresse) {
+            return self.montrer(&adresse, true);
+        }
+        let hote = url::Url::parse(&adresse)
+            .ok()
+            .and_then(|u| u.host_str().map(String::from))
+            .unwrap_or_default();
+        self.basculer(Favori {
+            adresse,
+            titre: hote.trim_start_matches("www.").into(),
+            icone: String::new(),
+            montre: true,
+        })
+    }
+
+    pub fn montrer(&mut self, adresse: &str, montre: bool) -> io::Result<()> {
+        self.changer(|liste| {
+            if let Some(f) = liste.iter_mut().find(|f| f.adresse == adresse) {
+                f.montre = montre;
+            }
+        })
     }
 
     /// Un nom vide laisse l'ancien.
@@ -156,6 +191,7 @@ mod tests {
             adresse: adresse.into(),
             titre: "Titre".into(),
             icone: String::new(),
+            montre: true,
         }
     }
 
@@ -214,5 +250,26 @@ mod tests {
         assert!(f.basculer(favori("https://b.fr/")).is_err());
         assert!(f.liste().is_empty(), "l'étoile ne ment pas");
         assert_eq!(fs::read_to_string(d.0.join(FICHIER)).unwrap(), futur);
+    }
+
+    #[test]
+    fn ajouter_une_adresse_et_choisir_ce_qui_se_voit() {
+        let d = Dossier::nouveau("raccourcis");
+        // Un fichier d'avant les raccourcis : tout se voit.
+        let ancien = r#"{"version":1,"favoris":[{"adresse":"https://a.fr/","titre":"A"}]}"#;
+        fs::write(d.0.join(FICHIER), ancien).unwrap();
+        let mut f = Favoris::lire(&d.0);
+        assert!(f.liste()[0].montre);
+        f.ajouter(" www.exemple.fr ").unwrap();
+        f.ajouter("des mots").unwrap();
+        f.montrer("https://a.fr/", false).unwrap();
+        f.montrer("https://www.exemple.fr/", false).unwrap();
+        f.ajouter("www.exemple.fr").unwrap();
+        let vu: Vec<_> = Favoris::lire(&d.0)
+            .liste()
+            .iter()
+            .map(|f| (f.titre.clone(), f.montre))
+            .collect();
+        assert_eq!(vu, [("A".into(), false), ("exemple.fr".into(), true)]);
     }
 }

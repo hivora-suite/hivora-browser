@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Maquette : espaces, raccourcis et groupes</title>
+<style>
+@font-face { font-family: Outfit; src: url(../../ui/polices/outfit-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
+/* Jetons de ui/style.css ; couleurs d'espace : --nav-* de hivora-hub/app/globals.css. */
+:root {
+  --coque0: oklch(0.925 0.006 85); --barre: oklch(0.978 0.004 85); --fond0: oklch(0.95 0.005 85); --champ: oklch(0.965 0.004 85);
+  --texte: oklch(0.2 0.012 60); --doux0: oklch(0.47 0.012 70); --trait0: oklch(0.81 0.009 85); --miel: oklch(0.72 0.15 70); --sur-miel: oklch(0.2 0.03 60);
+  --c-miel: oklch(0.52 0.13 65); --c-bleu: oklch(0.5 0.11 210); --c-violet: oklch(0.5 0.13 300); --c-rouge: oklch(0.52 0.2 25); --c-vert: oklch(0.52 0.12 160);
+  --sur: #fff; --dose: 20%; --net: cubic-bezier(0.22, 1, 0.36, 1); --ressort: cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+.sombre {
+  --coque0: oklch(0.19 0.012 270); --barre: oklch(0.245 0.012 275); --fond0: oklch(0.215 0.012 272); --champ: oklch(0.215 0.012 272);
+  --texte: oklch(0.955 0.008 85); --doux0: oklch(0.74 0.014 80); --trait0: oklch(0.4 0.015 275); --miel: oklch(0.8 0.16 76); --sur-miel: oklch(0.2 0.04 60);
+  --c-miel: oklch(0.78 0.14 75); --c-bleu: oklch(0.76 0.11 210); --c-violet: oklch(0.76 0.12 300); --c-rouge: oklch(0.74 0.17 25); --c-vert: oklch(0.76 0.12 160);
+  --sur: oklch(0.18 0.02 60); --dose: 17%;
+}
+body { --coque: color-mix(in oklab, var(--e) var(--dose), var(--coque0)); --trait: color-mix(in oklab, var(--e) 25%, var(--trait0)); --fond: color-mix(in oklab, var(--e) 4%, var(--fond0)); --doux: color-mix(in oklab, var(--texte) 25%, var(--doux0)); }
+* { box-sizing: border-box; } [hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; background: var(--fond); color: var(--texte); font: 14px Outfit, system-ui, sans-serif; user-select: none; }
+button, input { font: inherit; color: inherit; } button { border: 0; padding: 0; background: none; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--miel); outline-offset: 1px; }
+.b { transition: transform 0.25s var(--ressort), background 0.2s; } .b:active { transform: scale(0.92); }
+.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+#essai { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 12px; background: var(--texte); color: var(--barre); font-size: 13px; }
+#essai button { padding: 3px 10px; border: 1px solid currentColor; border-radius: 7px; } #essai span { margin-right: auto; }
+
+#fenetre { flex: 1; min-height: 0; display: grid; grid-template: "rail ong" 41px "rail nav" 47px "rail page" minmax(0, 1fr) / 60px minmax(0, 1fr); }
+.cote #fenetre { grid-template: "rail nav" 47px "rail ong" minmax(0, 1fr) / 60px 232px; grid-template-areas: "rail nav nav" "rail ong page"; grid-template-columns: 60px 232px minmax(0, 1fr); }
+
+/* Le rail : l'espace où l'on est, ses raccourcis, puis les autres espaces. */
+#rail { grid-area: rail; display: flex; flex-direction: column; align-items: center; min-height: 0; background: var(--coque); border-right: 1px solid var(--trait); }
+#ici { flex: none; width: 100%; height: 88px; display: grid; place-content: center; justify-items: center; gap: 5px; background: var(--e); color: var(--sur); }
+.cote #ici { height: 88px; }
+#ici b { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in oklab, var(--sur) 18%, transparent); font-size: 18px; }
+#ici small { max-width: 56px; font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#racc { flex: 0 1 auto; min-height: 0; width: 100%; margin: 0; padding: 9px 0 4px; list-style: none; display: grid; justify-items: center; gap: 5px; overflow: hidden auto; scrollbar-width: none; }
+.carre { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 11px; background: var(--barre); border: 1px solid var(--trait); font-weight: 600; }
+.carre:hover { border-color: var(--e); }
+.carre.plus { background: none; border-style: dashed; color: var(--doux); }
+#autres { width: 100%; margin-top: auto; padding: 9px 0; display: grid; justify-items: center; gap: 6px; border-top: 1px solid var(--trait); }
+#autres button { width: 32px; height: 32px; border-radius: 10px; font-weight: 600; background: var(--c); color: var(--sur); opacity: 1; }
+#autres button.plus { background: none; color: var(--doux); border: 1px dashed var(--trait); }
+
+/* Onglets et groupes. */
+#ong { grid-area: ong; display: flex; align-items: end; gap: 3px; min-width: 0; padding: 0 8px; background: var(--coque); border-bottom: 1px solid var(--trait); }
+.onglet { flex: 0 1 190px; min-width: 60px; height: 34px; margin-bottom: -1px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; color: var(--doux); text-align: left; }
+.onglet span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.onglet i { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; background: color-mix(in oklch, var(--texte), transparent 84%); font: 600 11px Outfit; }
+.onglet:hover { background: color-mix(in oklch, var(--barre), transparent 45%); }
+.onglet.actif { background: var(--barre); border-color: var(--trait); color: var(--texte); font-weight: 500; box-shadow: inset 0 2px 0 var(--miel); }
+.groupe { display: flex; align-items: end; min-width: 0; gap: 2px; padding: 0 4px; border-bottom: 3px solid var(--c); margin-bottom: -1px; }
+.groupe .onglet { height: 32px; }
+.etiq { flex: none; align-self: center; height: 23px; margin-right: 3px; padding: 0 9px; border-radius: 12px; background: var(--c); color: var(--sur); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.plusong { width: 32px; height: 32px; color: var(--doux); font-size: 20px; }
+.cote #ong { flex-direction: column; align-items: stretch; gap: 3px; padding: 10px; border-right: 1px solid var(--trait); border-bottom: 0; overflow: auto; }
+.cote .onglet { flex: none; height: 34px; margin: 0; border-radius: 9px; border: 1px solid transparent; } .cote .onglet.actif { border-color: var(--trait); box-shadow: inset 2px 0 0 var(--miel); }
+.cote .groupe { flex-direction: column; align-items: stretch; margin: 4px 0; padding: 2px 0 2px 8px; border: 0; border-left: 3px solid var(--c); }
+.cote .etiq { align-self: start; margin: 0 0 3px; } .cote .plusong { width: 100%; border: 1px dashed var(--trait); border-radius: 9px; }
+
+#nav { grid-area: nav; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 12px; background: var(--barre); border-bottom: 1px solid var(--trait); }
+#nav .ad { flex: 1; max-width: 760px; height: 34px; display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--trait); border-radius: 9px; background: var(--champ); color: var(--doux); }
+#nav .f { color: var(--doux); font-size: 17px; letter-spacing: 9px; }
+#page { grid-area: page; display: flex; min-width: 0; min-height: 0; }
+#accueil { flex: 1; min-width: 0; overflow: auto; padding: 0 24px 40px; }
+#accueil > * { max-width: 804px; margin-inline: auto; }
+#tete { display: flex; align-items: center; gap: 15px; margin-top: 60px; }
+#tete b { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 15px; background: var(--e); color: var(--sur); font-size: 27px; }
+h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.15; } #tete p { margin: 2px 0 0; color: var(--doux); }
+.rech { height: 52px; margin-top: 20px; display: flex; align-items: center; padding: 0 16px; border: 1px solid var(--miel); border-radius: 12px; background: var(--barre); color: var(--doux); font-size: 16px; }
+.pan { margin-top: 18px; border: 1px solid var(--trait); border-radius: 12px; background: var(--barre); overflow: hidden; }
+.pan h2 { display: flex; justify-content: space-between; margin: 0; padding: 9px 14px; font-size: 13px; font-weight: 500; border-bottom: 1px solid var(--trait); background: var(--fond); }
+.pan h2 button, .lien { text-decoration: underline; text-decoration-color: var(--miel); text-underline-offset: 3px; font-size: 13px; }
+#tuiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+#tuiles button { display: grid; justify-items: center; gap: 7px; padding: 14px 6px; border-right: 1px solid var(--trait); } #tuiles button:hover { background: color-mix(in oklab, var(--e) 10%, transparent); }
+
+#volet { flex: none; width: 340px; display: flex; flex-direction: column; border-left: 1px solid var(--trait); background: var(--barre); overflow: auto; }
+.cote #volet { order: -1; border-left: 0; border-right: 1px solid var(--trait); }
+#volet header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--trait); font-size: 16px; font-weight: 600; }
+#volet h3 { margin: 0; padding: 11px 14px 7px; font-size: 12.5px; font-weight: 500; color: var(--doux); }
+.rang { width: 100%; display: flex; align-items: center; gap: 11px; padding: 8px 14px; border-bottom: 1px solid var(--trait); text-align: left; }
+.rang > span:nth-child(2) { flex: 1; } .rang .carre { width: 30px; height: 30px; border-radius: 9px; font-size: 13px; }
+.inter { width: 36px; height: 21px; padding: 2px; border-radius: 11px; border: 1px solid var(--doux); display: flex; } .inter::after { content: ""; width: 15px; height: 15px; border-radius: 50%; background: var(--doux); transition: transform 0.25s var(--ressort); }
+[aria-checked="true"] .inter { background: var(--e); border-color: var(--e); } [aria-checked="true"] .inter::after { transform: translateX(15px); background: var(--sur); }
+.saisie { display: flex; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--trait); } .saisie input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--trait); border-radius: 9px; background: var(--champ); user-select: text; }
+.principal { height: 34px; padding: 0 14px; border-radius: 9px; background: var(--miel); color: var(--sur-miel); font-weight: 600; }
+.pastilles { display: flex; gap: 9px; padding: 4px 14px 13px; border-bottom: 1px solid var(--trait); } .pastilles button { width: 30px; height: 30px; border-radius: 50%; background: var(--c); } .pastilles [aria-pressed="true"] { box-shadow: 0 0 0 2px var(--barre), 0 0 0 4px var(--texte); }
+#menu { position: fixed; z-index: 5; width: 230px; padding: 5px; border: 1px solid var(--trait); border-radius: 11px; background: var(--barre); box-shadow: 0 10px 30px oklch(0 0 0 / 0.3); }
+#menu button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 7px; text-align: left; } #menu button:hover { background: color-mix(in oklab, var(--e) 15%, transparent); } #menu i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); }
+.passe #ici b, .passe #tete b { animation: entrer 0.4s var(--ressort); } @keyframes entrer { from { transform: scale(0.5) rotate(-15deg); } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div id="essai"><span>Maquette. Clic droit sur un onglet : groupes. Clic sur le bloc coloré : l'espace.</span><button data-e="theme">Clair / sombre</button><button data-e="cote">Onglets en haut / sur le côté</button></div>
+<div id="fenetre">
+  <aside id="rail"><button id="ici" class="b" title="Cet espace : nom et couleur"><b></b><small></small></button><ul id="racc"></ul><div id="autres"></div></aside>
+  <nav id="ong"></nav>
+  <div id="nav"><span class="f">←→⟳</span><div class="ad">Rechercher ou saisir une adresse</div><span class="f">☰</span></div>
+  <div id="page"><main id="accueil"><div id="tete"><b></b><div><h1></h1><p></p></div></div><div class="rech">Rechercher dans cet espace ou sur le web</div><section class="pan"><h2>Raccourcis<button id="regler">Personnaliser</button></h2><div id="tuiles"></div></section></main><aside id="volet" hidden></aside></div>
+</div>
+<div id="menu" hidden></div>
+<script>
+const $ = (id) => document.getElementById(id), COULEURS = ["miel", "bleu", "violet", "rouge", "vert"];
+const outils = { fav: ["Favoris", "★"], his: ["Historique", "↺"], tel: ["Téléchargements", "↓"] };
+const E = [
+  { nom: "Personnel", c: "miel", sites: ["Messagerie", "Vidéos", "Musique", "Photos"], oui: ["Messagerie", "Vidéos", "Musique", "fav"], ong: [["Accueil"], ["Recette de crêpes"], ["Train Lyon", 0], ["Hôtel Lyon", 0]], gr: [{ nom: "Vacances", c: "vert" }], actif: 0 },
+  { nom: "Travail", c: "bleu", sites: ["Courriel pro", "Agenda", "Documents", "Tickets", "Réunions"], oui: ["Courriel pro", "Agenda", "Documents", "Tickets", "tel"], ong: [["Accueil"], ["Maquette", 0], ["Retours client", 0], ["Budget 2027", 1], ["Factures", 1]], gr: [{ nom: "Projet site", c: "violet" }, { nom: "Compta", c: "rouge", plie: true }], actif: 0 },
+];
+let e = 0, volet = null;
+const n = (t, c, x) => { const o = document.createElement(t); if (c) o.className = c; if (x) o.textContent = x; return o; };
+const couleur = (o, c) => (o.style.setProperty("--c", `var(--c-${c})`), o);
+const bouton = (c, x, f, titre) => { const o = n("button", c, x); o.onclick = f; if (titre) o.title = titre; return o; };
+const nomR = (r) => outils[r]?.[0] ?? r, signe = (r) => outils[r]?.[1] ?? r[0];
+function onglet(o, i, s) {
+  const b = bouton("onglet" + (i === s.actif ? " actif" : ""), "", () => { s.actif = i; dessiner(); });
+  b.append(n("i", "", o[0][0]), n("span", "", o[0]));
+  b.oncontextmenu = (ev) => {
+    ev.preventDefault(); const m = $("menu"); m.replaceChildren();
+    s.gr.forEach((g, k) => { if (o[1] !== k) { const x = couleur(bouton("", "", () => { o[1] = k; dessiner(); }), g.c); x.append(n("i"), `Ajouter à « ${g.nom} »`); m.append(x); } });
+    m.append(bouton("", "Nouveau groupe", () => { s.gr.push({ nom: "Groupe " + (s.gr.length + 1), c: COULEURS[(s.gr.length + 2) % 5] }); o[1] = s.gr.length - 1; dessiner(); }));
+    if (o[1] != null) m.append(bouton("", "Retirer du groupe", () => { o[1] = null; dessiner(); }));
+    Object.assign(m.style, { left: Math.min(ev.clientX, innerWidth - 240) + "px", top: ev.clientY + "px" }); m.hidden = false;
+  };
+  return b;
+}
+function dessiner(passe) {
+  const s = E[e]; $("menu").hidden = true;
+  document.body.style.setProperty("--e", `var(--c-${s.c})`);
+  if (passe) { document.body.classList.remove("passe"); void document.body.offsetWidth; document.body.classList.add("passe"); }
+  $("ici").children[0].textContent = document.querySelector("#tete b").textContent = s.nom[0]; $("ici").children[1].textContent = s.nom;
+  document.querySelector("h1").textContent = `Espace ${s.nom}`; document.querySelector("#tete p").textContent = "Ses propres connexions, onglets, raccourcis et historique";
+  $("racc").replaceChildren(...s.oui.map((r) => { const l = n("li"); l.append(bouton("carre b", signe(r), null, nomR(r))); return l; }), (() => { const l = n("li"); l.append(bouton("carre plus b", "+", () => ouvrir("racc"), "Choisir les raccourcis")); return l; })());
+  $("autres").replaceChildren(...E.map((x, i) => i === e ? "" : couleur(bouton("b", x.nom[0], () => { e = i; dessiner(true); }, `Aller dans ${x.nom}`), x.c)), bouton("plus b", "+", () => { E.push({ nom: "Nouveau", c: COULEURS[E.length % 5], sites: [], oui: ["fav"], ong: [["Accueil"]], gr: [], actif: 0 }); e = E.length - 1; volet = "espace"; dessiner(true); }, "Nouvel espace"));
+  $("tuiles").replaceChildren(...s.oui.map((r) => { const b = n("button", "b"); b.append(n("span", "carre", signe(r)), nomR(r)); return b; }));
+  const suite = [], faits = new Set();
+  s.ong.forEach((o, i) => {
+    if (o[1] == null) return suite.push(onglet(o, i, s));
+    if (faits.has(o[1])) return; faits.add(o[1]);
+    const g = s.gr[o[1]], d = couleur(n("div", "groupe"), g.c), dedans = s.ong.map((x, k) => [x, k]).filter(([x]) => x[1] === o[1]);
+    d.append(bouton("etiq b", g.nom + (g.plie ? ` · ${dedans.length}` : ""), () => { g.plie = !g.plie; dessiner(); }, "Replier ou déplier"));
+    if (!g.plie) d.append(...dedans.map(([x, k]) => onglet(x, k, s)));
+    suite.push(d);
+  });
+  $("ong").replaceChildren(...suite, bouton("plusong b", "+", () => { s.ong.push(["Accueil"]); s.actif = s.ong.length - 1; dessiner(); }, "Nouvel onglet"));
+  const v = $("volet"); v.hidden = !volet; if (!volet) return;
+  const h = n("header", "", volet === "racc" ? `Raccourcis de ${s.nom}` : "Cet espace"); h.append(bouton("b", "×", () => ouvrir(null), "Fermer"));
+  const ligne = (r) => { const b = bouton("rang", "", () => { s.oui.includes(r) ? s.oui.splice(s.oui.indexOf(r), 1) : s.oui.push(r); dessiner(); }); b.setAttribute("role", "switch"); b.setAttribute("aria-checked", s.oui.includes(r)); b.append(n("span", "carre", signe(r)), n("span", "", nomR(r)), n("span", "inter")); return b; };
+  const saisie = (indice, texte, f, val = "") => { const d = n("form", "saisie"), i = n("input"); i.placeholder = indice; i.value = val; i.setAttribute("aria-label", indice); d.append(i, n("button", "principal b", texte)); d.onsubmit = (x) => { x.preventDefault(); if (i.value.trim()) f(i.value.trim()); }; return d; };
+  if (volet === "racc") v.replaceChildren(h, saisie("Adresse ou nom du site", "Ajouter", (t) => { s.sites.push(t); s.oui.push(t); dessiner(); }), n("h3", "", "Sites"), ...s.sites.map(ligne), n("h3", "", "Outils Hivora"), ...Object.keys(outils).map(ligne));
+  else { const p = n("div", "pastilles"); COULEURS.forEach((c) => { const b = couleur(bouton("b", "", () => { s.c = c; dessiner(); }, c), c); b.setAttribute("aria-pressed", s.c === c); p.append(b); }); v.replaceChildren(h, n("h3", "", "Nom"), saisie("Nom de l'espace", "Renommer", (t) => { s.nom = t; dessiner(); }, s.nom), n("h3", "", "Couleur"), p); }
+}
+const ouvrir = (v) => { volet = volet === v ? null : v; dessiner(); };
+$("ici").onclick = () => ouvrir("espace"); $("regler").onclick = () => ouvrir("racc");
+document.querySelector("[data-e=theme]").onclick = () => document.body.classList.toggle("sombre");
+document.querySelector("[data-e=cote]").onclick = () => document.body.classList.toggle("cote");
+onclick = (x) => { if (!x.target.closest("#menu")) $("menu").hidden = true; };
+const h = location.hash; if (h ? h.includes("sombre") : matchMedia("(prefers-color-scheme: dark)").matches) document.body.classList.add("sombre");
+if (h.includes("cote")) document.body.classList.add("cote"); if (h.includes("travail")) e = 1; if (h.includes("racc")) volet = "racc"; if (h.includes("espace")) volet = "espace";
+dessiner();
+</script>
+</body>
+</html>

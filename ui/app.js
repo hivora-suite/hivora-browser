@@ -53,7 +53,18 @@ function creerOnglet(id) {
   fav.className = "fav";
   fav.setAttribute("aria-hidden", "true");
   titre.append(fav, document.createElement("b"));
-  titre.onclick = () => envoyer("activer", { id });
+  titre.onclick = (e) => {
+    if (e.shiftKey) return choisirJusqua(id);
+    if (e.ctrlKey) return choisirAussi(id);
+    choisis.clear();
+    envoyer("activer", { id });
+    marquerChoisis();
+  };
+  li.oncontextmenu = (e) => {
+    const ids = choisis.has(id) ? visibles().filter((i) => choisis.has(i)) : [id];
+    if (ids.length === 1) { choisis.clear(); marquerChoisis(); }
+    ouvrirMenu(e, choixOnglets(ids));
+  };
   const fermer = document.createElement("button");
   fermer.className = "fermer b";
   fermer.textContent = "×";
@@ -64,12 +75,126 @@ function creerOnglet(id) {
   return li;
 }
 
+// ---- Plusieurs onglets à la fois : Maj+clic pour une suite, Ctrl+clic un par un.
+const choisis = new Set();
+let ancre = 0, rangement = "";
+const visibles = () => [...document.querySelectorAll("#onglets li[data-id]:not([hidden])")].map((li) => Number(li.dataset.id));
+function choisirJusqua(id) {
+  const ids = visibles();
+  const depuis = choisis.size && ids.includes(ancre) ? ancre : dernier.actif;
+  const [a, b] = [ids.indexOf(depuis), ids.indexOf(id)].sort((x, y) => x - y);
+  choisis.clear();
+  for (const i of ids.slice(a, b + 1)) choisis.add(i);
+  ancre = depuis;
+  marquerChoisis();
+}
+function choisirAussi(id) {
+  if (!choisis.size) choisis.add(dernier.actif);
+  if (!choisis.delete(id)) choisis.add(id);
+  ancre = id;
+  marquerChoisis();
+}
+function marquerChoisis() {
+  for (const li of document.querySelectorAll("#onglets li[data-id]")) {
+    const choisi = choisis.has(Number(li.dataset.id));
+    li.classList.toggle("choisi", choisi);
+    if (choisi) li.firstChild.setAttribute("aria-pressed", "true"); else li.firstChild.removeAttribute("aria-pressed");
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && choisis.size) { choisis.clear(); marquerChoisis(); }
+});
+
+// ---- Groupes. Le menu est celui du système : lui seul passe par-dessus un site.
+let aNommer = 0;
+const nomGroupe = (g) => g.nom || T.groupe;
+const TRAIT = {};
+function ouvrirMenu(e, choix) {
+  e.preventDefault();
+  envoyer("menu", { x: e.clientX, y: e.clientY, choix });
+}
+function choixOnglets(ids) {
+  const de = (id) => dernier.onglets.find((o) => o.id === id)?.groupe;
+  const choix = [{ texte: T.nouveauGroupe(ids.length), commande: { action: "grouper", ids, groupe: null } }];
+  for (const g of dernier.groupes) {
+    if (!ids.every((id) => de(id) === g.id)) choix.push({ texte: T.versGroupe(nomGroupe(g)), commande: { action: "grouper", ids, groupe: g.id } });
+  }
+  if (ids.some(de)) choix.push(TRAIT, { texte: T.sortirGroupe, commande: { action: "degrouper", ids } });
+  return choix;
+}
+function choixGroupe(g) {
+  const ids = dernier.onglets.filter((o) => o.groupe === g.id).map((o) => o.id);
+  return [
+    { texte: T.renommer, commande: { action: "nommerGroupe", id: g.id } }, TRAIT,
+    ...COULEURS.map((c) => ({ texte: T.couleurs[c], coche: g.couleur === c, commande: { action: "colorerGroupe", id: g.id, couleur: c } })), TRAIT,
+    { texte: T.dissocier, commande: { action: "degrouper", ids } }, { texte: T.fermerGroupe, commande: { action: "fermerGroupe", id: g.id } },
+  ];
+}
+// Appelée par le navigateur, une fois le clavier rendu à l'interface.
+function nommerGroupe(id) {
+  aNommer = id;
+  afficherOnglets(dernier.onglets, dernier.actif);
+  const champ = document.querySelector(`#onglets li[data-groupe="${id}"] input`);
+  champ?.focus();
+  champ?.select();
+}
+function creerEtiquette(id) {
+  const li = element("li", "tete-groupe");
+  li.dataset.groupe = id;
+  const b = element("button", "etiquette b");
+  b.onclick = () => envoyer("plierGroupe", { id });
+  li.oncontextmenu = (e) => ouvrirMenu(e, choixGroupe(dernier.groupes.find((g) => g.id === id)));
+  li.append(b);
+  return li;
+}
+function dessinerEtiquette(li, g, n) {
+  li.dataset.c = g.couleur;
+  const [b, champ] = li.children;
+  b.textContent = nomGroupe(g) + (g.plie ? ` · ${n}` : "");
+  b.title = T.plier;
+  b.setAttribute("aria-expanded", !g.plie);
+  b.hidden = aNommer === g.id;
+  if (!b.hidden) return champ?.remove();
+  if (champ) return;
+  const nom = element("input", "champ");
+  nom.value = g.nom;
+  nom.placeholder = T.nomGroupe;
+  nom.maxLength = 40;
+  nom.setAttribute("aria-label", T.nomGroupe);
+  const finir = (garder) => {
+    if (aNommer !== g.id) return;
+    aNommer = 0;
+    if (garder && nom.value.trim()) envoyer("renommerGroupe", { id: g.id, nom: nom.value });
+    afficherOnglets(dernier.onglets, dernier.actif);
+  };
+  nom.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Escape") finir(e.key === "Enter"); };
+  nom.onblur = () => finir(true);
+  li.append(nom);
+}
+
 function afficherOnglets(onglets, actif) {
   const liste = $("onglets");
-  const avant = new Map([...liste.children].map((li) => [Number(li.dataset.id), li]));
-  onglets.forEach((o, i) => {
-    const li = avant.get(o.id) ?? creerOnglet(o.id);
-    avant.delete(o.id);
+  const range = JSON.stringify([actif, onglets.map((o) => [o.id, o.groupe])]);
+  if (range !== rangement) choisis.clear(); // la sélection a servi, ou on est passé à autre chose
+  rangement = range;
+  const cle = (li) => li.dataset.id ?? `g${li.dataset.groupe}`;
+  const avant = new Map([...liste.children].map((li) => [cle(li), li]));
+  let place = 0;
+  const poser = (li) => {
+    avant.delete(cle(li));
+    if (liste.children[place] !== li) liste.insertBefore(li, liste.children[place] ?? null);
+    place++;
+  };
+  let ouvert = null;
+  for (const o of onglets) {
+    const g = o.groupe && dernier.groupes.find((g) => g.id === o.groupe);
+    if (g && ouvert !== g.id) {
+      const tete = avant.get(`g${g.id}`) ?? creerEtiquette(g.id);
+      dessinerEtiquette(tete, g, onglets.filter((x) => x.groupe === g.id).length);
+      poser(tete);
+    }
+    ouvert = o.groupe;
+    const li = avant.get(String(o.id)) ?? creerOnglet(o.id);
     const [titre, fermer] = li.children;
     const texte = o.titre || o.adresse || T.accueil;
     const aide = o.veille ? `${texte}\n${T.enVeille}` : texte;
@@ -81,17 +206,20 @@ function afficherOnglets(onglets, actif) {
     }
     li.classList.toggle("charge", o.charge);
     li.classList.toggle("veille", o.veille);
-    if (liste.children[i] !== li) liste.insertBefore(li, liste.children[i] ?? null);
+    if (g) li.dataset.c = g.couleur; else delete li.dataset.c;
+    li.hidden = !!g?.plie && o.id !== actif; // l'onglet affiché reste visible
+    poser(li);
     if (o.id !== actif) titre.removeAttribute("aria-current");
     else if (!titre.hasAttribute("aria-current")) {
       titre.setAttribute("aria-current", "page");
       li.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-  });
-  for (const [id, li] of avant) {
-    li.remove();
-    icones.delete(id);
   }
+  for (const [quoi, li] of avant) {
+    li.remove();
+    icones.delete(Number(quoi));
+  }
+  marquerChoisis();
 }
 
 function afficherAdresse(id, adresse) {
@@ -119,12 +247,12 @@ function afficher(etat) {
   document.body.classList.toggle("cote", cote);
   document.body.classList.toggle("site", !accueil && !o.erreur);
   document.body.classList.toggle("agrandie", etat.agrandie);
-  nommer("disposer", cote ? "versHaut" : "versCote");
   nommer("agrandir", etat.agrandie ? "restaurer" : "agrandir");
   $("nom").textContent = o.titre || o.adresse || T.accueil;
   $("logo-barre").hidden = !accueil;
   afficherEtoile();
   afficherBlocage(etat, o);
+  afficherEspaces(etat);
   afficherVolet(etat, o);
   $("adresse").placeholder = accueil ? T.accueil : T.saisir;
   afficherOnglets(onglets, actif);
@@ -173,17 +301,20 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   for (const s of document.querySelectorAll("#volet section")) s.hidden = s.dataset.nom !== nom;
   if (!nom) return;
   $("volet-titre").textContent = nom === "menu" ? T.menu : T[`${nom}Court`];
+  if (nom === "espaces") dessinerEspaces(aSupprimer = null);
   if (nom === "historique") {
     $("chercher").value = "";
     confirmation(false);
     chercherVisites();
   }
-  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer") })[nom].focus();
+  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), raccourcis: $("ajouter-site").elements[0] })[nom].focus();
 }
 for (const b of document.querySelectorAll("[data-volet]")) b.onclick = () => envoyer("volet", { nom: b.dataset.volet });
 $("volet-fermer").onclick = () => envoyer("fermerVolet");
 $("volet").onkeydown = (e) => { if (e.key === "Escape") envoyer("fermerVolet"); };
 $("m-nouveau").onclick = () => { envoyer("fermerVolet"); envoyer("nouveau"); };
+$("m-espaces").onclick = () => envoyer("volet", { nom: "espaces" });
+$("m-favoris").onclick = () => envoyer("volet", { nom: "favoris" });
 $("m-historique").onclick = () => envoyer("volet", { nom: "historique" });
 $("m-telechargements").onclick = () => envoyer("volet", { nom: "telechargements" });
 $("m-imprimer").onclick = () => { envoyer("fermerVolet"); envoyer("imprimer"); };
@@ -202,6 +333,96 @@ function croix(aide, action) {
   b.onclick = action;
   return b;
 }
+
+// ---- Espaces.
+const COULEURS = ["miel", "bleu", "violet", "rouge", "vert"]; // src/espaces.rs
+let espaces = [], espace = "", aSupprimer = null;
+const nomDe = (e) => e.nom || T.nomsEspaces[e.id] || e.id;
+const initiale = (e) => [...nomDe(e)][0].toUpperCase();
+const espaceActif = () => espaces.find((e) => e.id === espace);
+function afficherEspaces(etat) {
+  if (etat.espace === espace && JSON.stringify(etat.espaces) === JSON.stringify(espaces)) return;
+  const change = espace && etat.espace !== espace;
+  ({ espaces, espace } = etat);
+  dessinerEspaces();
+  if (!change) return;
+  document.body.classList.remove("passe");
+  void document.body.offsetWidth; // relance l'animation
+  document.body.classList.add("passe");
+  if (volet === "historique") chercherVisites();
+}
+function lien(texte, action) {
+  const b = element("button", "b", texte);
+  b.type = "button";
+  b.onclick = action;
+  return b;
+}
+// Appelée par le navigateur quand un espace vient d'être créé.
+function nommerEspace() {
+  const champ = $("nom-espace").elements[0];
+  champ.focus();
+  champ.select();
+}
+function dessinerEspaces() {
+  const ici = espaceActif(), nom = nomDe(ici);
+  document.body.dataset.c = ici.couleur;
+  for (const e of document.querySelectorAll(".embleme")) e.textContent = initiale(ici);
+  $("ici").lastElementChild.textContent = nom;
+  $("ici").title = `${nom}\n${T.espaces}`;
+  $("ici").setAttribute("aria-label", `${nom}. ${T.espaces}`);
+  $("titre-espace").textContent = T.titreEspace(nom);
+  const autres = espaces.filter((e) => e.id !== espace).map((e) => {
+    const b = element("button", "b", initiale(e));
+    b.dataset.espace = e.id;
+    b.dataset.c = e.couleur;
+    b.title = T.allerEspace(nomDe(e));
+    b.setAttribute("aria-label", b.title);
+    b.onclick = () => envoyer("changerEspace", { id: e.id });
+    return b;
+  });
+  $("autres").replaceChildren(...autres);
+  $("autres").hidden = !autres.length;
+
+  const champ = $("nom-espace").elements[0];
+  if (champ.dataset.espace !== espace || document.activeElement !== champ) champ.value = nom;
+  champ.dataset.espace = espace;
+  const choisie = document.activeElement?.closest("#couleurs") && document.activeElement.dataset.c;
+  $("couleurs").replaceChildren(...COULEURS.map((c) => {
+    const b = element("button", "b");
+    b.dataset.c = c;
+    b.title = T.couleurs[c];
+    b.setAttribute("aria-label", T.couleurs[c]);
+    b.setAttribute("aria-pressed", c === ici.couleur);
+    b.onclick = () => envoyer("colorerEspace", { id: espace, couleur: c });
+    return b;
+  }));
+  if (choisie) $("couleurs").querySelector(`[data-c="${choisie}"]`).focus();
+  $("liste-espaces").replaceChildren(...espaces.map((e) => {
+    const li = element("li", "element");
+    const demander = (id) => { aSupprimer = id; dessinerEspaces(); };
+    if (aSupprimer === e.id) {
+      const actions = element("div", "actions");
+      actions.append(lien(T.supprimer, () => { aSupprimer = null; envoyer("supprimerEspace", { id: e.id }); }), lien(T.annuler, () => demander(null)));
+      li.append(element("p", "question", T.supprimerEspace(nomDe(e))), actions);
+      return li;
+    }
+    const page = element("button", "page b"), fav = element("span", "fav couleur", initiale(e));
+    fav.dataset.c = e.couleur;
+    page.append(fav, element("b", "", nomDe(e)), ...(e.id === espace ? [element("small", "", T.espaceActif)] : []));
+    page.onclick = () => envoyer("changerEspace", { id: e.id });
+    li.append(page);
+    if (e.id !== "personnel") {
+      const c = croix(nomDe(e), () => demander(e.id));
+      c.title = T.supprimer;
+      c.setAttribute("aria-label", `${T.supprimer} : ${nomDe(e)}`);
+      li.append(c);
+    }
+    return li;
+  }));
+}
+$("nouvel-espace").onclick = () => envoyer("creerEspace", { nom: T.nouvelEspace });
+$("nom-espace").onsubmit = (e) => { e.preventDefault(); e.target.elements[0].blur(); };
+$("nom-espace").elements[0].onchange = (e) => envoyer("renommerEspace", { id: e.target.dataset.espace, nom: e.target.value });
 
 function chercherVisites() {
   envoyer("chercherHistorique", { texte: $("chercher").value });
@@ -296,7 +517,6 @@ function afficherTelechargements(fichiers) {
 $("vider").onclick = () => envoyer("oublierTelechargement", { id: null });
 
 let favoris = [];
-let modifie = false;
 
 function afficherEtoile() {
   const o = dernier?.onglets.find((o) => o.id === dernier.actif);
@@ -308,19 +528,78 @@ function afficherEtoile() {
 
 function afficherFavoris(liste) {
   favoris = liste;
-  modifie &&= liste.length > 0;
   afficherEtoile();
-  $("aucun").hidden = liste.length > 0;
-  $("modifier").hidden = liste.length === 0;
-  $("modifier").textContent = modifie ? T.termine : T.modifier;
-  // Garder le clavier où il est : la liste est redessinée après chaque changement.
-  const ici = document.activeElement?.closest("#favoris li");
-  const rang = ici ? [...$("favoris").children].indexOf(ici) : -1;
-  const quoi = document.activeElement?.tagName;
-  $("favoris").replaceChildren(...liste.map(modifie ? favoriAModifier : tuile));
-  if (rang >= 0) ($("favoris").children[Math.min(rang, liste.length - 1)]?.querySelector(quoi) ?? $("adresse")).focus();
-  $("epingles").replaceChildren(...liste.slice(0, 8).map(tuile));
+  $("liste-favoris").replaceChildren(...(liste.length ? liste.map((f) => {
+    const li = element("li", "element"), page = element("button", "page b");
+    page.title = f.adresse;
+    page.append(pastille(f), element("b", "", f.titre), element("small", "", hote(f)));
+    auClic(page, f.adresse);
+    li.append(page);
+    return li;
+  }) : [element("li", "rien", T.aucunFavori)]));
+  dessinerRaccourcis();
 }
+
+// ---- Raccourcis de l'espace : ses favoris choisis. À gauche et sur l'accueil.
+function ouvrirRaccourci(f) {
+  // Déjà ouvert dans cet espace : y retourner, sans perdre la page affichée.
+  const deja = dernier.onglets.find((o) => o.adresse.startsWith(f.adresse));
+  if (deja) return envoyer("activer", { id: deja.id });
+  const accueil = !dernier.onglets.find((o) => o.id === dernier.actif).adresse;
+  envoyer(...(accueil ? ["naviguer", { texte: f.adresse }] : ["ouvrirACote", { adresse: f.adresse }]));
+}
+function dessinerRaccourcis() {
+  const montres = favoris.filter((f) => f.montre);
+  const carre = (nom, dessin, action, classe = "") => {
+    const li = element("li", ""), b = element("button", `carre b${classe}`);
+    b.title = nom;
+    b.setAttribute("aria-label", nom);
+    b.append(dessin);
+    b.onclick = action;
+    li.append(b);
+    return li;
+  };
+  $("racc").replaceChildren(
+    ...montres.map((f) => carre(f.titre, pastille(f), () => ouvrirRaccourci(f))),
+    carre(T.choisirRaccourcis, "+", () => envoyer("volet", { nom: "raccourcis" }), " plus"));
+  $("aucun").hidden = favoris.length > 0;
+  $("favoris").replaceChildren(...montres.map(tuile));
+  // Garder le clavier où il est : la liste est redessinée après chaque changement.
+  const ligne = document.activeElement?.closest("#regle-sites li");
+  const ou = ligne && [ligne.parentElement, [...ligne.parentElement.children].indexOf(ligne), document.activeElement.className.split(" ")[0]];
+  $("regle-sites").previousElementSibling.hidden = favoris.length > 0;
+  $("regle-sites").replaceChildren(...favoris.map(regleSite));
+  if (ou) (ou[0].children[Math.min(ou[1], ou[0].children.length - 1)]?.querySelector(`.${ou[2]}`) ?? $("ajouter-site").elements[0]).focus();
+}
+function interrupteur(nom, oui, action) {
+  const b = element("button", "inter");
+  b.type = "button";
+  b.setAttribute("role", "switch");
+  b.setAttribute("aria-checked", oui);
+  b.setAttribute("aria-label", T.montrer(nom));
+  b.title = T.montrer(nom);
+  b.onclick = action;
+  return b;
+}
+function regleSite(f) {
+  const li = element("li", "element regle"), nom = element("input", "nom");
+  nom.value = f.titre;
+  nom.title = f.adresse;
+  nom.maxLength = 200;
+  nom.setAttribute("aria-label", T.nomFavori);
+  nom.onkeydown = (e) => { if (e.key === "Enter") nom.blur(); };
+  // Après le changement de champ, pour retrouver celui qui a reçu le clavier.
+  nom.onchange = () => setTimeout(() => envoyer("renommerFavori", { adresse: f.adresse, titre: nom.value }));
+  li.append(pastille(f), nom, croix(f.titre, () => envoyer("retirerFavori", { adresse: f.adresse })),
+    interrupteur(f.titre, f.montre, () => envoyer("montrerFavori", { adresse: f.adresse, montre: !f.montre })));
+  return li;
+}
+$("ajouter-site").onsubmit = (e) => {
+  e.preventDefault();
+  const champ = e.target.elements[0];
+  if (champ.value.trim()) envoyer("ajouterFavori", { texte: champ.value });
+  champ.value = "";
+};
 
 function pastille(f) {
   const fav = document.createElement("span");
@@ -351,27 +630,7 @@ function tuile(f) {
   return li;
 }
 
-function favoriAModifier(f) {
-  const li = document.createElement("li");
-  li.className = "tuile";
-  const nom = document.createElement("input");
-  nom.value = f.titre;
-  nom.maxLength = 200;
-  nom.setAttribute("aria-label", T.nomFavori);
-  nom.onkeydown = (e) => { if (e.key === "Enter") nom.blur(); };
-  // Après le changement de champ, pour retrouver celui qui a reçu le clavier.
-  nom.onchange = () => setTimeout(() => envoyer("renommerFavori", { adresse: f.adresse, titre: nom.value }));
-  const oter = document.createElement("button");
-  oter.className = "fermer b";
-  oter.textContent = "×";
-  oter.title = T.retirer;
-  oter.setAttribute("aria-label", `${T.retirer} : ${f.titre}`);
-  oter.onclick = () => envoyer("retirerFavori", { adresse: f.adresse });
-  li.append(pastille(f), nom, oter);
-  return li;
-}
 $("etoile").onclick = () => envoyer("basculerFavori");
-$("modifier").onclick = () => { modifie = !modifie; afficherFavoris(favoris); };
 
 function nommer(id, texte) {
   $(id).title = T[texte];
@@ -380,9 +639,8 @@ function nommer(id, texte) {
 
 function saluer() {
   const d = new Date();
-  $("salut").textContent = d.getHours() > 4 && d.getHours() < 18 ? T.bonjour : T.bonsoir;
   const date = d.toLocaleDateString(LANGUE, { weekday: "long", day: "numeric", month: "long" });
-  $("date").textContent = date[0].toUpperCase() + date.slice(1);
+  $("date").textContent = `${d.getHours() > 4 && d.getHours() < 18 ? T.bonjour : T.bonsoir}, ${date}`;
 }
 
 // Sur l'accueil, le grand champ ; ailleurs, la barre.
@@ -400,7 +658,7 @@ document.addEventListener("mousedown", (e) => {
   envoyer(e.detail === 2 ? "agrandir" : "deplacer");
 });
 $("bord").onmousedown = (e) => { if (e.button === 0) envoyer("etirerEnHaut"); };
-$("disposer").onclick = $("m-disposer").onclick = () => envoyer("disposer", { cote: !cote });
+$("m-disposer").onclick = () => envoyer("disposer", { cote: !cote });
 
 // L'animation du clic (style.css, « Clic »).
 document.addEventListener("click", (e) => {

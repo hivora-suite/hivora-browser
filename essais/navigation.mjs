@@ -1,6 +1,6 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille]
-// Les deux suites sont indépendantes et peuvent tourner en même temps.
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes]
+// Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 const [exe, captures, suite = "navigation"] = process.argv.slice(2);
 const INTERFACE = "http://hivora.localhost/";
-const HAUT = 88, BANDE = 41, COLONNE = 256, VOLET = 340; // src/fenetre.rs
+const RAIL = 60, HAUT = 88, BANDE = 41, COLONNE = RAIL + 232, VOLET = 340; // src/fenetre.rs
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function attendre(quoi, test, ms = 8000) {
   const fin = Date.now() + ms;
@@ -30,6 +30,8 @@ const serveur = http.createServer((q, r) => {
     <div id="pub-fixe">pub</div><div class="pub-generale">pub</div><img src="/pub-essai/image"><script src="/pub-essai/script"></script>
     <iframe id="cadre" src="/pub-essai/cadre"></iframe><iframe src="http://localhost:${port}/cadre-pub"></iframe><script>fetch("/pub-essai/fetch").catch(() => {})</script>`);
   if (q.url === "/cadre-pub") return r.writeHead(200, { "Content-Type": "text/html" }).end(`<img src="/pub-essai/dans-un-cadre">`);
+  if (q.url.startsWith("/connecter/")) return r.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": `compte=${q.url.slice(11)}; Path=/; Max-Age=9999` }).end("<title>connecté</title>");
+  if (q.url === "/qui") return r.writeHead(200, { "Content-Type": "text/html" }).end(`<title>${/compte=(\w+)/.exec(q.headers.cookie)?.[1] ?? "personne"}</title><a id="b" href="/b" target="_blank">b</a>`);
   if (q.url.startsWith("/bat/")) { battements[q.url.slice(5)] = Date.now(); return r.end(); }
   if (q.url.startsWith("/veille/")) {
     const nom = q.url.slice(8);
@@ -92,7 +94,7 @@ async function js(page, expression) {
 }
 let ui;
 const etat = () => js(ui, `({
-  onglets: [...document.querySelectorAll("#onglets li")].map((l) => l.querySelector(".titre b").textContent),
+  onglets: [...document.querySelectorAll("#onglets li[data-id]")].map((l) => l.querySelector(".titre b").textContent),
   actif: document.querySelector("#onglets [aria-current] b")?.textContent,
   adresse: document.getElementById("adresse").value, site: document.body.classList.contains("site"),
   accueil: !document.getElementById("accueil").hidden,
@@ -165,14 +167,14 @@ const navigation = {
   },
   async "les onglets passent sur le côté, et le choix est gardé"() {
     const page = await vue("/b");
-    await place(page, 0, HAUT);
-    await clic("disposer");
+    await place(page, RAIL, HAUT);
+    await clic("m-disposer");
     await place(page, COLONNE, BANDE);
     const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8")).cote;
     assert.equal(lu(), true);
     await capture("cote-site");
-    await clic("disposer");
-    await place(page, 0, HAUT);
+    await clic("m-disposer");
+    await place(page, RAIL, HAUT);
     assert.equal(lu(), false);
   },
   async "la fenêtre s'agrandit et revient"() {
@@ -180,10 +182,10 @@ const navigation = {
     const avant = await taille(ui);
     await clic("agrandir");
     await attendre("agrandie", () => js(ui, `document.body.classList.contains("agrandie") && innerWidth >= screen.availWidth - 1 && innerHeight <= screen.availHeight`));
-    await place(page, 0, HAUT);
+    await place(page, RAIL, HAUT);
     await clic("agrandir");
     await attendre("la taille d'avant", async () => String(await taille(ui)) === String(avant));
-    await place(page, 0, HAUT);
+    await place(page, RAIL, HAUT);
   },
   async "l'icône du site remplace sa lettre"() {
     const src = () => js(ui, `document.querySelector("#onglets [aria-current] .fav img")?.src.slice(0, 22) ?? ""`);
@@ -211,10 +213,10 @@ const navigation = {
       await attendre("l'étoile pleine", async () => (await etoile()) === "true");
     }
     assert.deepEqual(lu().map((f) => [f.adresse, f.icone.slice(0, 15)]), [[`${site}/b`, ""], [`${site}/icone`, "data:image/png;"]]);
-    await clic("disposer");
-    await attendre("les raccourcis de la colonne", () => js(ui, `document.querySelectorAll("#epingles button").length === 2 && document.getElementById("epingles").offsetHeight > 30`));
+    await clic("m-disposer");
+    await attendre("les raccourcis de la colonne", () => js(ui, `document.querySelectorAll("#racc .carre:not(.plus)").length === 2`));
     await capture("cote-favoris");
-    await clic("disposer");
+    await clic("m-disposer");
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
     assert.deepEqual(await noms(), ["Page /b", "Page /icone"]);
@@ -227,13 +229,23 @@ const navigation = {
     await quand("le favori à côté", (e) => e.onglets.length === 4 && e.actif === "Page /b");
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
-    await clic("modifier");
-    await capture("favoris-modifier");
-    await js(ui, `(() => { const n = document.querySelector("#favoris input"); n.focus(); n.value = "<b>Mon nom</b>"; n.dispatchEvent(new Event("change")); })()`);
+    await clic("personnaliser");
+    await attendre("le volet", () => js(ui, `document.querySelectorAll("#regle-sites li").length === 2`));
+    await capture("raccourcis");
+    // Masqué des raccourcis, mais toujours favori.
+    await js(ui, `document.querySelector("#regle-sites .inter").click()`);
+    await attendre("un seul raccourci", async () => (await noms()).join() === "Page /icone" && lu().length === 2 && lu()[0].montre === false);
+    await js(ui, `document.querySelector("#regle-sites .inter").click()`);
+    await attendre("les deux", async () => (await noms()).length === 2);
+    await js(ui, `(() => { const n = document.querySelector("#regle-sites input"); n.focus(); n.value = "<b>Mon nom</b>"; n.dispatchEvent(new Event("change")); })()`);
     await attendre("le nom gardé", async () => lu()[0].titre === "<b>Mon nom</b>");
-    await js(ui, `document.querySelector("#favoris li:last-child .fermer").click()`);
+    await js(ui, `document.querySelector("#regle-sites li:last-child .fermer").click()`);
     await attendre("le retrait", async () => lu().length === 1);
-    await clic("modifier");
+    await js(ui, `document.querySelector("#ajouter-site input").value = "localhost:${port}/n"; document.getElementById("ajouter-site").requestSubmit()`);
+    await attendre("le site ajouté", async () => lu()[1]?.adresse === `http://localhost:${port}/n`);
+    await js(ui, `document.querySelector("#regle-sites li:last-child .fermer").click()`);
+    await attendre("son retrait", async () => lu().length === 1);
+    await clic("volet-fermer");
     assert.deepEqual(await noms(), ["<b>Mon nom</b>"]);
     // On retrouve un seul onglet, sur /b, et l'étoile y retire le favori.
     for (let n = 4; n >= 1; n--) {
@@ -346,23 +358,23 @@ const navigation = {
     const large = async (l) => attendre(`un site large de ${l}`, async () => Math.abs((await taille(page))[0] - l) <= 1);
     const [l] = await taille(ui);
     await clic("menu");
-    await large(l - VOLET);
+    await large(l - RAIL - VOLET);
     assert.equal(await js(ui, `document.activeElement.id`), "m-nouveau");
     await capture("volet-menu");
     await clic("menu");
-    await large(l);
+    await large(l - RAIL);
     await clic("menu");
-    await large(l - VOLET);
+    await large(l - RAIL - VOLET);
     await js(ui, `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
-    await large(l);
-    await clic("disposer");
+    await large(l - RAIL);
+    await clic("m-disposer");
     await clic("menu");
     await large(l - COLONNE - VOLET);
     await capture("volet-cote");
     await clic("m-disposer");
-    await large(l - VOLET);
+    await large(l - RAIL - VOLET);
     await clic("volet-fermer");
-    await large(l);
+    await large(l - RAIL);
   },
   async "l'historique se cherche, s'ouvre et s'efface"() {
     const noms = () => js(ui, `[...document.querySelectorAll("#visites b")].map((b) => b.textContent)`);
@@ -482,8 +494,201 @@ const veille = {
   },
 };
 
+const espaces = {
+  async "chaque espace a ses connexions, ses onglets, ses favoris et son historique"() {
+    const changer = (nom) => js(ui, `document.querySelector('#autres [data-espace="${nom}"]').click()`);
+    const ouvrir = async (chemin, titre) => { await taper(site + chemin); await quand(titre, (e) => e.actif === titre && !e.charge); };
+    const favoris = () => js(ui, `document.querySelectorAll("#favoris li").length`);
+    const [perso, travail] = ["personnel", "travail"];
+    const decor = () => js(ui, `[document.body.dataset.c, document.querySelector("#ici small").textContent, getComputedStyle(document.querySelector(".z-onglets")).backgroundColor].join("|")`);
+    const avant = await decor();
+    await ouvrir("/connecter/alice", "connecté");
+    await ouvrir("/qui", "alice");
+    await clic("etoile");
+    await attendre("le favori", async () => (await favoris()) === 1);
+    await capture("espace-haut");
+
+    await changer(travail);
+    await quand("un espace neuf", (e) => e.accueil && e.onglets.length === 1);
+    assert.equal(await favoris(), 0);
+    const [ici, la] = [avant.split("|"), (await decor()).split("|")];
+    assert.ok(ici.every((v, i) => v !== la[i]), `${ici} / ${la} : couleur, nom et teinte changent`);
+    await capture("espace-travail");
+    await ouvrir("/qui", "personne");
+    await ouvrir("/connecter/bob", "connecté");
+    await ouvrir("/qui", "bob");
+    await js(await vue("/qui"), "1");
+
+    await changer(perso);
+    await quand("retour", (e) => e.actif === "alice" && e.onglets.length === 1 && e.site);
+    assert.equal(await favoris(), 1);
+    await clic("recharger");
+    await pause(400);
+    assert.equal((await etat()).actif, "alice");
+    const lignes = (d) => fs.readFileSync(path.join(donnees, d, "historique.jsonl"), "utf8");
+    assert.ok(lignes("").includes("alice") && !lignes("").includes("bob"));
+    assert.ok(lignes("espaces/travail").includes("bob") && !lignes("espaces/travail").includes("alice"));
+  },
+  async "fermer le dernier onglet d'un espace garde les autres espaces"() {
+    await js(ui, `document.querySelector("#onglets .fermer").click()`);
+    await quand("l'accueil", (e) => e.accueil && e.onglets.length === 1);
+    assert.equal(sortie, undefined);
+  },
+  async "un raccourci déjà ouvert ramène à son onglet, sinon il s'ouvre à côté"() {
+    const raccourci = () => js(ui, `document.querySelector("#racc .carre").click()`);
+    await raccourci();
+    await quand("ouvert sur l'accueil", (e) => e.actif === "alice" && e.onglets.length === 1);
+    await clic("nouveau");
+    await quand("deux onglets", (e) => e.onglets.length === 2 && e.accueil);
+    await raccourci();
+    await quand("le premier onglet", (e) => e.onglets.length === 2 && e.actif === "alice");
+  },
+  async "un espace se crée, se nomme, se colore et se supprime avec ses données"() {
+    const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "espaces.json"), "utf8")).espaces;
+    const ligne = (n, quoi) => js(ui, `document.querySelectorAll("#liste-espaces li")[${n}].querySelector(${JSON.stringify(quoi)}).click()`);
+    await clic("ici");
+    await clic("nouvel-espace");
+    await attendre("son nom à saisir", () => js(ui, `document.body.dataset.c === "violet" && document.activeElement === document.querySelector("#nom-espace input")`));
+    await js(ui, `document.activeElement.value = "<b>Club"; document.getElementById("nom-espace").requestSubmit(); document.querySelector("#nom-espace input").dispatchEvent(new Event("change"))`);
+    await attendre("le nom", async () => lu()[2]?.nom === "<b>Club" && (await js(ui, `document.querySelector("#ici small").textContent`)) === "<b>Club");
+    await js(ui, `document.querySelector("#couleurs [data-c=vert]").click()`);
+    await attendre("la couleur", async () => lu()[2].couleur === "vert" && (await js(ui, `document.body.dataset.c`)) === "vert");
+    await taper(`${site}/connecter/carl`);
+    await quand("connecté", (e) => e.actif === "connecté");
+    await clic("m-disposer");
+    await capture("espace-cote");
+    await clic("m-disposer");
+    const { id } = lu()[2];
+    const profil = path.join(donnees, "EBWebView", `WV2Profile_${id}`);
+    assert.ok(fs.existsSync(profil) && fs.existsSync(path.join(donnees, "espaces", id)));
+    await ligne(2, ".fermer");
+    await capture("espace-supprimer");
+    assert.equal(lu().length, 3, "la croix demande confirmation");
+    assert.ok((await js(ui, `document.querySelector("#liste-espaces .question").textContent`)).includes("<b>Club"));
+    await ligne(2, ".actions button");
+    await attendre("deux espaces", async () => lu().length === 2);
+    await quand("l'espace d'origine", (e) => e.onglets.length === 2);
+    assert.equal(fs.existsSync(path.join(donnees, "espaces", id)), false);
+    await clic("volet-fermer");
+    await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le profil effacé du disque", () => !fs.existsSync(profil) || fs.readdirSync(profil).length === 0);
+  },
+};
+
+const groupes = {
+  async "les textes restent lisibles dans les cinq couleurs, en clair et en sombre"() {
+    const faibles = [];
+    for (const theme of ["light", "dark"]) {
+      await cdp(ui, "Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+      faibles.push(...await js(ui, `(() => {
+        const t = document.createElement("canvas").getContext("2d", { willReadFrequently: true }), sonde = document.createElement("i"), avant = document.body.dataset.c;
+        document.body.append(sonde);
+        const lum = (v) => {
+          sonde.style.color = "var(" + v + ")";
+          t.fillStyle = getComputedStyle(sonde).color; t.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...t.getImageData(0, 0, 1, 1).data].map((x) => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const faibles = [];
+        for (const c of COULEURS) {
+          document.body.dataset.c = c;
+          for (const [a, b] of [["--texte", "--coque"], ["--doux", "--coque"], ["--doux", "--fond"], ["--doux", "--barre"], ["--sur", "--e"]]) {
+            const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p), r = (x + 0.05) / (y + 0.05);
+            if (r < 4.5) faibles.push([${JSON.stringify(theme)}, c, a, b, r.toFixed(2)].join(" "));
+          }
+        }
+        document.body.dataset.c = avant; sonde.remove();
+        return faibles;
+      })()`));
+    }
+    assert.deepEqual(faibles, []);
+  },
+  async "Maj+clic choisit une suite d'onglets, Ctrl+clic un par un"() {
+    for (const [i, p] of ["/a", "/b", "/c", "/d", "/e"].entries()) {
+      if (i) await clic("nouveau");
+      await taper(site + p);
+      await quand(p, (e) => e.actif === `Page ${p}` && !e.charge);
+    }
+    await cliquer(1);
+    await quand("/b", (e) => e.actif === "Page /b");
+    await cliquer(3, { shiftKey: true });
+    assert.deepEqual(await choisis(), [1, 2, 3]);
+    await cliquer(2, { shiftKey: true });
+    assert.deepEqual(await choisis(), [1, 2], "la suite part toujours du même onglet");
+    await cliquer(4, { ctrlKey: true });
+    await cliquer(2, { ctrlKey: true });
+    assert.deepEqual(await choisis(), [1, 4]);
+    assert.equal((await etat()).actif, "Page /b", "choisir ne change pas de page");
+    await capture("selection");
+    await js(ui, `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    assert.deepEqual(await choisis(), []);
+  },
+  async "la sélection devient un groupe, à nommer tout de suite"() {
+    await cliquer(3, { shiftKey: true });
+    await choisir(await menuOnglets(), 0);
+    await attendre("le champ du nom", () => js(ui, `document.activeElement.matches(".tete-groupe input")`));
+    await js(ui, `document.activeElement.value = "Vacances"; document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }))`);
+    await attendre("son nom", async () => (await js(ui, `document.querySelector(".etiquette").textContent`)) === "Vacances");
+    assert.deepEqual(await choisis(), [], "la sélection a servi");
+    assert.deepEqual(await rangs(), [0, 1, 1, 1, 0]);
+    await alignes();
+    await capture("groupe");
+  },
+  async "un groupe replié garde l'onglet affiché, et tout reste aligné"() {
+    const visibles = () => js(ui, `[...document.querySelectorAll("#onglets li[data-id]")].filter((l) => l.offsetWidth).length`);
+    const avant = await alignes();
+    await js(ui, `document.querySelector(".etiquette").click()`);
+    await attendre("replié", async () => (await visibles()) === 3);
+    await cliquer(0);
+    await attendre("tout à fait replié", async () => (await visibles()) === 2);
+    assert.equal(await js(ui, `document.querySelector(".etiquette").textContent`), "Vacances · 3");
+    assert.equal(await alignes(), avant, "le nom ne bouge pas");
+    await capture("groupe-replie");
+    await clic("m-disposer");
+    await capture("groupe-replie-cote");
+    await js(ui, `document.querySelector(".etiquette").click()`);
+    await attendre("déplié", async () => (await visibles()) === 5);
+    await capture("groupe-cote");
+    await clic("m-disposer");
+  },
+  async "un lien reste dans le groupe ; on en sort, on le colore, on le ferme"() {
+    await cliquer(1);
+    await quand("/b", (e) => e.actif === "Page /b");
+    await js(await vue("/b"), `document.getElementById("n").click()`);
+    await quand("/n", (e) => e.actif === "Page /n" && e.onglets.length === 6);
+    assert.deepEqual(await rangs(), [0, 1, 1, 1, 1, 0]);
+    const sortir = (await js(ui, `choixOnglets([dernier.actif])`)).filter((c) => c.commande);
+    assert.deepEqual(sortir.map((c) => c.commande.action), ["grouper", "degrouper"]);
+    await choisir(sortir, 1);
+    await attendre("sorti, derrière", async () => String(await rangs()) === "0,1,1,1,0,0");
+    const menu = await js(ui, `choixGroupe(dernier.groupes[0])`);
+    await choisir(menu, menu.findIndex((c) => c.commande?.couleur === "rouge"));
+    await attendre("rouge", () => js(ui, `document.querySelector(".tete-groupe").dataset.c === "rouge"`));
+    await choisir(menu, menu.length - 1);
+    await quand("trois onglets", (e) => e.onglets.length === 3);
+    assert.equal(await js(ui, `document.querySelectorAll(".tete-groupe").length`), 0);
+    await attendre("leurs vues fermées", async () => !(await pages()).some((p) => /\/[bcd]$/.test(p.url)));
+  },
+};
+// Les outils de cette suite.
+const LI = `[...document.querySelectorAll("#onglets li[data-id]")]`;
+const cliquer = (n, touches = {}) => js(ui, `${LI}[${n}].firstChild.dispatchEvent(new MouseEvent("click", { bubbles: true, ...${JSON.stringify(touches)} }))`);
+const choisis = () => js(ui, `${LI}.flatMap((l, i) => l.classList.contains("choisi") ? [i] : [])`);
+const rangs = () => js(ui, `${LI}.map((l) => dernier.onglets.find((o) => o.id === +l.dataset.id).groupe ?? 0)`);
+const menuOnglets = () => js(ui, `choixOnglets(visibles().filter((i) => window.choisis?.has(i) ?? choisis.has(i)))`);
+// Le menu du système bloquerait l'essai : on envoie la commande de la ligne.
+const choisir = (menu, n) => js(ui, `window.ipc.postMessage(${JSON.stringify(JSON.stringify(menu[n].commande))})`);
+const alignes = async () => {
+  // Une étiquette qui arrive glisse encore : attendre qu'elle soit posée.
+  await js(ui, `Promise.all([...document.querySelectorAll("#onglets li")].flatMap((l) => l.getAnimations()).map((a) => a.finished)).then(() => true)`);
+  const milieux = await js(ui, `[...document.querySelectorAll(".etiquette, #onglets li[data-id] .fav")].filter((e) => e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; })`);
+  assert.ok(Math.max(...milieux) - Math.min(...milieux) <= 0.6, `milieux : ${milieux}`);
+  return milieux[0] && js(ui, `document.querySelector(".etiquette").getBoundingClientRect().top`);
+};
+
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

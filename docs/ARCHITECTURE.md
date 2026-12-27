@@ -1,6 +1,6 @@
 # Architecture
 
-État : tout est fait sauf l'étape 4 (espaces). Ses fichiers sont prévus, pas écrits.
+État : les étapes 1 à 7 sont faites.
 
 ## Principe
 
@@ -34,7 +34,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | `src/blocage.rs` | Bloqueur : décide, et donne ce qu'il faut cacher | 3 |
 | `src/listes.rs` | Listes de filtres : téléchargement et préparation, en arrière-plan | 3 |
 | `src/bilan.rs` | Nombre de blocages du jour | 3 |
-| `src/espaces.rs` | Espaces séparés | 4 |
+| `src/espaces.rs` | Espaces séparés, dans `espaces.json` | 4 |
 | `src/veille.rs` | Mise en veille des onglets : quand figer, quand fermer | 5 |
 
 ## Règles
@@ -69,12 +69,15 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - `cargo test -- --ignored` : le vrai téléchargement des listes.
 
 - `cargo test` : logique et règles de sécurité.
-- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille` en dernier pour la seconde suite ; les deux peuvent tourner ensemble.
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces` ou `groupes` en dernier pour les autres suites ; les quatre peuvent tourner ensemble.
 
 ## Données
 
 - Windows : `%LOCALAPPDATA%\Hivora Browser`. Jamais dans le kDrive.
-- `favoris.json` porte un numéro de version ; chaque changement de format a sa migration et son test. Un fichier abîmé est mis de côté, jamais effacé ; celui d'une version plus récente n'est pas touché.
+- Raccourcis : les favoris de l'espace dont `montre` est vrai. Groupes (`src/onglets.rs`) : les onglets d'un groupe se suivent toujours dans la liste ; un groupe vide disparaît.
+- Clic droit : l'interface envoie les lignes et leur commande, `plateforme::menu` montre un menu du système (lui seul passe par-dessus un site), puis la commande choisie est exécutée.
+- Espaces : Personnel garde le profil et les fichiers d'origine ; les autres ont un profil du moteur à leur nom et un dossier `espaces/<id>` (favoris, historique). Réglages, bloqueur et liste des téléchargements sont communs. Supprimer un espace efface son profil et son dossier, et coupe ses téléchargements en cours.
+- `favoris.json` et `espaces.json` portent un numéro de version ; chaque changement de format a sa migration et son test. Un fichier abîmé est mis de côté, jamais effacé ; celui d'une version plus récente n'est pas touché.
 - L'historique ajoute une ligne par visite, sans réécrire le fichier. SQLite seulement si ce volume devient lent.
 - « Tout effacer » vide aussi l'historique du moteur, pas les cookies.
 

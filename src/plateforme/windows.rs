@@ -20,7 +20,8 @@ use webview2_com::{
     ProcessFailedEventHandler, SourceChangedEventHandler, StateChangedEventHandler,
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::System::Com::IStream;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -30,16 +31,19 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetWindowLongW, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
-    SM_CYSIZEFRAME, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetWindowPos, WM_NCCALCSIZE, WS_THICKFRAME,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_STYLE, GetWindowLongW, HWND_TOP, IsZoomed,
+    MF_CHECKED, MF_SEPARATOR, MF_STRING, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{Fin, Signal, SurRaccourci};
 use crate::blocage::{Bloqueur, Page};
-use crate::commandes::{Raccourci, Volet};
+use crate::commandes::{Choix, Raccourci, Volet};
+use crate::espaces::PERSONNEL;
 use crate::listes::Reponse;
 use crate::telechargements::{Etat, Suivi};
 use crate::veille::{Delais, Figee};
@@ -117,6 +121,36 @@ unsafe extern "system" fn sans_titre(
         };
         (*zone).rgrc[0].top = haut + depasse;
         reponse
+    }
+}
+
+/// Un menu du système à cet endroit de la fenêtre. Rend le rang de la ligne choisie.
+pub fn menu(fenetre: &Window, x: f64, y: f64, choix: &[Choix]) -> Option<usize> {
+    let echelle = fenetre.scale_factor();
+    let hwnd = HWND(fenetre.hwnd() as _);
+    let mut point = POINT {
+        x: (x * echelle) as i32,
+        y: (y * echelle) as i32,
+    };
+    // SAFETY: la fenêtre est vivante et appartient à ce fil ; le menu est détruit ici.
+    unsafe {
+        let menu = CreatePopupMenu().ok()?;
+        for (i, c) in choix.iter().enumerate() {
+            let genre = match (&c.commande, c.coche) {
+                (None, _) => MF_SEPARATOR,
+                (_, true) => MF_STRING | MF_CHECKED,
+                (_, false) => MF_STRING,
+            };
+            // Un « & » seul soulignerait la lettre suivante.
+            let texte = HSTRING::from(c.texte.replace('&', "&&"));
+            _ = AppendMenuW(menu, genre, i + 1, &texte);
+        }
+        _ = ClientToScreen(hwnd, &mut point);
+        _ = SetForegroundWindow(hwnd); // sinon un clic ailleurs ne le ferme pas
+        let options = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
+        let choisi = TrackPopupMenu(menu, options, point.x, point.y, None, hwnd, None);
+        _ = DestroyMenu(menu);
+        usize::try_from(choisi.0).ok()?.checked_sub(1)
     }
 }
 
@@ -754,6 +788,27 @@ pub fn effacer_historique(vue: &WebView) -> Result<()> {
                 COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
                 &ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))),
             )
+    }
+}
+
+/// Efface un profil : cookies, connexions, cache. Le moteur ferme toutes ses vues.
+pub fn supprimer_profil(vue: &WebView) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.webview()
+            .cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .cast::<ICoreWebView2Profile8>()?
+            .Delete()
+    }
+}
+
+/// Une vue dont les données restent dans le profil de cet espace.
+pub fn dans_le_profil<'a>(vue: WebViewBuilder<'a>, espace: &str) -> WebViewBuilder<'a> {
+    if espace == PERSONNEL {
+        vue // le profil d'origine, d'avant les espaces
+    } else {
+        vue.with_profile_name(espace)
     }
 }
 

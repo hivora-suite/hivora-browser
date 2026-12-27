@@ -29,7 +29,8 @@ fn recherche(texte: &str) -> String {
     url.into()
 }
 
-fn comme_adresse(texte: &str) -> Option<String> {
+/// `None` si ce n'est pas l'adresse d'un site.
+pub fn comme_adresse(texte: &str) -> Option<String> {
     if texte.contains(char::is_whitespace) {
         return None;
     }

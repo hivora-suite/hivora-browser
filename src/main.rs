@@ -4,6 +4,7 @@ mod adresse;
 mod bilan;
 mod blocage;
 mod commandes;
+mod espaces;
 mod favoris;
 mod fenetre;
 mod fichiers;
@@ -32,8 +33,8 @@ pub enum Evenement {
     Titre(Id, String),
     /// L'onglet, le numéro du téléchargement, où il en est.
     Telechargement(Id, u64, Suivi),
-    /// Un lien demande un nouvel onglet.
-    Lien(String),
+    /// Un lien de cet onglet en demande un nouveau.
+    Lien(Id, String),
     /// Les listes du bloqueur sont prêtes ou ont changé.
     Filtres(Vec<u8>),
 }
