@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::adresse::Moteur;
 use crate::espaces::Couleur;
 use crate::onglets::Id;
+use crate::profil::Changement;
 use crate::reglages::{Sombre, Theme};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -34,14 +35,38 @@ pub enum Commande {
         adresse: String,
         titre: String,
     },
-    /// Une adresse tapée dans les raccourcis.
+    /// Une adresse tapée dans le volet des favoris.
     AjouterFavori {
         texte: String,
     },
-    /// Dans les raccourcis, ou seulement dans les favoris.
+    /// En accès rapide, ou seulement dans le volet des favoris.
     MontrerFavori {
         adresse: String,
         montre: bool,
+    },
+    /// Ouvre le champ de son nom, après un choix dans un menu.
+    NommerFavori {
+        adresse: String,
+    },
+    /// Avec ce favori dedans, s'il y en a un.
+    CreerDossier {
+        adresse: Option<String>,
+    },
+    NommerDossier {
+        id: u32,
+    },
+    RenommerDossier {
+        id: u32,
+        nom: String,
+    },
+    /// Ses favoris en sortent.
+    SupprimerDossier {
+        id: u32,
+    },
+    /// Sans dossier : hors de tout dossier.
+    RangerFavori {
+        adresse: String,
+        dossier: Option<u32>,
     },
     /// Sans groupe : un nouveau.
     Grouper {
@@ -123,9 +148,11 @@ pub enum Commande {
     },
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
+    Profil(Changement),
     /// Change les réglages donnés, et eux seuls.
     Regler {
         cote: Option<bool>,
+        rail: Option<bool>,
         theme: Option<Theme>,
         sombre: Option<Sombre>,
         accueil: Option<bool>,
@@ -146,12 +173,12 @@ pub enum Volet {
     Historique,
     Telechargements,
     Espaces,
-    Raccourcis,
     Favoris,
     Reglages,
+    Profil,
 }
 
-/// Une ligne de menu ; sans commande, un trait.
+/// Une ligne de menu : une commande, un sous-menu, un simple titre, ou un trait si elle est vide.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Choix {
     #[serde(default)]
@@ -159,6 +186,8 @@ pub struct Choix {
     #[serde(default)]
     pub coche: bool,
     pub commande: Option<Box<Commande>>,
+    #[serde(default)]
+    pub sous: Vec<Choix>,
 }
 
 /// `source` : la page qui envoie le message, d'après le moteur.

@@ -4,9 +4,319 @@
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
 <title>Hivora Browser</title>
-<link rel="stylesheet" href="../../ui/style.css">
-<script src="../../ui/textes.js" defer></script>
-<script src="../../ui/app.js" defer></script>
+<style>
+/* Clair : jetons de hivora-hub/app/globals.css. */
+:root {
+  --coque0: oklch(0.925 0.006 85); --barre: oklch(0.978 0.004 85); --fond0: oklch(0.95 0.005 85);
+  --carte: oklch(0.978 0.004 85); --champ: oklch(0.965 0.004 85);
+  --texte: oklch(0.2 0.012 60); --doux0: oklch(0.47 0.012 70);
+  --trait0: oklch(0.81 0.009 85); --miel: oklch(0.72 0.15 70); --sur-miel: oklch(0.2 0.03 60);
+  --c-miel: oklch(0.52 0.13 65); --c-bleu: oklch(0.5 0.11 210); --c-violet: oklch(0.5 0.13 300); --c-rouge: oklch(0.52 0.2 25); --c-vert: oklch(0.52 0.12 160);
+  --sur: #fff; --dose: 13%;
+  --danger: oklch(0.52 0.2 27); --ombre: oklch(0.35 0.04 60 / 0.16);
+  --net: cubic-bezier(0.22, 1, 0.36, 1); --ressort: cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+/* Sombre : propre au navigateur, plus froid que celui du Hub (docs/DESIGN.md). */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --coque0: oklch(0.19 0.012 270); --barre: oklch(0.245 0.012 275); --fond0: oklch(0.215 0.012 272);
+    --carte: oklch(0.255 0.013 275); --champ: oklch(0.215 0.012 272);
+    --texte: oklch(0.955 0.008 85); --doux0: oklch(0.74 0.014 80);
+    --trait0: oklch(0.4 0.015 275); --miel: oklch(0.8 0.16 76); --sur-miel: oklch(0.2 0.04 60);
+    --c-miel: oklch(0.78 0.14 75); --c-bleu: oklch(0.76 0.11 210); --c-violet: oklch(0.76 0.12 300); --c-rouge: oklch(0.74 0.17 25); --c-vert: oklch(0.76 0.12 160);
+    --sur: oklch(0.18 0.02 60); --dose: 17%;
+    --danger: oklch(0.72 0.17 27); --ombre: oklch(0 0 0 / 0.4);
+  }
+}
+/* Couleurs d'espace et de groupe : --nav-* de hivora-hub/app/globals.css. */
+[data-c="miel"] { --c: var(--c-miel); } [data-c="bleu"] { --c: var(--c-bleu); } [data-c="violet"] { --c: var(--c-violet); } [data-c="rouge"] { --c: var(--c-rouge); } [data-c="vert"] { --c: var(--c-vert); }
+/* L'espace teinte tout ce qui entoure le site. */
+body {
+  --e: var(--c, var(--c-miel));
+  --coque: color-mix(in oklab, var(--e) var(--dose), var(--coque0)); --fond: color-mix(in oklab, var(--e) 4%, var(--fond0));
+  --trait: color-mix(in oklab, var(--e) 25%, var(--trait0)); --doux: color-mix(in oklab, var(--texte) 25%, var(--doux0));
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { background: var(--fond); color: var(--texte); font: 14px Outfit, system-ui, sans-serif; user-select: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; padding: 0; background: none; }
+img { display: block; flex: none; }
+:focus-visible { outline: 2px solid var(--miel); outline-offset: 1px; }
+.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---- Disposition. Les tailles (60, 88, 41, 232) sont aussi dans src/fenetre.rs. ---- */
+body { display: grid; grid-template: "rail ong ong ctl" 41px "rail bou adr out" 47px "rail scene scene scene" minmax(0, 1fr) / 60px auto minmax(0, 1fr) auto; }
+.z-onglets { grid-area: ong; } .ctl { grid-area: ctl; } .z-boutons { grid-area: bou; } .z-adresse { grid-area: adr; }
+.scene { grid-area: scene; } #nom { grid-area: nom; } .z-outils { grid-area: out; } .z-rail { grid-area: rail; }
+#nom, .z-onglets h2 { display: none; }
+.z-onglets, .ctl { background: var(--coque); border-bottom: 1px solid var(--trait); }
+.z-boutons, .z-adresse, .z-outils { display: flex; align-items: center; background: var(--barre); border-bottom: 1px solid var(--trait); }
+.z-boutons { gap: 2px; padding: 0 10px; }
+.z-adresse { justify-content: center; }
+.z-outils { justify-content: end; gap: 2px; padding: 0 10px; }
+.scene { overflow: auto; }
+
+.cote { grid-template: "rail bou nom ctl" 41px "rail adr scene scene" 51px "rail ong scene scene" minmax(0, 1fr) "rail out scene scene" 47px / 60px 232px minmax(0, 1fr) auto; }
+.cote #nom { display: grid; place-items: center; min-width: 0; padding: 0 12px; background: var(--barre); border-bottom: 1px solid var(--trait); color: var(--doux); font-size: 12.5px; }
+.cote .ctl { background: var(--barre); }
+.cote .z-boutons, .cote .z-adresse, .cote .z-outils { background: var(--coque); }
+.cote .z-boutons, .cote .z-adresse, .cote .z-onglets, .cote .z-outils { border-right: 1px solid var(--trait); }
+.cote .z-adresse { padding: 0 10px; }
+.cote .z-outils { gap: 6px; padding: 0 10px; border-top: 1px solid var(--trait); border-bottom: 0; }
+.cote .z-outils .ic { flex: 1; border: 1px solid var(--trait); }
+
+/* ---- L'espace : où l'on est, ses raccourcis, puis les autres espaces. ---- */
+.z-rail { display: flex; flex-direction: column; min-height: 0; background: var(--coque); border-right: 1px solid var(--trait); }
+#ici { flex: none; height: 88px; display: grid; place-content: center; justify-items: center; gap: 5px; background: var(--e); color: var(--sur); }
+.cote #ici { height: 92px; }
+#ici:active { transform: none; }
+#ici[aria-pressed="true"] { background: var(--e); color: var(--sur); }
+#ici:focus-visible { outline-color: var(--sur); outline-offset: -4px; }
+.embleme { display: grid; place-items: center; border-radius: 10px; }
+#ici .embleme { width: 34px; height: 34px; background: color-mix(in oklab, var(--sur) 18%, transparent); font-size: 18px; font-weight: 600; }
+#ici small { max-width: 56px; font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.passe .embleme { animation: arrivee 0.4s var(--ressort); }
+@keyframes arrivee { from { transform: scale(0.5) rotate(-15deg); } }
+#racc { flex: 0 1 auto; min-height: 0; margin: 0; padding: 9px 0; list-style: none; display: grid; justify-items: center; gap: 5px; overflow: hidden auto; scrollbar-width: none; }
+.carre { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--trait); border-radius: 11px; background: var(--barre); }
+.carre:hover, #autres .plus:hover { border-color: var(--e); }
+.carre .fav { width: 24px; height: 24px; font-size: 14px; }
+.carre .fav:not(:has(img)) { background: none; }
+.carre .fav img { width: 22px; height: 22px; }
+.plus { background: none; border: 1px dashed var(--trait); color: var(--doux); }
+#autres { flex: none; margin-top: auto; padding: 9px 0; display: grid; justify-items: center; gap: 6px; border-top: 1px solid var(--trait); }
+#autres button { width: 32px; height: 32px; border-radius: 10px; font-weight: 600; }
+#autres [data-espace], .fav.couleur { background: var(--c); color: var(--sur); }
+#volet section > h3 { flex: none; margin: 0; padding: 11px 14px 0; font-size: 12.5px; font-weight: 500; color: var(--doux); }
+#volet section > h3 + .defile { margin-top: 9px; border-top: 1px solid var(--trait); }
+#nom-espace { border: 0; }
+#couleurs { flex: none; display: flex; gap: 9px; padding: 2px 14px 14px; border-bottom: 1px solid var(--trait); }
+#couleurs button { width: 30px; height: 30px; border-radius: 50%; background: var(--c); }
+#couleurs [aria-pressed="true"] { box-shadow: 0 0 0 2px var(--barre), 0 0 0 4px var(--texte); }
+#volet #couleurs button:focus-visible { outline-offset: 5px; }
+.note, .question { flex: none; margin: 0; padding: 11px 14px; font-size: 13px; color: var(--doux); }
+.note { border-top: 1px solid var(--trait); }
+.question { flex: 1; color: var(--texte); }
+#ajouter-site { display: flex; gap: 8px; }
+#ajouter-site input { flex: 1; min-width: 0; }
+#ajouter-site .principal { margin: 0; height: 34px; }
+.defile ul { margin: 0; padding: 0; list-style: none; }
+.regle { gap: 10px; height: 46px; padding: 0 14px; }
+.regle .nom { flex: 1; min-width: 0; height: 30px; padding: 6px; border: 1px solid transparent; border-radius: 7px; background: none; font-weight: 500; }
+.regle input.nom { padding: 0 5px; user-select: text; }
+.regle input.nom:hover, .regle input.nom:focus { border-color: var(--trait); background: var(--champ); }
+#volet .regle > .fermer { margin: 0; }
+/* Retirer et supprimer : au survol ou au clavier seulement, pour une liste calme. */
+#volet :is(.regle, #liste-espaces .element) > .fermer:not(:focus-visible) { opacity: 0; }
+#volet :is(.regle, #liste-espaces .element):hover > .fermer { opacity: 0.85; }
+.inter { flex: none; width: 36px; height: 21px; padding: 2px; border: 1px solid var(--doux); border-radius: 11px; transition: background 0.2s; }
+.inter::after { content: ""; display: block; width: 15px; height: 15px; border-radius: 50%; background: var(--doux); transition: transform 0.25s var(--ressort); }
+.inter[aria-checked="true"] { background: var(--e); border-color: var(--e); }
+.inter[aria-checked="true"]::after { transform: translateX(15px); background: var(--sur); }
+#volet .inter:focus-visible { outline-offset: 1px; }
+
+/* ---- Fenêtre ---- */
+#bord { position: fixed; inset: 0 0 auto; height: 4px; z-index: 9; cursor: ns-resize; }
+.agrandie #bord { display: none; }
+.ctl { display: flex; justify-content: end; }
+.ctl button { width: 45px; height: 34px; display: grid; place-items: center; color: var(--doux); transition: background 0.15s; }
+.ctl .i { width: 13px; height: 13px; }
+.ctl button:hover { background: color-mix(in oklch, var(--texte), transparent 88%); color: var(--texte); }
+#quitter:hover { background: #c42b1c; color: #fff; }
+.ctl button:focus-visible { outline-offset: -3px; }
+body:not(.agrandie) .petit, .agrandie .grand { display: none; }
+
+/* ---- Onglets ---- */
+.z-onglets { display: flex; align-items: end; gap: 3px; min-width: 0; padding: 0 8px; }
+#onglets { display: flex; min-width: 0; margin: 0 0 -1px; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+#onglets li { position: relative; display: flex; align-items: center; flex: 0 1 auto; width: 210px; min-width: 88px; height: 34px;
+  border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; color: var(--doux); transition: background 0.15s; animation: arriver 0.24s var(--net); }
+@keyframes arriver { from { opacity: 0; transform: translateY(8px); } }
+#onglets li:hover { background: color-mix(in oklch, var(--barre), transparent 45%); }
+#onglets li:has([aria-current]) { background: var(--barre); border-color: var(--trait); color: var(--texte); box-shadow: inset 0 2px 0 var(--miel); }
+#onglets li:not(:has([aria-current])) + li:not(:has([aria-current]))::before { content: ""; position: absolute; left: -1px; width: 1px; height: 16px; background: var(--trait); }
+.titre { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 2px 0 10px; text-align: left; border-radius: 8px; }
+.titre b { min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[aria-current] b { font-weight: 500; }
+.titre:focus-visible { outline-offset: -3px; }
+.fav { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; overflow: hidden; background: color-mix(in oklch, var(--texte), transparent 84%); color: var(--texte); font-size: 11px; font-weight: 600; }
+.fav:has(img) { background: none; }
+.charge .fav { animation: attendre 0.9s ease-in-out infinite alternate; }
+@keyframes attendre { to { opacity: 0.35; transform: scale(0.82); } }
+.veille b { font-style: italic; }
+.veille .fav { filter: grayscale(1); opacity: 0.6; }
+.fermer { flex: none; width: 22px; height: 22px; margin-right: 6px; line-height: 20px; font-size: 17px; border-radius: 6px; opacity: 0; }
+li:hover .fermer, [aria-current] + .fermer, .fermer:focus-visible { opacity: 0.85; }
+.fermer:hover { background: color-mix(in oklch, var(--texte), transparent 86%); }
+.z-onglets > .ic { margin-bottom: 1px; }
+
+/* Groupes : une étiquette, et un trait de sa couleur sous ses onglets. */
+#onglets li.tete-groupe { flex: none; width: auto; min-width: 0; margin-left: 3px; padding: 0 5px; box-shadow: inset 0 -3px 0 var(--c); }
+#onglets li.tete-groupe:hover { background: none; }
+#onglets li.tete-groupe::before, #onglets li.tete-groupe + li::before, #onglets li[hidden] + li::before { display: none; }
+#onglets li[data-id][data-c] { box-shadow: inset 0 -3px 0 var(--c); }
+#onglets li[data-id][data-c]:has([aria-current]) { box-shadow: inset 0 2px 0 var(--miel), inset 0 -3px 0 var(--c); }
+.etiquette { height: 23px; max-width: 160px; padding: 0 9px; border-radius: 12px; background: var(--c); color: var(--sur); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tete-groupe input { width: 120px; height: 25px; padding: 0 8px; outline: 0; font-size: 12.5px; user-select: text; }
+#onglets li.choisi { background: color-mix(in oklab, var(--e) 38%, var(--barre)); color: var(--texte); }
+
+.cote .z-onglets { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px; }
+.cote .z-onglets h2 { display: block; margin: 0 4px; font-size: 12px; font-weight: 500; color: var(--doux); pointer-events: none; }
+.cote #onglets { flex-direction: column; gap: 2px; margin: 0; overflow: hidden auto; scrollbar-width: thin; }
+.cote #onglets li { flex: none; width: 100%; border: 1px solid transparent; border-radius: 9px; }
+.cote #onglets li:has([aria-current]) { border-color: var(--trait); box-shadow: inset 2px 0 0 var(--miel); }
+.cote #onglets li::before { display: none; }
+.cote #onglets li.tete-groupe { width: 100%; height: 30px; margin: 4px 0 0; padding: 0; box-shadow: none; }
+.cote #onglets li[data-id][data-c] { width: calc(100% - 11px); margin-left: 11px; box-shadow: none; }
+.cote #onglets li[data-id][data-c]::before { content: ""; display: block; position: absolute; left: -8px; top: -3px; width: 3px; height: calc(100% + 6px); background: var(--c); }
+.cote .z-onglets > .ic { width: 100%; border: 1px dashed var(--trait); }
+
+/* ---- Navigation ---- */
+.ic { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--doux); }
+.ic:hover { background: color-mix(in oklch, var(--texte), transparent 90%); color: var(--texte); }
+.ic:disabled { opacity: 0.35; pointer-events: none; }
+.cote .v, body:not(.cote) .h { display: none; }
+.champ { border: 1px solid var(--trait); border-radius: 9px; background: var(--champ); transition: border-color 0.2s, box-shadow 0.2s; }
+.champ:focus-within { border-color: var(--miel); box-shadow: 0 0 0 3px color-mix(in oklch, var(--miel), transparent 70%); }
+#barre { display: flex; align-items: center; width: 100%; max-width: 760px; min-width: 0; height: 34px; padding-left: 9px; }
+#danger { flex: none; padding-left: 3px; color: var(--danger); font-weight: 500; }
+.cote #danger { font-size: 12px; }
+.saisie { position: relative; flex: 1; min-width: 0; height: 100%; }
+.saisie input { width: 100%; height: 100%; padding: 0 9px; border: 0; outline: 0; background: none; user-select: text; }
+/* Au repos, le domaine ressort et le reste s'efface ; au focus, le champ normal revient. */
+#lisible { position: absolute; inset: 0; padding: 0 9px; line-height: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; color: var(--doux); }
+#lisible b { font-weight: 500; color: var(--texte); }
+#adresse:not(:focus):not(:placeholder-shown) { color: transparent; }
+#adresse:focus + #lisible { display: none; }
+input::placeholder { color: var(--doux); opacity: 1; }
+
+#bouclier { flex: none; display: flex; align-items: center; gap: 4px; height: 24px; margin-right: 3px; padding: 0 7px; border-radius: 7px; background: color-mix(in oklch, var(--miel), transparent 78%); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#bouclier:hover { background: color-mix(in oklch, var(--miel), transparent 62%); }
+#bouclier .i { width: 14px; height: 14px; }
+#bouclier[aria-pressed="true"] .barre { display: none; }
+#bouclier[aria-pressed="false"] { background: color-mix(in oklch, var(--texte), transparent 88%); color: var(--doux); font-weight: 500; }
+.joue#bouclier .i { animation: eclore 0.55s var(--ressort); }
+#etoile { width: 28px; height: 28px; margin-right: 3px; }
+#etoile .i { width: 17px; height: 17px; }
+#etoile[aria-pressed="true"] .i { fill: var(--miel); stroke: var(--miel); }
+
+/* ---- Volet : à côté du site, jamais dessus. Les tailles (340, 240) sont aussi dans src/fenetre.rs. ---- */
+[data-volet][aria-pressed="true"] { background: color-mix(in oklch, var(--miel), transparent 74%); color: var(--texte); }
+#telechargements.actif::before { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--miel); border: 1px solid var(--barre); }
+#volet { position: fixed; top: 88px; right: 0; bottom: 0; width: 340px; z-index: 2; display: flex; flex-direction: column; background: var(--barre); border-left: 1px solid var(--trait); animation: glisser 0.24s var(--net); }
+@keyframes glisser { from { opacity: 0; transform: translateX(24px); } }
+.avec-volet .scene { margin-right: 340px; }
+.cote #volet { top: 41px; left: 292px; right: auto; border-left: 0; border-right: 1px solid var(--trait); animation-name: glisser-cote; }
+@keyframes glisser-cote { from { opacity: 0; transform: translateX(-24px); } }
+.cote.avec-volet .scene { margin: 0 0 0 340px; }
+@media (max-width: 639.9px) { body:not(.cote) #volet { left: 60px; width: auto; } }
+@media (max-width: 871.9px) { .cote #volet { right: 0; width: auto; } }
+#volet header { display: flex; align-items: center; justify-content: space-between; height: 46px; flex: none; padding: 0 8px 0 14px; border-bottom: 1px solid var(--trait); }
+#volet header h2 { margin: 0; font-size: 15px; font-weight: 600; }
+#volet .fermer { opacity: 0.85; margin: 0; }
+#volet section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ligne { display: flex; align-items: center; gap: 12px; flex: none; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--trait); text-align: left; }
+.ligne .i { color: var(--doux); }
+.ligne span { flex: 1; }
+.ligne kbd { font: inherit; font-size: 12px; color: var(--doux); }
+.ligne:hover, .page:hover { background: color-mix(in oklch, var(--miel), transparent 88%); }
+.ligne.b:active, .page.b:active { transform: scale(0.98); }
+.ligne.joue::after, .page.joue::after { animation-name: onde-dedans; }
+#volet button:focus-visible { outline-offset: -3px; }
+.tri { flex: none; padding: 10px 14px; border-bottom: 1px solid var(--trait); }
+.tri input { width: 100%; height: 34px; padding: 0 11px; outline: 0; user-select: text; }
+.tri input:focus { border-color: var(--miel); box-shadow: 0 0 0 3px color-mix(in oklch, var(--miel), transparent 70%); }
+.defile { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: hidden auto; list-style: none; }
+.defile h3 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 7px 14px; font-size: 12px; font-weight: 500; color: var(--doux); background: var(--fond); border-bottom: 1px solid var(--trait); }
+.defile .rien { margin: 0; padding: 18px 14px; color: var(--doux); }
+.element { display: flex; align-items: center; border-bottom: 1px solid var(--trait); }
+#volet .element > .fermer { margin-right: 10px; }
+.element > .actions:last-child { margin-right: 14px; }
+.page { flex: 1; min-width: 0; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; padding: 7px 8px 7px 14px; text-align: left; }
+.page .fav { grid-row: span 2; }
+.page b, .page small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page b { grid-column: 2 / -1; font-weight: 500; }
+.page b:last-child { grid-row: span 2; }
+#liste-espaces .page { min-height: 48px; grid-template-columns: 24px minmax(0, 1fr) auto; }
+#liste-espaces .fav { width: 24px; height: 24px; border-radius: 7px; font-size: 13px; }
+.page small { font-size: 12.5px; color: var(--doux); }
+.page:disabled { cursor: default; }
+.page:disabled:not(:has(progress)) b { font-weight: 400; color: var(--doux); }
+progress { grid-column: 2 / -1; width: 100%; height: 5px; margin: 5px 0 2px; accent-color: var(--miel); }
+.actions { display: flex; gap: 8px; flex: none; margin-right: 8px; font-size: 12.5px; }
+.actions button, #volet footer button { text-decoration: underline; text-decoration-color: var(--miel); text-underline-offset: 3px; }
+#avis { flex: none; margin: 0; padding: 12px 14px; background: color-mix(in oklch, var(--miel), transparent 78%); border-bottom: 1px solid var(--trait); }
+#volet footer { flex: none; display: flex; justify-content: end; padding: 11px 14px; border-top: 1px solid var(--trait); font-size: 13px; }
+#volet footer:has([hidden]) { display: none; }
+
+/* ---- Accueil et erreurs ---- */
+main { animation: entrer 0.28s var(--net); }
+@keyframes entrer { from { opacity: 0; transform: translateY(6px); } }
+#accueil { max-width: 860px; margin: 0 auto; padding: max(28px, 14vh) 28px 28px; }
+.tete { display: flex; align-items: center; gap: 15px; margin-bottom: 20px; }
+h1 { margin: 0; font-size: 29px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
+#accueil .embleme { flex: none; width: 54px; height: 54px; border-radius: 15px; background: var(--e); color: var(--sur); font-size: 27px; font-weight: 600; }
+.tete p { margin: 0; color: var(--doux); }
+#recherche { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 7px 0 16px; border-radius: 12px; background: var(--carte); color: var(--doux); font-size: 16px; box-shadow: 0 1px 2px var(--ombre), 0 6px 16px -8px var(--ombre); }
+#recherche input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--texte); user-select: text; }
+.go { width: 46px; height: 38px; border-radius: 9px; display: grid; place-items: center; }
+.go, .principal { background: var(--miel); color: var(--sur-miel); border: 1px solid color-mix(in oklch, var(--miel), black 12%); }
+.go:hover, .principal:hover { background: color-mix(in oklch, var(--miel), black 7%); }
+.pan { margin-top: 18px; border: 1px solid var(--trait); border-radius: 12px; background: var(--carte); overflow: hidden; }
+.pan h2 { display: flex; justify-content: space-between; margin: 0; padding: 9px 14px; font-size: 12.5px; font-weight: 500; color: var(--doux); background: color-mix(in oklch, var(--coque), transparent 45%); border-bottom: 1px solid var(--trait); }
+#personnaliser { border-radius: 4px; color: var(--texte); text-decoration: underline; text-decoration-color: var(--miel); text-underline-offset: 3px; }
+#aucun, .defile .rien { margin: 0; padding: 18px 14px; color: var(--doux); }
+#aucun { border-bottom: 1px solid var(--trait); }
+#favoris { padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); margin: 0 -1px -1px 0; }
+#favoris li { position: relative; min-width: 0; border-right: 1px solid var(--trait); border-bottom: 1px solid var(--trait); }
+#favoris .tuile { display: grid; justify-items: center; gap: 8px; width: 100%; padding: 14px 8px 11px; }
+#favoris button.tuile:hover { background: color-mix(in oklch, var(--miel), transparent 88%); }
+#favoris .tuile:focus-visible { outline-offset: -3px; }
+#favoris .tuile.b:active { transform: scale(0.96); }
+#favoris .tuile.joue::after { animation-name: onde-dedans; }
+@keyframes onde-dedans { from { opacity: 0.9; } to { opacity: 0; } }
+#favoris .fav { width: 34px; height: 34px; border-radius: 9px; font-size: 16px; }
+#favoris .fav img { width: 28px; height: 28px; }
+#favoris b { max-width: 100%; font-size: 13px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bilan p { margin: 0; padding: 12px 14px; color: var(--doux); }
+#bilan b { margin-right: 4px; font-size: 21px; font-weight: 600; color: var(--texte); font-variant-numeric: tabular-nums; }
+#erreur { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px 24px 12vh; text-align: center; }
+#erreur h2 { margin: 6px 0 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+#erreur p { margin: 0; max-width: 520px; color: var(--doux); }
+#erreur .mono { max-width: min(720px, 100%); font: 13px "JetBrains Mono", monospace; overflow-wrap: anywhere; user-select: text; }
+.principal { margin-top: 8px; height: 36px; padding: 0 16px; border-radius: 8px; font-weight: 500; }
+
+/* ---- Clic : le bouton s'enfonce, rebondit, et son icône fait son propre geste. ---- */
+.b { position: relative; transition: background 0.15s, opacity 0.15s, transform 0.32s var(--ressort); }
+.b:active { transform: scale(0.86); transition-duration: 0.15s, 0.15s, 0.06s; }
+.b.joue::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; border: 2px solid var(--miel); animation: onde 0.45s var(--net) both; }
+@keyframes onde { from { opacity: 0.9; transform: scale(0.8); } to { opacity: 0; transform: scale(1.25); } }
+.cote #nouveau:active { transform: scale(0.97); }
+.joue .g-recharger { animation: tour 0.6s var(--net); }
+@keyframes tour { to { transform: rotate(360deg); } }
+.joue .g-precedent { animation: gauche 0.4s var(--net); }
+@keyframes gauche { 40% { transform: translateX(-6px); } }
+.joue .g-suivant { animation: droite 0.4s var(--net); }
+@keyframes droite { 40% { transform: translateX(6px); } }
+.joue .g-etoile { animation: eclore 0.55s var(--ressort); }
+@keyframes eclore { from { transform: scale(0.3) rotate(-70deg); } }
+.joue .g-telechargements { animation: bas 0.5s var(--ressort); }
+@keyframes bas { 35% { transform: translateY(5px); } }
+.joue .g-menu { animation: ecrase 0.35s var(--ressort); }
+@keyframes ecrase { 40% { transform: scaleY(0.45); } }
+.joue .g-historique { animation: remonter 0.6s var(--net); }
+@keyframes remonter { to { transform: rotate(-360deg); } }
+.joue .g-nouveau { animation: quart 0.4s var(--ressort); }
+@keyframes quart { from { transform: rotate(-90deg); } }
+.joue .g-disposer { animation: retourner 0.4s var(--ressort); }
+@keyframes retourner { from { transform: rotate(90deg) scale(0.7); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
 <style>
 @font-face { font-family: Outfit; src: url(../../ui/polices/outfit-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
 /* Clair : les valeurs actuelles, reprises pour pouvoir le forcer. */
@@ -215,5 +525,797 @@ addEventListener("DOMContentLoaded", () => {
 </main>
 </div>
 <div id="propos"><b>Thème sombre :</b><button data-v="graphite">1. Graphite</button><button data-v="nuit">2. Nuit bleue</button><button data-v="pierre">3. Pierre (le Hub)</button><button data-v="actuel">Actuel</button></div>
+<script>
+"use strict";
+const TEXTES = {
+  fr: {
+    nouveau: "Nouvel onglet (Ctrl+T)", fermer: "Fermer l'onglet", precedent: "Page précédente (Alt+←)",
+    suivant: "Page suivante (Alt+→)", recharger: "Recharger (Ctrl+R)", adresse: "Adresse ou recherche",
+    saisir: "Rechercher ou saisir une adresse", aller: "Aller", accueil: "Accueil", nonSecurise: "Non sécurisé",
+    reessayer: "Réessayer", onglets: "Onglets", bonjour: "Bonjour", bonsoir: "Bonsoir",
+    versCote: "Mettre les onglets sur le côté", versHaut: "Mettre les onglets en haut",
+    reduire: "Réduire", agrandir: "Agrandir", restaurer: "Restaurer", quitter: "Fermer",
+    espaces: "Cet espace : nom, couleur, autres espaces", espacesCourt: "Espaces", cetEspace: "Cet espace", tousEspaces: "Tous les espaces",
+    noteEspaces: "Chaque espace a ses propres connexions, onglets, raccourcis et historique.",
+    nomsEspaces: { personnel: "Personnel", travail: "Travail" }, nomEspace: "Nom de l'espace", nouvelEspace: "Nouvel espace",
+    titreEspace: (nom) => `Espace ${nom}`, allerEspace: (nom) => `Aller dans l'espace ${nom}`,
+    couleur: "Couleur", couleurs: { miel: "Miel", bleu: "Bleu", violet: "Violet", rouge: "Rouge", vert: "Vert" },
+    espaceActif: "Affiché", renommer: "Renommer", supprimer: "Supprimer", ajouter: "Ajouter",
+    raccourcisCourt: "Raccourcis", personnaliser: "Personnaliser", choisirRaccourcis: "Choisir les raccourcis",
+    adresseSite: "Adresse d'un site", favorisCourt: "Favoris",
+    montrer: (nom) => `Montrer dans les raccourcis : ${nom}`,
+    groupe: "Groupe", nomGroupe: "Nom du groupe", plier: "Replier ou déplier",
+    nouveauGroupe: (n) => n > 1 ? `Nouveau groupe avec ces ${n} onglets` : "Nouveau groupe",
+    versGroupe: (nom) => `Ajouter à « ${nom} »`, sortirGroupe: "Retirer du groupe",
+    dissocier: "Dissocier le groupe", fermerGroupe: "Fermer le groupe",
+    supprimerEspace: (nom) => `Supprimer « ${nom} », avec ses connexions, favoris et historique ?`,
+    enVeille: "En veille : sa mémoire est libérée",
+    menu: "Menu", fermerVolet: "Fermer le volet (Échap)", nouvelOnglet: "Nouvel onglet",
+    historique: "Historique (Ctrl+H)", historiqueCourt: "Historique",
+    telechargements: "Téléchargements (Ctrl+J)", telechargementsCourt: "Téléchargements",
+    imprimer: "Imprimer la page", quitterHivora: "Quitter Hivora",
+    chercher: "Chercher dans l'historique", hier: "Hier", aucuneVisite: "Aucune page.",
+    effacer: "Tout effacer", confirmer: "Effacer vraiment ?", vider: "Vider la liste",
+    aucunFichier: "Aucun téléchargement.", annuler: "Annuler", dossier: "Dossier",
+    avisQuitter: "Un téléchargement est en cours. Fermer encore une fois la fenêtre l'arrêtera.",
+    etats: { fini: "", annule: "Annulé", echec: "Interrompu", absent: "Fichier déplacé ou supprimé" },
+    unites: ["o", "Ko", "Mo", "Go"],
+    aujourdhui: "Aujourd'hui", sansBlocage: "Désactivé",
+    bloques: (n) => n > 1 ? "pubs et traqueurs bloqués" : "pub ou traqueur bloqué",
+    couperBlocage: (n) => `Pubs et traqueurs bloqués sur cette page : ${n}. Le site marche mal ? Cliquez pour désactiver le blocage ici.`,
+    remettreBlocage: "Blocage désactivé sur ce site. Cliquez pour le réactiver.",
+    favoris: "Favoris", ajouterFavori: "Ajouter aux favoris (Ctrl+D)", oterFavori: "Retirer des favoris (Ctrl+D)",
+    aucunFavori: "Sur un site, cliquez sur l'étoile de la barre d'adresse : il apparaîtra ici.",
+    retirer: "Retirer", nomFavori: "Nom du favori",
+    introuvable: ["Site introuvable", "Ce nom n'existe pas ou n'a pas pu être vérifié. Regardez s'il est bien écrit."],
+    horsLigne: ["Pas de connexion à Internet", "Vérifiez le Wi-Fi ou le câble réseau, puis réessayez."],
+    delai: ["Le site ne répond pas", "Il met trop de temps à répondre. Réessayez dans un moment."],
+    connexion: ["Connexion impossible", "Le site a refusé ou coupé la connexion. Il est peut-être en panne."],
+    plantage: ["Cette page s'est arrêtée", "Vos autres onglets ne sont pas touchés. Vous pouvez la rouvrir."],
+  },
+  en: {
+    nouveau: "New tab (Ctrl+T)", fermer: "Close tab", precedent: "Back (Alt+←)",
+    suivant: "Forward (Alt+→)", recharger: "Reload (Ctrl+R)", adresse: "Address or search",
+    saisir: "Search or enter an address", aller: "Go", accueil: "Home", nonSecurise: "Not secure",
+    reessayer: "Try again", onglets: "Tabs", bonjour: "Hello", bonsoir: "Good evening",
+    versCote: "Move tabs to the side", versHaut: "Move tabs to the top",
+    reduire: "Minimize", agrandir: "Maximize", restaurer: "Restore", quitter: "Close",
+    espaces: "This space: name, color, other spaces", espacesCourt: "Spaces", cetEspace: "This space", tousEspaces: "All spaces",
+    noteEspaces: "Each space has its own sign-ins, tabs, shortcuts and history.",
+    nomsEspaces: { personnel: "Personal", travail: "Work" }, nomEspace: "Space name", nouvelEspace: "New space",
+    titreEspace: (nom) => `${nom} space`, allerEspace: (nom) => `Go to the ${nom} space`,
+    couleur: "Color", couleurs: { miel: "Honey", bleu: "Blue", violet: "Purple", rouge: "Red", vert: "Green" },
+    espaceActif: "Showing", renommer: "Rename", supprimer: "Delete", ajouter: "Add",
+    raccourcisCourt: "Shortcuts", personnaliser: "Customize", choisirRaccourcis: "Choose shortcuts",
+    adresseSite: "Site address", favorisCourt: "Favorites",
+    montrer: (nom) => `Show in shortcuts: ${nom}`,
+    groupe: "Group", nomGroupe: "Group name", plier: "Collapse or expand",
+    nouveauGroupe: (n) => n > 1 ? `New group with these ${n} tabs` : "New group",
+    versGroupe: (nom) => `Add to “${nom}”`, sortirGroupe: "Remove from group",
+    dissocier: "Ungroup", fermerGroupe: "Close group",
+    supprimerEspace: (nom) => `Delete “${nom}” with its sign-ins, favorites and history?`,
+    enVeille: "Asleep: its memory is freed",
+    menu: "Menu", fermerVolet: "Close panel (Esc)", nouvelOnglet: "New tab",
+    historique: "History (Ctrl+H)", historiqueCourt: "History",
+    telechargements: "Downloads (Ctrl+J)", telechargementsCourt: "Downloads",
+    imprimer: "Print page", quitterHivora: "Quit Hivora",
+    chercher: "Search history", hier: "Yesterday", aucuneVisite: "No pages.",
+    effacer: "Clear all", confirmer: "Really clear?", vider: "Clear list",
+    aucunFichier: "No downloads.", annuler: "Cancel", dossier: "Folder",
+    avisQuitter: "A download is in progress. Closing the window again will stop it.",
+    etats: { fini: "", annule: "Canceled", echec: "Interrupted", absent: "File moved or deleted" },
+    unites: ["B", "KB", "MB", "GB"],
+    aujourdhui: "Today", sansBlocage: "Off",
+    bloques: (n) => n === 1 ? "ad or tracker blocked" : "ads and trackers blocked",
+    couperBlocage: (n) => `Ads and trackers blocked on this page: ${n}. Site not working? Click to turn blocking off here.`,
+    remettreBlocage: "Blocking is off on this site. Click to turn it back on.",
+    favoris: "Favorites", ajouterFavori: "Add to favorites (Ctrl+D)", oterFavori: "Remove from favorites (Ctrl+D)",
+    aucunFavori: "On any site, click the star in the address bar: it will show up here.",
+    retirer: "Remove", nomFavori: "Favorite name",
+    introuvable: ["Site not found", "This name doesn't exist or couldn't be checked. Make sure it is spelled correctly."],
+    horsLigne: ["No Internet connection", "Check your Wi-Fi or network cable, then try again."],
+    delai: ["The site isn't responding", "It is taking too long to answer. Try again in a moment."],
+    connexion: ["Can't connect", "The site refused or dropped the connection. It may be down."],
+    plantage: ["This page stopped working", "Your other tabs are not affected. You can open it again."],
+  },
+};
+const LANGUE = navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en";
+const T = TEXTES[LANGUE];
+"use strict";
+const $ = (id) => document.getElementById(id);
+const envoyer = (action, reste) => window.ipc.postMessage(JSON.stringify({ action, ...reste }));
+
+document.documentElement.lang = LANGUE;
+for (const e of document.querySelectorAll("[data-aide]")) {
+  e.setAttribute("aria-label", T[e.dataset.aide]);
+  if (e.tagName === "BUTTON") e.title = T[e.dataset.aide];
+}
+for (const e of document.querySelectorAll("[data-indice]")) e.placeholder = T[e.dataset.indice];
+for (const e of document.querySelectorAll("[data-texte]")) e.textContent = T[e.dataset.texte];
+
+let montre = { id: 0, adresse: "" };
+let cote = false;
+const icones = new Map();
+
+// Tant que le site n'a pas donné d'icône : la première lettre de son nom.
+function image(o) {
+  if (!o.adresse) return "logo.svg";
+  const i = icones.get(o.id);
+  return i?.hote === hote(o) ? i.donnees : ""; // jamais l'icône du site d'avant
+}
+function hote(o) {
+  try { return new URL(o.adresse).hostname; } catch { return ""; }
+}
+function lettre(o) {
+  return hote(o).replace(/^www\./, "").slice(0, 1).toUpperCase();
+}
+function iconeDuSite(id, donnees) {
+  const o = dernier?.onglets.find((o) => o.id === id);
+  if (o && donnees) icones.set(id, { hote: hote(o), donnees }); else icones.delete(id);
+  const li = document.querySelector(`#onglets li[data-id="${id}"]`);
+  if (o && li) dessinerIcone(li.querySelector(".fav"), o);
+}
+function dessinerIcone(fav, o, src = image(o)) {
+  if (fav.dataset.src === src && (src || fav.textContent === lettre(o))) return;
+  fav.dataset.src = src;
+  if (!src) return fav.replaceChildren(lettre(o));
+  const img = new Image(18, 18);
+  img.alt = "";
+  img.src = src;
+  fav.replaceChildren(img);
+}
+let dernier;
+
+// Titres et adresses viennent des sites : toujours en texte, jamais en HTML.
+function creerOnglet(id) {
+  const li = document.createElement("li");
+  li.dataset.id = id;
+  const titre = document.createElement("button");
+  titre.className = "titre";
+  const fav = document.createElement("span");
+  fav.className = "fav";
+  fav.setAttribute("aria-hidden", "true");
+  titre.append(fav, document.createElement("b"));
+  titre.onclick = (e) => {
+    if (e.shiftKey) return choisirJusqua(id);
+    if (e.ctrlKey) return choisirAussi(id);
+    choisis.clear();
+    envoyer("activer", { id });
+    marquerChoisis();
+  };
+  li.oncontextmenu = (e) => {
+    const ids = choisis.has(id) ? visibles().filter((i) => choisis.has(i)) : [id];
+    if (ids.length === 1) { choisis.clear(); marquerChoisis(); }
+    ouvrirMenu(e, choixOnglets(ids));
+  };
+  const fermer = document.createElement("button");
+  fermer.className = "fermer b";
+  fermer.textContent = "×";
+  fermer.onclick = () => envoyer("fermer", { id });
+  li.onauxclick = (e) => { if (e.button === 1) envoyer("fermer", { id }); };
+  li.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
+  li.append(titre, fermer);
+  return li;
+}
+
+// ---- Plusieurs onglets à la fois : Maj+clic pour une suite, Ctrl+clic un par un.
+const choisis = new Set();
+let ancre = 0, rangement = "";
+const visibles = () => [...document.querySelectorAll("#onglets li[data-id]:not([hidden])")].map((li) => Number(li.dataset.id));
+function choisirJusqua(id) {
+  const ids = visibles();
+  const depuis = choisis.size && ids.includes(ancre) ? ancre : dernier.actif;
+  const [a, b] = [ids.indexOf(depuis), ids.indexOf(id)].sort((x, y) => x - y);
+  choisis.clear();
+  for (const i of ids.slice(a, b + 1)) choisis.add(i);
+  ancre = depuis;
+  marquerChoisis();
+}
+function choisirAussi(id) {
+  if (!choisis.size) choisis.add(dernier.actif);
+  if (!choisis.delete(id)) choisis.add(id);
+  ancre = id;
+  marquerChoisis();
+}
+function marquerChoisis() {
+  for (const li of document.querySelectorAll("#onglets li[data-id]")) {
+    const choisi = choisis.has(Number(li.dataset.id));
+    li.classList.toggle("choisi", choisi);
+    if (choisi) li.firstChild.setAttribute("aria-pressed", "true"); else li.firstChild.removeAttribute("aria-pressed");
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && choisis.size) { choisis.clear(); marquerChoisis(); }
+});
+
+// ---- Groupes. Le menu est celui du système : lui seul passe par-dessus un site.
+let aNommer = 0;
+const nomGroupe = (g) => g.nom || T.groupe;
+const TRAIT = {};
+function ouvrirMenu(e, choix) {
+  e.preventDefault();
+  envoyer("menu", { x: e.clientX, y: e.clientY, choix });
+}
+function choixOnglets(ids) {
+  const de = (id) => dernier.onglets.find((o) => o.id === id)?.groupe;
+  const choix = [{ texte: T.nouveauGroupe(ids.length), commande: { action: "grouper", ids, groupe: null } }];
+  for (const g of dernier.groupes) {
+    if (!ids.every((id) => de(id) === g.id)) choix.push({ texte: T.versGroupe(nomGroupe(g)), commande: { action: "grouper", ids, groupe: g.id } });
+  }
+  if (ids.some(de)) choix.push(TRAIT, { texte: T.sortirGroupe, commande: { action: "degrouper", ids } });
+  return choix;
+}
+function choixGroupe(g) {
+  const ids = dernier.onglets.filter((o) => o.groupe === g.id).map((o) => o.id);
+  return [
+    { texte: T.renommer, commande: { action: "nommerGroupe", id: g.id } }, TRAIT,
+    ...COULEURS.map((c) => ({ texte: T.couleurs[c], coche: g.couleur === c, commande: { action: "colorerGroupe", id: g.id, couleur: c } })), TRAIT,
+    { texte: T.dissocier, commande: { action: "degrouper", ids } }, { texte: T.fermerGroupe, commande: { action: "fermerGroupe", id: g.id } },
+  ];
+}
+// Appelée par le navigateur, une fois le clavier rendu à l'interface.
+function nommerGroupe(id) {
+  aNommer = id;
+  afficherOnglets(dernier.onglets, dernier.actif);
+  const champ = document.querySelector(`#onglets li[data-groupe="${id}"] input`);
+  champ?.focus();
+  champ?.select();
+}
+function creerEtiquette(id) {
+  const li = element("li", "tete-groupe");
+  li.dataset.groupe = id;
+  const b = element("button", "etiquette b");
+  b.onclick = () => envoyer("plierGroupe", { id });
+  li.oncontextmenu = (e) => ouvrirMenu(e, choixGroupe(dernier.groupes.find((g) => g.id === id)));
+  li.append(b);
+  return li;
+}
+function dessinerEtiquette(li, g, n) {
+  li.dataset.c = g.couleur;
+  const [b, champ] = li.children;
+  b.textContent = nomGroupe(g) + (g.plie ? ` · ${n}` : "");
+  b.title = T.plier;
+  b.setAttribute("aria-expanded", !g.plie);
+  b.hidden = aNommer === g.id;
+  if (!b.hidden) return champ?.remove();
+  if (champ) return;
+  const nom = element("input", "champ");
+  nom.value = g.nom;
+  nom.placeholder = T.nomGroupe;
+  nom.maxLength = 40;
+  nom.setAttribute("aria-label", T.nomGroupe);
+  const finir = (garder) => {
+    if (aNommer !== g.id) return;
+    aNommer = 0;
+    if (garder && nom.value.trim()) envoyer("renommerGroupe", { id: g.id, nom: nom.value });
+    afficherOnglets(dernier.onglets, dernier.actif);
+  };
+  nom.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Escape") finir(e.key === "Enter"); };
+  nom.onblur = () => finir(true);
+  li.append(nom);
+}
+
+function afficherOnglets(onglets, actif) {
+  const liste = $("onglets");
+  const range = JSON.stringify([actif, onglets.map((o) => [o.id, o.groupe])]);
+  if (range !== rangement) choisis.clear(); // la sélection a servi, ou on est passé à autre chose
+  rangement = range;
+  const cle = (li) => li.dataset.id ?? `g${li.dataset.groupe}`;
+  const avant = new Map([...liste.children].map((li) => [cle(li), li]));
+  let place = 0;
+  const poser = (li) => {
+    avant.delete(cle(li));
+    if (liste.children[place] !== li) liste.insertBefore(li, liste.children[place] ?? null);
+    place++;
+  };
+  let ouvert = null;
+  for (const o of onglets) {
+    const g = o.groupe && dernier.groupes.find((g) => g.id === o.groupe);
+    if (g && ouvert !== g.id) {
+      const tete = avant.get(`g${g.id}`) ?? creerEtiquette(g.id);
+      dessinerEtiquette(tete, g, onglets.filter((x) => x.groupe === g.id).length);
+      poser(tete);
+    }
+    ouvert = o.groupe;
+    const li = avant.get(String(o.id)) ?? creerOnglet(o.id);
+    const [titre, fermer] = li.children;
+    const texte = o.titre || o.adresse || T.accueil;
+    const aide = o.veille ? `${texte}\n${T.enVeille}` : texte;
+    dessinerIcone(titre.firstChild, o);
+    if (titre.title !== aide) {
+      titre.title = aide;
+      titre.lastChild.textContent = texte;
+      fermer.setAttribute("aria-label", `${T.fermer} : ${texte}`);
+    }
+    li.classList.toggle("charge", o.charge);
+    li.classList.toggle("veille", o.veille);
+    if (g) li.dataset.c = g.couleur; else delete li.dataset.c;
+    li.hidden = !!g?.plie && o.id !== actif; // l'onglet affiché reste visible
+    poser(li);
+    if (o.id !== actif) titre.removeAttribute("aria-current");
+    else if (!titre.hasAttribute("aria-current")) {
+      titre.setAttribute("aria-current", "page");
+      li.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+  for (const [quoi, li] of avant) {
+    li.remove();
+    icones.delete(Number(quoi));
+  }
+  marquerChoisis();
+}
+
+function afficherAdresse(id, adresse) {
+  const champ = $("adresse");
+  // Ne pas effacer ce que la personne est en train de taper dans cet onglet.
+  const enCours = document.activeElement === champ && champ.value !== montre.adresse && id === montre.id;
+  if (!enCours) champ.value = adresse;
+  montre = { id, adresse };
+  $("danger").hidden = !adresse.startsWith("http:");
+  const lisible = $("lisible");
+  lisible.replaceChildren();
+  let url;
+  try { url = new URL(adresse); } catch { return; }
+  const hote = document.createElement("b");
+  hote.textContent = url.host;
+  lisible.append(hote, url.pathname === "/" && !url.search && !url.hash ? "" : adresse.slice(adresse.indexOf(url.host) + url.host.length));
+}
+
+function afficher(etat) {
+  dernier = etat;
+  const { onglets, actif } = etat;
+  const o = onglets.find((o) => o.id === actif);
+  cote = etat.cote;
+  const accueil = o.adresse === "";
+  document.body.classList.toggle("cote", cote);
+  document.body.classList.toggle("site", !accueil && !o.erreur);
+  document.body.classList.toggle("agrandie", etat.agrandie);
+  nommer("agrandir", etat.agrandie ? "restaurer" : "agrandir");
+  $("nom").textContent = o.titre || o.adresse || T.accueil;
+  $("logo-barre").hidden = !accueil;
+  afficherEtoile();
+  afficherBlocage(etat, o);
+  afficherEspaces(etat);
+  afficherVolet(etat, o);
+  $("adresse").placeholder = accueil ? T.accueil : T.saisir;
+  afficherOnglets(onglets, actif);
+  afficherAdresse(o.id, o.erreur?.adresse ?? o.adresse);
+  $("precedent").disabled = !o.retour;
+  $("suivant").disabled = !o.avance;
+  $("recharger").disabled = !o.adresse;
+  const arrivee = accueil && $("accueil").hidden;
+  $("accueil").hidden = !accueil;
+  if (arrivee) {
+    saluer();
+    viserAdresse(); // au démarrage, la demande arrive avant l'accueil
+  }
+  $("erreur").hidden = !o.erreur;
+  if (o.erreur) {
+    [$("erreur-titre").textContent, $("erreur-texte").textContent] = T[o.erreur.code];
+    $("erreur-adresse").textContent = o.erreur.adresse;
+  }
+}
+
+function afficherBlocage({ blocage, bloquesAujourdhui: n }, o) {
+  $("bouclier").hidden = blocage === null || !o.adresse || !!o.erreur;
+  $("bouclier").setAttribute("aria-pressed", !!blocage);
+  $("bouclier").lastElementChild.textContent = !blocage ? T.sansBlocage : o.bloques > 999 ? "999+" : o.bloques;
+  const aide = blocage ? T.couperBlocage(o.bloques) : T.remettreBlocage;
+  $("bouclier").title = aide;
+  $("bouclier").setAttribute("aria-label", aide);
+  $("bilan").hidden = blocage === null;
+  $("bloques").textContent = n.toLocaleString(LANGUE);
+  $("bloques-texte").textContent = T.bloques(n);
+}
+$("bouclier").onclick = () => envoyer("basculerBlocage");
+
+// ---- Volet : menu, historique, téléchargements.
+let volet = null;
+function afficherVolet({ volet: nom, enCours, prevenue }, o) {
+  $("telechargements").classList.toggle("actif", enCours > 0);
+  $("m-disposer").lastElementChild.textContent = cote ? T.versHaut : T.versCote;
+  $("m-imprimer").disabled = !o.adresse || !!o.erreur;
+  $("avis").hidden = !prevenue || !enCours;
+  if (nom === volet) return;
+  volet = nom;
+  $("volet").hidden = !nom;
+  document.body.classList.toggle("avec-volet", !!nom);
+  for (const b of document.querySelectorAll("[data-volet]")) b.setAttribute("aria-pressed", b.dataset.volet === nom);
+  for (const s of document.querySelectorAll("#volet section")) s.hidden = s.dataset.nom !== nom;
+  if (!nom) return;
+  $("volet-titre").textContent = nom === "menu" ? T.menu : T[`${nom}Court`];
+  if (nom === "espaces") dessinerEspaces(aSupprimer = null);
+  if (nom === "historique") {
+    $("chercher").value = "";
+    confirmation(false);
+    chercherVisites();
+  }
+  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), raccourcis: $("ajouter-site").elements[0] })[nom].focus();
+}
+for (const b of document.querySelectorAll("[data-volet]")) b.onclick = () => envoyer("volet", { nom: b.dataset.volet });
+$("volet-fermer").onclick = () => envoyer("fermerVolet");
+$("volet").onkeydown = (e) => { if (e.key === "Escape") envoyer("fermerVolet"); };
+$("m-nouveau").onclick = () => { envoyer("fermerVolet"); envoyer("nouveau"); };
+$("m-espaces").onclick = () => envoyer("volet", { nom: "espaces" });
+$("m-favoris").onclick = () => envoyer("volet", { nom: "favoris" });
+$("m-historique").onclick = () => envoyer("volet", { nom: "historique" });
+$("m-telechargements").onclick = () => envoyer("volet", { nom: "telechargements" });
+$("m-imprimer").onclick = () => { envoyer("fermerVolet"); envoyer("imprimer"); };
+$("m-quitter").onclick = () => envoyer("quitter");
+
+function element(balise, classe, texte) {
+  const e = document.createElement(balise);
+  e.className = classe;
+  if (texte !== undefined) e.textContent = texte;
+  return e;
+}
+function croix(aide, action) {
+  const b = element("button", "fermer b", "×");
+  b.title = T.retirer;
+  b.setAttribute("aria-label", `${T.retirer} : ${aide}`);
+  b.onclick = action;
+  return b;
+}
+
+// ---- Espaces.
+const COULEURS = ["miel", "bleu", "violet", "rouge", "vert"]; // src/espaces.rs
+let espaces = [], espace = "", aSupprimer = null;
+const nomDe = (e) => e.nom || T.nomsEspaces[e.id] || e.id;
+const initiale = (e) => [...nomDe(e)][0].toUpperCase();
+const espaceActif = () => espaces.find((e) => e.id === espace);
+function afficherEspaces(etat) {
+  if (etat.espace === espace && JSON.stringify(etat.espaces) === JSON.stringify(espaces)) return;
+  const change = espace && etat.espace !== espace;
+  ({ espaces, espace } = etat);
+  dessinerEspaces();
+  if (!change) return;
+  document.body.classList.remove("passe");
+  void document.body.offsetWidth; // relance l'animation
+  document.body.classList.add("passe");
+  if (volet === "historique") chercherVisites();
+}
+function lien(texte, action) {
+  const b = element("button", "b", texte);
+  b.type = "button";
+  b.onclick = action;
+  return b;
+}
+// Appelée par le navigateur quand un espace vient d'être créé.
+function nommerEspace() {
+  const champ = $("nom-espace").elements[0];
+  champ.focus();
+  champ.select();
+}
+function dessinerEspaces() {
+  const ici = espaceActif(), nom = nomDe(ici);
+  document.body.dataset.c = ici.couleur;
+  for (const e of document.querySelectorAll(".embleme")) e.textContent = initiale(ici);
+  $("ici").lastElementChild.textContent = nom;
+  $("ici").title = `${nom}\n${T.espaces}`;
+  $("ici").setAttribute("aria-label", `${nom}. ${T.espaces}`);
+  $("titre-espace").textContent = T.titreEspace(nom);
+  const autres = espaces.filter((e) => e.id !== espace).map((e) => {
+    const b = element("button", "b", initiale(e));
+    b.dataset.espace = e.id;
+    b.dataset.c = e.couleur;
+    b.title = T.allerEspace(nomDe(e));
+    b.setAttribute("aria-label", b.title);
+    b.onclick = () => envoyer("changerEspace", { id: e.id });
+    return b;
+  });
+  $("autres").replaceChildren(...autres);
+  $("autres").hidden = !autres.length;
+
+  const champ = $("nom-espace").elements[0];
+  if (champ.dataset.espace !== espace || document.activeElement !== champ) champ.value = nom;
+  champ.dataset.espace = espace;
+  const choisie = document.activeElement?.closest("#couleurs") && document.activeElement.dataset.c;
+  $("couleurs").replaceChildren(...COULEURS.map((c) => {
+    const b = element("button", "b");
+    b.dataset.c = c;
+    b.title = T.couleurs[c];
+    b.setAttribute("aria-label", T.couleurs[c]);
+    b.setAttribute("aria-pressed", c === ici.couleur);
+    b.onclick = () => envoyer("colorerEspace", { id: espace, couleur: c });
+    return b;
+  }));
+  if (choisie) $("couleurs").querySelector(`[data-c="${choisie}"]`).focus();
+  $("liste-espaces").replaceChildren(...espaces.map((e) => {
+    const li = element("li", "element");
+    const demander = (id) => { aSupprimer = id; dessinerEspaces(); };
+    if (aSupprimer === e.id) {
+      const actions = element("div", "actions");
+      actions.append(lien(T.supprimer, () => { aSupprimer = null; envoyer("supprimerEspace", { id: e.id }); }), lien(T.annuler, () => demander(null)));
+      li.append(element("p", "question", T.supprimerEspace(nomDe(e))), actions);
+      return li;
+    }
+    const page = element("button", "page b"), fav = element("span", "fav couleur", initiale(e));
+    fav.dataset.c = e.couleur;
+    page.append(fav, element("b", "", nomDe(e)), ...(e.id === espace ? [element("small", "", T.espaceActif)] : []));
+    page.onclick = () => envoyer("changerEspace", { id: e.id });
+    li.append(page);
+    if (e.id !== "personnel") {
+      const c = croix(nomDe(e), () => demander(e.id));
+      c.title = T.supprimer;
+      c.setAttribute("aria-label", `${T.supprimer} : ${nomDe(e)}`);
+      li.append(c);
+    }
+    return li;
+  }));
+}
+$("nouvel-espace").onclick = () => envoyer("creerEspace", { nom: T.nouvelEspace });
+$("nom-espace").onsubmit = (e) => { e.preventDefault(); e.target.elements[0].blur(); };
+$("nom-espace").elements[0].onchange = (e) => envoyer("renommerEspace", { id: e.target.dataset.espace, nom: e.target.value });
+
+function chercherVisites() {
+  envoyer("chercherHistorique", { texte: $("chercher").value });
+}
+function confirmation(demandee) {
+  $("effacer").classList.toggle("sur", demandee);
+  $("effacer").textContent = demandee ? T.confirmer : T.effacer;
+}
+$("chercher").oninput = chercherVisites;
+$("effacer").onblur = () => confirmation(false);
+$("effacer").onclick = () => {
+  if (!$("effacer").classList.contains("sur")) return confirmation(true);
+  confirmation(false);
+  envoyer("effacerHistorique");
+  $("chercher").focus();
+};
+
+function jour(date) {
+  const hier = new Date();
+  hier.setDate(hier.getDate() - 1);
+  if (date.toDateString() === new Date().toDateString()) return T.aujourdhui;
+  if (date.toDateString() === hier.toDateString()) return T.hier;
+  const texte = date.toLocaleDateString(LANGUE, { weekday: "long", day: "numeric", month: "long" });
+  return texte[0].toUpperCase() + texte.slice(1);
+}
+
+function afficherHistorique(visites) {
+  const liste = [];
+  let avant;
+  for (const v of visites) {
+    const date = new Date(v.quand * 1000);
+    if (jour(date) !== avant) liste.push(element("h3", "", avant = jour(date)));
+    const page = element("button", "page b");
+    page.title = `${v.titre}\n${v.adresse}`;
+    page.append(pastille({ adresse: v.adresse, icone: "" }), element("b", "", v.titre), element("small", "", hote(v)),
+      element("small", "", date.toLocaleTimeString(LANGUE, { hour: "2-digit", minute: "2-digit" })));
+    auClic(page, v.adresse);
+    const ligne = element("div", "element");
+    ligne.append(page, croix(v.titre, () => { envoyer("retirerVisite", { adresse: v.adresse }); $("chercher").focus(); }));
+    liste.push(ligne);
+  }
+  $("visites").replaceChildren(...(liste.length ? liste : [element("p", "rien", T.aucuneVisite)]));
+  $("effacer").hidden = !visites.length && !$("chercher").value;
+}
+
+function taille(octets) {
+  let n = Math.max(octets, 0), u = 0;
+  while (n >= 1000 && u < 3) { n /= 1000; u++; }
+  return `${n.toLocaleString(LANGUE, { maximumFractionDigits: n < 10 && u ? 1 : 0 })} ${T.unites[u]}`;
+}
+
+function afficherTelechargements(fichiers) {
+  // Garder le clavier où il est pendant que la liste avance.
+  const ici = document.activeElement?.closest("#fichiers [data-id]");
+  const cle = ici && [ici.dataset.id, [...ici.querySelectorAll("button")].indexOf(document.activeElement)];
+  $("fichiers").replaceChildren(...fichiers.map((f) => {
+    const enCours = f.etat === "enCours", pret = f.etat === "fini" && f.present;
+    const ligne = element("li", "element");
+    ligne.dataset.id = f.id;
+    const page = element("button", "page b");
+    page.disabled = !pret;
+    page.title = f.nom ?? "";
+    page.onclick = () => envoyer("ouvrirFichier", { id: f.id });
+    const connu = f.total > 0;
+    const etat = enCours ? (connu ? `${taille(f.recus)} / ${taille(f.total)}` : taille(f.recus))
+      : f.etat === "fini" ? (f.present ? taille(f.recus) : T.etats.absent) : T.etats[f.etat];
+    page.append(pastille({ adresse: `https://${f.site ?? "?"}`, icone: "" }), element("b", "", f.nom ?? "?"), element("small", "", [etat, f.site].filter(Boolean).join(" · ")));
+    if (enCours) {
+      const p = document.createElement("progress");
+      if (connu) { p.max = f.total; p.value = f.recus; }
+      p.setAttribute("aria-label", f.nom ?? "");
+      page.append(p);
+    }
+    const actions = element("div", "actions");
+    if (enCours) {
+      const b = element("button", "b", T.annuler);
+      b.onclick = () => envoyer("annulerTelechargement", { id: f.id });
+      actions.append(b);
+    } else if (pret) {
+      const b = element("button", "b", T.dossier);
+      b.onclick = () => envoyer("montrerFichier", { id: f.id });
+      actions.append(b);
+    }
+    ligne.append(page, actions);
+    if (!enCours) ligne.append(croix(f.nom, () => envoyer("oublierTelechargement", { id: f.id })));
+    return ligne;
+  }));
+  if (!fichiers.length) $("fichiers").append(element("li", "rien", T.aucunFichier));
+  $("vider").hidden = !fichiers.some((f) => f.etat !== "enCours");
+  if (cle) ($("fichiers").querySelector(`[data-id="${cle[0]}"]`)?.querySelectorAll("button")[cle[1]] ?? $("volet-fermer")).focus();
+}
+$("vider").onclick = () => envoyer("oublierTelechargement", { id: null });
+
+let favoris = [];
+
+function afficherEtoile() {
+  const o = dernier?.onglets.find((o) => o.id === dernier.actif);
+  const mis = favoris.some((f) => f.adresse === o?.adresse);
+  $("etoile").hidden = !o?.adresse || !!o.erreur;
+  $("etoile").setAttribute("aria-pressed", mis);
+  nommer("etoile", mis ? "oterFavori" : "ajouterFavori");
+}
+
+function afficherFavoris(liste) {
+  favoris = liste;
+  afficherEtoile();
+  $("liste-favoris").replaceChildren(...(liste.length ? liste.map((f) => {
+    const li = element("li", "element"), page = element("button", "page b");
+    page.title = f.adresse;
+    page.append(pastille(f), element("b", "", f.titre), element("small", "", hote(f)));
+    auClic(page, f.adresse);
+    li.append(page);
+    return li;
+  }) : [element("li", "rien", T.aucunFavori)]));
+  dessinerRaccourcis();
+}
+
+// ---- Raccourcis de l'espace : ses favoris choisis. À gauche et sur l'accueil.
+function ouvrirRaccourci(f) {
+  // Déjà ouvert dans cet espace : y retourner, sans perdre la page affichée.
+  const deja = dernier.onglets.find((o) => o.adresse.startsWith(f.adresse));
+  if (deja) return envoyer("activer", { id: deja.id });
+  const accueil = !dernier.onglets.find((o) => o.id === dernier.actif).adresse;
+  envoyer(...(accueil ? ["naviguer", { texte: f.adresse }] : ["ouvrirACote", { adresse: f.adresse }]));
+}
+function dessinerRaccourcis() {
+  const montres = favoris.filter((f) => f.montre);
+  const carre = (nom, dessin, action, classe = "") => {
+    const li = element("li", ""), b = element("button", `carre b${classe}`);
+    b.title = nom;
+    b.setAttribute("aria-label", nom);
+    b.append(dessin);
+    b.onclick = action;
+    li.append(b);
+    return li;
+  };
+  $("racc").replaceChildren(
+    ...montres.map((f) => carre(f.titre, pastille(f), () => ouvrirRaccourci(f))),
+    carre(T.choisirRaccourcis, "+", () => envoyer("volet", { nom: "raccourcis" }), " plus"));
+  $("aucun").hidden = favoris.length > 0;
+  $("favoris").replaceChildren(...montres.map(tuile));
+  // Garder le clavier où il est : la liste est redessinée après chaque changement.
+  const ligne = document.activeElement?.closest("#regle-sites li");
+  const ou = ligne && [ligne.parentElement, [...ligne.parentElement.children].indexOf(ligne), document.activeElement.className.split(" ")[0]];
+  $("regle-sites").previousElementSibling.hidden = favoris.length > 0;
+  $("regle-sites").replaceChildren(...favoris.map(regleSite));
+  if (ou) (ou[0].children[Math.min(ou[1], ou[0].children.length - 1)]?.querySelector(`.${ou[2]}`) ?? $("ajouter-site").elements[0]).focus();
+}
+function interrupteur(nom, oui, action) {
+  const b = element("button", "inter");
+  b.type = "button";
+  b.setAttribute("role", "switch");
+  b.setAttribute("aria-checked", oui);
+  b.setAttribute("aria-label", T.montrer(nom));
+  b.title = T.montrer(nom);
+  b.onclick = action;
+  return b;
+}
+function regleSite(f) {
+  const li = element("li", "element regle"), nom = element("input", "nom");
+  nom.value = f.titre;
+  nom.title = f.adresse;
+  nom.maxLength = 200;
+  nom.setAttribute("aria-label", T.nomFavori);
+  nom.onkeydown = (e) => { if (e.key === "Enter") nom.blur(); };
+  // Après le changement de champ, pour retrouver celui qui a reçu le clavier.
+  nom.onchange = () => setTimeout(() => envoyer("renommerFavori", { adresse: f.adresse, titre: nom.value }));
+  li.append(pastille(f), nom, croix(f.titre, () => envoyer("retirerFavori", { adresse: f.adresse })),
+    interrupteur(f.titre, f.montre, () => envoyer("montrerFavori", { adresse: f.adresse, montre: !f.montre })));
+  return li;
+}
+$("ajouter-site").onsubmit = (e) => {
+  e.preventDefault();
+  const champ = e.target.elements[0];
+  if (champ.value.trim()) envoyer("ajouterFavori", { texte: champ.value });
+  champ.value = "";
+};
+
+function pastille(f) {
+  const fav = document.createElement("span");
+  fav.className = "fav";
+  fav.setAttribute("aria-hidden", "true");
+  dessinerIcone(fav, f, f.icone.startsWith("data:image/") ? f.icone : "");
+  return fav;
+}
+
+// Clic : ici. Ctrl+clic ou clic molette : dans un nouvel onglet.
+function auClic(bouton, adresse) {
+  bouton.onclick = (e) => envoyer(...(e.ctrlKey ? ["ouvrirACote", { adresse }] : ["naviguer", { texte: adresse }]));
+  bouton.onauxclick = (e) => { if (e.button === 1) envoyer("ouvrirACote", { adresse }); };
+  bouton.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
+}
+
+function tuile(f) {
+  const li = document.createElement("li");
+  const bouton = document.createElement("button");
+  bouton.className = "b tuile";
+  bouton.title = `${f.titre}\n${f.adresse}`;
+  bouton.setAttribute("aria-label", f.titre);
+  const nom = document.createElement("b");
+  nom.textContent = f.titre;
+  bouton.append(pastille(f), nom);
+  auClic(bouton, f.adresse);
+  li.append(bouton);
+  return li;
+}
+
+$("etoile").onclick = () => envoyer("basculerFavori");
+
+function nommer(id, texte) {
+  $(id).title = T[texte];
+  $(id).setAttribute("aria-label", T[texte]);
+}
+
+function saluer() {
+  const d = new Date();
+  const date = d.toLocaleDateString(LANGUE, { weekday: "long", day: "numeric", month: "long" });
+  $("date").textContent = `${d.getHours() > 4 && d.getHours() < 18 ? T.bonjour : T.bonsoir}, ${date}`;
+}
+
+// Sur l'accueil, le grand champ ; ailleurs, la barre.
+function viserAdresse() {
+  const actif = dernier?.onglets.find((o) => o.id === dernier.actif);
+  const champ = actif?.adresse === "" ? $("recherche").elements[0] : $("adresse");
+  champ.focus();
+  champ.select();
+}
+
+// La fenêtre se prend par les zones vides du haut, comme une barre de titre.
+document.addEventListener("mousedown", (e) => {
+  if (e.button !== 0 || !("glisser" in e.target.dataset)) return;
+  e.preventDefault();
+  envoyer(e.detail === 2 ? "agrandir" : "deplacer");
+});
+$("bord").onmousedown = (e) => { if (e.button === 0) envoyer("etirerEnHaut"); };
+$("m-disposer").onclick = () => envoyer("disposer", { cote: !cote });
+
+// L'animation du clic (style.css, « Clic »).
+document.addEventListener("click", (e) => {
+  const bouton = e.target.closest(".b");
+  if (!bouton) return;
+  bouton.classList.remove("joue");
+  void bouton.offsetWidth; // relance l'animation si on reclique vite
+  bouton.classList.add("joue");
+  setTimeout(() => bouton.classList.remove("joue"), 650);
+}, true);
+
+for (const action of ["nouveau", "precedent", "suivant", "recharger", "reduire", "agrandir", "quitter"]) $(action).onclick = () => envoyer(action);
+$("reessayer").onclick = () => envoyer("recharger");
+$("barre").onsubmit = (e) => {
+  e.preventDefault();
+  const texte = $("adresse").value;
+  if (!texte.trim()) return;
+  $("adresse").blur();
+  envoyer("naviguer", { texte });
+};
+$("recherche").onsubmit = (e) => {
+  e.preventDefault();
+  const champ = e.target.elements[0];
+  if (champ.value.trim()) envoyer("naviguer", { texte: champ.value });
+  champ.value = "";
+};
+$("adresse").onfocus = () => $("adresse").select();
+$("adresse").onkeydown = (e) => {
+  if (e.key === "Escape") { $("adresse").value = montre.adresse; $("adresse").select(); }
+};
+// Un fichier lâché ici ne doit pas remplacer l'interface.
+for (const nom of ["dragover", "drop"]) addEventListener(nom, (e) => e.preventDefault());
+
+envoyer("pret");
+</script>
 </body>
 </html>

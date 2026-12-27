@@ -41,7 +41,7 @@ function dessinerIcone(fav, o, src = image(o)) {
   img.src = src;
   fav.replaceChildren(img);
 }
-let dernier;
+let dernier, accueilMontre;
 
 // Titres et adresses viennent des sites : toujours en texte, jamais en HTML.
 function creerOnglet(id) {
@@ -243,6 +243,7 @@ function afficher(etat) {
   const { onglets, actif } = etat;
   const o = onglets.find((o) => o.id === actif);
   cote = etat.reglages.cote;
+  document.body.classList.toggle("sans-rail", !etat.reglages.rail);
   afficherReglages(etat.reglages);
   const accueil = o.adresse === "";
   document.body.classList.toggle("cote", cote);
@@ -261,10 +262,11 @@ function afficher(etat) {
   $("precedent").disabled = !o.retour;
   $("suivant").disabled = !o.avance;
   $("recharger").disabled = !o.adresse;
-  const arrivee = accueil && $("accueil").hidden;
+  const arrivee = accueil && ($("accueil").hidden || o.id !== accueilMontre);
+  accueilMontre = o.id;
   $("accueil").hidden = !accueil;
   if (arrivee) {
-    saluer();
+    arriver(o.id, onglets.map((o) => o.id));
     viserAdresse(); // au démarrage, la demande arrive avant l'accueil
   }
   $("erreur").hidden = !o.erreur;
@@ -302,12 +304,14 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   if (!nom) return;
   $("volet-titre").textContent = nom === "menu" ? T.menu : T[`${nom}Court`];
   if (nom === "espaces") dessinerEspaces(aSupprimer = null);
+  if (nom === "profil") dessinerVignettes();
+  if (nom !== "favoris") aRenommer = null;
   if (nom === "historique") {
     $("chercher").value = "";
     confirmation(false);
     chercherVisites();
   }
-  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), reglages: $("volet-fermer"), raccourcis: $("ajouter-site").elements[0] })[nom].focus();
+  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), reglages: $("volet-fermer"), profil: $("volet-fermer") })[nom].focus();
 }
 for (const b of document.querySelectorAll("[data-volet]")) b.onclick = () => envoyer("volet", { nom: b.dataset.volet });
 $("volet-fermer").onclick = () => envoyer("fermerVolet");
@@ -370,6 +374,8 @@ function dessinerEspaces() {
   $("ici").lastElementChild.textContent = nom;
   $("ici").title = `${nom}\n${T.espaces}`;
   $("ici").setAttribute("aria-label", `${nom}. ${T.espaces}`);
+  $("espace").children[1].textContent = nom;
+  $("espace").setAttribute("aria-label", `${nom}. ${T.espaceEtFavoris}`);
   $("titre-espace").textContent = T.titreEspace(nom);
   const autres = espaces.filter((e) => e.id !== espace).map((e) => {
     const b = element("button", "b", initiale(e));
@@ -516,6 +522,7 @@ function afficherTelechargements(fichiers) {
 }
 $("vider").onclick = () => envoyer("oublierTelechargement", { id: null });
 
+// ---- Favoris.
 let favoris = [];
 
 function afficherEtoile() {
@@ -526,80 +533,189 @@ function afficherEtoile() {
   nommer("etoile", mis ? "oterFavori" : "ajouterFavori");
 }
 
-function afficherFavoris(liste) {
-  favoris = liste;
+let dossiers = [], aRenommer = null; // l'adresse d'un favori, ou le numéro d'un dossier
+const plies = new Set();
+const nomDossier = (d) => d.nom || T.nouveauDossier;
+const contenuDe = (id) => favoris.filter((f) => (f.dossier ?? null) === id);
+const court = (texte) => texte.length > 50 ? `${texte.slice(0, 49)}…` : texte;
+function afficherFavoris(contenu) {
+  ({ favoris, dossiers } = contenu);
   afficherEtoile();
-  $("liste-favoris").replaceChildren(...(liste.length ? liste.map((f) => {
-    const li = element("li", "element"), page = element("button", "page b");
-    page.title = f.adresse;
-    page.append(pastille(f), element("b", "", f.titre), element("small", "", hote(f)));
-    auClic(page, f.adresse);
-    li.append(page);
-    return li;
-  }) : [element("li", "rien", T.aucunFavori)]));
+  dessinerFavoris();
   dessinerRaccourcis();
 }
 
-// ---- Raccourcis de l'espace : ses favoris choisis. À gauche et sur l'accueil.
-function ouvrirRaccourci(f) {
-  // Déjà ouvert dans cet espace : y retourner, sans perdre la page affichée.
+// Ce qui se passe quand on choisit un favori : revenir à son onglet s'il est ouvert, sans perdre la page affichée.
+function commandeFavori(f) {
   const deja = dernier.onglets.find((o) => o.adresse.startsWith(f.adresse));
-  if (deja) return envoyer("activer", { id: deja.id });
+  if (deja) return { action: "activer", id: deja.id };
   const accueil = !dernier.onglets.find((o) => o.id === dernier.actif).adresse;
-  envoyer(...(accueil ? ["naviguer", { texte: f.adresse }] : ["ouvrirACote", { adresse: f.adresse }]));
+  return accueil ? { action: "naviguer", texte: f.adresse } : { action: "ouvrirACote", adresse: f.adresse };
 }
-function dessinerRaccourcis() {
-  const montres = favoris.filter((f) => f.montre);
-  const carre = (nom, dessin, action, classe = "") => {
-    const li = element("li", ""), b = element("button", `carre b${classe}`);
-    b.title = nom;
-    b.setAttribute("aria-label", nom);
-    b.append(dessin);
-    b.onclick = action;
-    li.append(b);
-    return li;
+const executer = ({ action, ...reste }) => envoyer(action, reste);
+
+// ---- Les menus : le bouton de l'espace, un dossier, un favori.
+const ligneFavori = (f) => ({ texte: court(f.titre), commande: commandeFavori(f) });
+function choixDossier(d) {
+  const dedans = contenuDe(d.id);
+  return dedans.length ? dedans.map(ligneFavori) : [{ texte: T.dossierVide }];
+}
+function choixEspace() {
+  const rapides = contenuDe(null).filter((f) => f.montre);
+  return [
+    { texte: T.espacesCourt }, ...espaces.map((e) => ({ texte: nomDe(e), coche: e.id === espace, commande: { action: "changerEspace", id: e.id } })), TRAIT,
+    { texte: T.favorisCourt }, ...dossiers.map((d) => ({ texte: nomDossier(d), sous: choixDossier(d) })), ...rapides.slice(0, 25).map(ligneFavori),
+    { texte: T.tousFavoris, commande: { action: "volet", nom: "favoris" } }, TRAIT,
+    { texte: T.gererEspaces, commande: { action: "volet", nom: "espaces" } },
+  ];
+}
+function choixFavori(f) {
+  const vers = (id, texte) => ({ texte, coche: (f.dossier ?? null) === id, commande: { action: "rangerFavori", adresse: f.adresse, dossier: id } });
+  return [
+    { texte: T.renommer, commande: { action: "nommerFavori", adresse: f.adresse } },
+    { texte: T.deplacerVers, sous: [vers(null, T.sansDossier), ...dossiers.map((d) => vers(d.id, nomDossier(d))), TRAIT, { texte: T.nouveauDossier, commande: { action: "creerDossier", adresse: f.adresse } }] },
+    // Dans un dossier, il est déjà dans le menu avec lui.
+    ...(f.dossier ? [] : [{ texte: T.accesRapide, coche: f.montre, commande: { action: "montrerFavori", adresse: f.adresse, montre: !f.montre } }]),
+    TRAIT, { texte: T.retirer, commande: { action: "retirerFavori", adresse: f.adresse } },
+  ];
+}
+function choixDuDossier(d) {
+  return [{ texte: T.renommer, commande: { action: "nommerDossier", id: d.id } }, { texte: T.supprimerDossier, commande: { action: "supprimerDossier", id: d.id } }];
+}
+function menuSous(bouton, choix) {
+  const r = bouton.getBoundingClientRect();
+  envoyer("menu", { x: r.left, y: r.bottom + 4, choix });
+}
+$("espace").onclick = () => menuSous($("espace"), choixEspace());
+
+// ---- Le volet des favoris : les dossiers, puis le reste.
+function nommerFavori(adresse) { renommer(adresse); }
+function nommerDossier(id) { renommer(id); }
+function renommer(quoi) {
+  aRenommer = quoi;
+  dessinerFavoris();
+  const champ = $("liste-favoris").querySelector("input.nom");
+  champ?.focus();
+  champ?.select();
+}
+function champNom(valeur, aide, action) {
+  const champ = element("input", "nom");
+  [champ.value, champ.maxLength] = [valeur, 200];
+  champ.setAttribute("aria-label", aide);
+  let fini = false;
+  const finir = (garder) => {
+    if (fini) return;
+    fini = true;
+    aRenommer = null;
+    if (garder && champ.value.trim() && champ.value !== valeur) action(champ.value);
+    dessinerFavoris();
   };
-  $("racc").replaceChildren(
-    ...montres.map((f) => carre(f.titre, pastille(f), () => ouvrirRaccourci(f))),
-    carre(T.choisirRaccourcis, "+", () => envoyer("volet", { nom: "raccourcis" }), " plus"));
-  $("aucun").hidden = favoris.length > 0;
-  $("favoris").replaceChildren(...montres.map(tuile));
-  // Garder le clavier où il est : la liste est redessinée après chaque changement.
-  const ligne = document.activeElement?.closest("#regle-sites li");
-  const ou = ligne && [ligne.parentElement, [...ligne.parentElement.children].indexOf(ligne), document.activeElement.className.split(" ")[0]];
-  $("regle-sites").previousElementSibling.hidden = favoris.length > 0;
-  $("regle-sites").replaceChildren(...favoris.map(regleSite));
-  if (ou) (ou[0].children[Math.min(ou[1], ou[0].children.length - 1)]?.querySelector(`.${ou[2]}`) ?? $("ajouter-site").elements[0]).focus();
+  champ.onkeydown = (e) => {
+    if (e.key === "Enter") finir(true);
+    if (e.key === "Escape") { e.stopPropagation(); finir(false); } // le volet reste ouvert
+  };
+  champ.onblur = () => finir(true);
+  return champ;
 }
-function interrupteur(nom, oui, action) {
-  const b = element("button", "inter");
-  b.type = "button";
-  b.setAttribute("role", "switch");
-  b.setAttribute("aria-checked", oui);
-  b.setAttribute("aria-label", T.montrer(nom));
-  b.title = T.montrer(nom);
-  b.onclick = action;
+function autres(nom, choix) {
+  const b = element("button", "autres-choix b", "⋯");
+  b.title = T.autresChoix(nom);
+  b.setAttribute("aria-label", b.title);
+  b.onclick = () => menuSous(b, choix());
   return b;
 }
-function regleSite(f) {
-  const li = element("li", "element regle"), nom = element("input", "nom");
-  nom.value = f.titre;
-  nom.title = f.adresse;
-  nom.maxLength = 200;
-  nom.setAttribute("aria-label", T.nomFavori);
-  nom.onkeydown = (e) => { if (e.key === "Enter") nom.blur(); };
-  // Après le changement de champ, pour retrouver celui qui a reçu le clavier.
-  nom.onchange = () => setTimeout(() => envoyer("renommerFavori", { adresse: f.adresse, titre: nom.value }));
-  li.append(pastille(f), nom, croix(f.titre, () => envoyer("retirerFavori", { adresse: f.adresse })),
-    interrupteur(f.titre, f.montre, () => envoyer("montrerFavori", { adresse: f.adresse, montre: !f.montre })));
+function ligneDeFavori(f) {
+  const li = element("li", `element favori${f.dossier ? " range" : ""}`);
+  li.dataset.cle = f.adresse;
+  if (aRenommer === f.adresse) {
+    li.append(pastille(f), champNom(f.titre, T.nomFavori, (titre) => envoyer("renommerFavori", { adresse: f.adresse, titre })));
+    return li;
+  }
+  const page = element("button", "page b");
+  page.title = f.adresse;
+  page.append(pastille(f), element("b", "", f.titre), element("small", "", hote(f)));
+  auClic(page, f.adresse);
+  li.append(page, autres(f.titre, () => choixFavori(f)));
+  li.oncontextmenu = (e) => ouvrirMenu(e, choixFavori(f));
+  li.draggable = true;
+  li.ondragstart = (e) => { glisse = f; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", f.titre); li.classList.add("glisse"); };
+  li.ondragend = () => { glisse = null; li.classList.remove("glisse"); viser(null); };
   return li;
 }
+const IMAGE_DOSSIER = "M4 7.5A1.5 1.5 0 0 1 5.5 6H10l2 2h6.5A1.5 1.5 0 0 1 20 9.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z";
+function imageDossier() {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  s.setAttribute("class", "i");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  p.setAttribute("d", IMAGE_DOSSIER);
+  s.append(p);
+  return s;
+}
+function lignesDeDossier(d) {
+  const li = element("li", "element dossier"), dedans = contenuDe(d.id);
+  li.dataset.cle = d.id;
+  li.dataset.dossier = d.id;
+  if (aRenommer === d.id) li.append(imageDossier(), champNom(nomDossier(d), T.nomDossier, (nom) => envoyer("renommerDossier", { id: d.id, nom })));
+  else {
+    const tete = element("button", "page b");
+    tete.append(imageDossier(), element("b", "", nomDossier(d)), element("small", "", dedans.length));
+    tete.setAttribute("aria-expanded", !plies.has(d.id));
+    tete.onclick = () => { if (!plies.delete(d.id)) plies.add(d.id); dessinerFavoris(); };
+    li.append(tete, autres(nomDossier(d), () => choixDuDossier(d)));
+    li.oncontextmenu = (e) => ouvrirMenu(e, choixDuDossier(d));
+  }
+  return [li, ...(plies.has(d.id) ? [] : dedans.map(ligneDeFavori))];
+}
+function dessinerFavoris() {
+  const zone = $("liste-favoris"), actif = document.activeElement, avant = zone.contains(actif) && actif.closest("li")?.dataset.cle, classe = actif?.classList[0];
+  zone.replaceChildren(...dossiers.flatMap(lignesDeDossier), ...contenuDe(null).map(ligneDeFavori));
+  if (!favoris.length && !dossiers.length) zone.append(element("li", "rien", T.aucunFavori));
+  // Garder le clavier où il est : la liste est redessinée après chaque changement.
+  if (avant) ([...zone.children].find((l) => l.dataset.cle === avant)?.querySelector(`.${classe}`) ?? $("volet-fermer")).focus();
+}
+// Glisser un favori sur un dossier l'y range ; ailleurs dans la liste, il en sort.
+let glisse = null;
+function viser(cible) {
+  for (const l of $("liste-favoris").querySelectorAll(".visee")) l.classList.remove("visee");
+  cible?.classList.add("visee");
+}
+const dossierSous = (e) => {
+  const li = e.target.closest?.("li");
+  return li?.dataset.dossier ? Number(li.dataset.dossier) : favoris.find((f) => f.adresse === li?.dataset.cle)?.dossier ?? null;
+};
+$("liste-favoris").ondragover = (e) => {
+  if (!glisse) return;
+  viser($("liste-favoris").querySelector(`[data-dossier="${dossierSous(e)}"]`));
+};
+$("liste-favoris").ondrop = (e) => {
+  const vers = dossierSous(e);
+  if (glisse && vers !== (glisse.dossier ?? null)) envoyer("rangerFavori", { adresse: glisse.adresse, dossier: vers });
+};
+$("nouveau-dossier").onclick = () => envoyer("creerDossier", { adresse: null });
 $("ajouter-site").onsubmit = (e) => {
   e.preventDefault();
   const champ = e.target.elements[0];
   if (champ.value.trim()) envoyer("ajouterFavori", { texte: champ.value });
   champ.value = "";
 };
+
+// ---- La barre de gauche, si elle est affichée : les dossiers et les favoris en accès rapide.
+function dessinerRaccourcis() {
+  const carre = (nom, dessin, action, classe = "") => {
+    const li = element("li", ""), b = element("button", `carre b${classe}`);
+    b.title = nom;
+    b.setAttribute("aria-label", nom);
+    b.append(dessin);
+    b.onclick = () => action(b);
+    li.append(b);
+    return li;
+  };
+  $("racc").replaceChildren(
+    ...dossiers.map((d) => carre(nomDossier(d), imageDossier(), (b) => menuSous(b, choixDossier(d)), " rangement")),
+    ...contenuDe(null).filter((f) => f.montre).map((f) => carre(f.titre, pastille(f), () => executer(commandeFavori(f)))),
+    carre(T.tousFavoris, "+", () => envoyer("volet", { nom: "favoris" }), " plus"));
+}
 
 function pastille(f) {
   const fav = document.createElement("span");
@@ -616,20 +732,6 @@ function auClic(bouton, adresse) {
   bouton.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
 }
 
-function tuile(f) {
-  const li = document.createElement("li");
-  const bouton = document.createElement("button");
-  bouton.className = "b tuile";
-  bouton.title = `${f.titre}\n${f.adresse}`;
-  bouton.setAttribute("aria-label", f.titre);
-  const nom = document.createElement("b");
-  nom.textContent = f.titre;
-  bouton.append(pastille(f), nom);
-  auClic(bouton, f.adresse);
-  li.append(bouton);
-  return li;
-}
-
 $("etoile").onclick = () => envoyer("basculerFavori");
 
 function nommer(id, texte) {
@@ -637,14 +739,9 @@ function nommer(id, texte) {
   $(id).setAttribute("aria-label", T[texte]);
 }
 
-function saluer() {
-  const d = new Date();
-  const date = d.toLocaleDateString(LANGUE, { weekday: "long", day: "numeric", month: "long" });
-  $("date").textContent = `${d.getHours() > 4 && d.getHours() < 18 ? T.bonjour : T.bonsoir}, ${date}`;
-}
-
 // Sur l'accueil, le grand champ ; ailleurs, la barre.
 function viserAdresse() {
+  if (!profil?.fait) return $("b-nom").focus();
   const actif = dernier?.onglets.find((o) => o.id === dernier.actif);
   const champ = actif?.adresse === "" ? $("recherche").elements[0] : $("adresse");
   champ.focus();
@@ -704,5 +801,3 @@ $("adresse").onkeydown = (e) => {
 };
 // Un fichier lâché ici ne doit pas remplacer l'interface.
 for (const nom of ["dragover", "drop"]) addEventListener(nom, (e) => e.preventDefault());
-
-envoyer("pret");

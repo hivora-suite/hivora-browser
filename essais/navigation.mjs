@@ -1,5 +1,5 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import fs from "node:fs";
@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 
 const [exe, captures, suite = "navigation"] = process.argv.slice(2);
 const INTERFACE = "http://hivora.localhost/";
-const RAIL = 60, HAUT = 88, BANDE = 41, COLONNE = RAIL + 232, VOLET = 340; // src/fenetre.rs
+const RAIL = 0; // la barre de gauche est masquée d'origine
+const HAUT = 88, BANDE = 41, COLONNE = 232, VOLET = 340; // src/fenetre.rs
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function attendre(quoi, test, ms = 8000) {
   const fin = Date.now() + ms;
@@ -61,6 +62,8 @@ const donnees = fs.mkdtempSync(path.join(os.tmpdir(), "hivora-essai-"));
 fs.mkdirSync(path.join(donnees, "filtres"));
 fs.writeFileSync(path.join(donnees, "filtres", "easylist.txt"), "/pub-essai/\n##.pub-generale\n###pub-fixe\n");
 fs.writeFileSync(path.join(donnees, "filtres", "etat.json"), JSON.stringify({ verifie: Math.floor(Date.now() / 1000), etags: {} }));
+// La bienvenue a sa propre suite ; les autres partent d'un profil déjà fait.
+if (suite !== "profil") fs.writeFileSync(path.join(donnees, "profil.json"), JSON.stringify({ fait: true, nom: "Camille" }));
 let programme, sortie;
 function lancer() {
   sortie = undefined;
@@ -136,6 +139,7 @@ async function capture(nom) {
 const demarrage = {
   async "démarre sur l'accueil"() {
     await demarrer();
+    if (suite === "profil") return;
     await quand("l'accueil", (e) => e.accueil && e.onglets.length === 1 && !e.site);
     assert.ok(await js(ui, `document.activeElement === document.getElementById("recherche").elements[0]`), "le clavier est dans le grand champ");
     await capture("accueil");
@@ -188,6 +192,21 @@ const navigation = {
     await place(page, RAIL, HAUT);
     assert.equal(lu(), false);
   },
+  async "la barre de gauche s'affiche si on la demande, à la place du bouton"() {
+    const page = await vue("/b");
+    const vus = () => js(ui, `[".z-rail", "#espace"].map((s) => document.querySelector(s).offsetWidth > 0).join()`);
+    assert.equal(await vus(), "false,true");
+    await regler("rail", "true");
+    await place(page, 60, HAUT);
+    assert.equal(await vus(), "true,false");
+    await disposer();
+    await place(page, 60 + COLONNE, BANDE);
+    await capture("barre-cote");
+    await disposer();
+    await regler("rail", "false");
+    await place(page, 0, HAUT);
+    assert.equal(await vus(), "false,true");
+  },
   async "la fenêtre s'agrandit et revient"() {
     const page = await vue("/b");
     const avant = await taille(ui);
@@ -214,7 +233,7 @@ const navigation = {
   async "l'étoile ajoute un favori, l'accueil l'ouvre, le renomme et le retire"() {
     const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8")).favoris;
     const etoile = () => js(ui, `document.getElementById("etoile").getAttribute("aria-pressed")`);
-    const noms = () => js(ui, `[...document.querySelectorAll("#favoris b")].map((b) => b.textContent)`);
+    const noms = () => js(ui, `[...document.querySelectorAll("#racc .carre:not(.plus)")].map((b) => b.title)`);
     for (const p of ["/b", "/icone"]) {
       await taper(site + p);
       await quand(p, (e) => e.actif === `Page ${p}` && !e.charge);
@@ -232,29 +251,69 @@ const navigation = {
     await quand("l'accueil", (e) => e.accueil);
     assert.deepEqual(await noms(), ["Page /b", "Page /icone"]);
     await capture("favoris");
-    await js(ui, `document.querySelector("#favoris button").click()`);
+    await js(ui, `document.querySelector("#racc .carre").click()`);
     await quand("le favori ouvert ici", (e) => e.actif === "Page /b" && e.onglets.length === 2);
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
-    await js(ui, `document.querySelector("#favoris button").dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }))`);
+    await js(ui, `document.querySelector("#liste-favoris .page").dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }))`);
     await quand("le favori à côté", (e) => e.onglets.length === 4 && e.actif === "Page /b");
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
-    await clic("personnaliser");
-    await attendre("le volet", () => js(ui, `document.querySelectorAll("#regle-sites li").length === 2`));
-    await capture("raccourcis");
-    // Masqué des raccourcis, mais toujours favori.
-    await js(ui, `document.querySelector("#regle-sites .inter").click()`);
-    await attendre("un seul raccourci", async () => (await noms()).join() === "Page /icone" && lu().length === 2 && lu()[0].montre === false);
-    await js(ui, `document.querySelector("#regle-sites .inter").click()`);
+    // Dans le volet : accès rapide, nom, ajout et retrait, par le menu de chaque favori.
+    await js(ui, `document.querySelector("#racc .plus").click()`);
+    await attendre("le volet", () => js(ui, `document.querySelectorAll("#liste-favoris .favori").length === 2 && document.getElementById("volet-titre").textContent === T.favorisCourt`));
+    const menuFavori = (n) => js(ui, `choixFavori(favoris[${n}])`);
+    const choisirPour = async (n, texte) => { const m = await menuFavori(n); await choisir(m, m.findIndex((c) => c.texte === texte)); };
+    const T = await js(ui, `({ accesRapide: T.accesRapide, renommer: T.renommer, retirer: T.retirer })`);
+    await choisirPour(0, T.accesRapide);
+    await attendre("un seul en accès rapide", async () => (await noms()).join() === "Page /icone" && lu().length === 2 && lu()[0].montre === false);
+    await choisirPour(0, T.accesRapide);
     await attendre("les deux", async () => (await noms()).length === 2);
-    await js(ui, `(() => { const n = document.querySelector("#regle-sites input"); n.focus(); n.value = "<b>Mon nom</b>"; n.dispatchEvent(new Event("change")); })()`);
+    const saisir = (texte) => js(ui, `(() => { const n = document.activeElement; n.value = ${JSON.stringify(texte)}; n.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+    const saisie = () => attendre("le nom à saisir", () => js(ui, `document.activeElement.matches("#liste-favoris input.nom")`));
+    await choisirPour(0, T.renommer);
+    await saisie();
+    await saisir("<b>Mon nom</b>");
     await attendre("le nom gardé", async () => lu()[0].titre === "<b>Mon nom</b>");
-    await js(ui, `document.querySelector("#regle-sites li:last-child .fermer").click()`);
+
+    // Les dossiers.
+    const contenu = () => JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8"));
+    await clic("nouveau-dossier");
+    await saisie();
+    await saisir("<i>Cuisine");
+    await attendre("le dossier nommé", async () => contenu().dossiers[0]?.nom === "<i>Cuisine");
+    const glisser = (de, vers) => js(ui, `(() => {
+      const li = (cle) => [...document.querySelectorAll("#liste-favoris li")].find((l) => l.dataset.cle === cle), dataTransfer = new DataTransfer();
+      const lancer = (ou, genre) => ou.dispatchEvent(new DragEvent(genre, { bubbles: true, cancelable: true, dataTransfer }));
+      const source = li(${JSON.stringify(de)}), cible = li(${JSON.stringify(vers)});
+      lancer(source, "dragstart");
+      const accepte = !lancer(cible, "dragover");
+      lancer(cible, "drop"); lancer(source, "dragend");
+      return accepte;
+    })()`);
+    assert.equal(await glisser(`${site}/b`, "1"), true, "le dossier accepte le dépôt");
+    await attendre("rangé", async () => lu()[0].dossier === 1 && (await js(ui, `document.querySelectorAll("#liste-favoris .range").length`)) === 1);
+    await capture("favoris-dossiers");
+    const menu = await js(ui, `choixEspace()`);
+    const dossier = menu.find((c) => c.texte === "<i>Cuisine");
+    assert.deepEqual(dossier.sous.map((c) => c.texte), ["<b>Mon nom</b>"], "le menu montre le dossier et son contenu");
+    assert.ok(menu.some((c) => c.texte === "Page /icone") && !menu.some((c) => c.texte === "<b>Mon nom</b>"));
+    await js(ui, `document.querySelector("#liste-favoris .dossier .page").click()`);
+    assert.equal(await js(ui, `document.querySelectorAll("#liste-favoris .range").length`), 0, "replié");
+    await js(ui, `document.querySelector("#liste-favoris .dossier .page").click()`);
+    await glisser(`${site}/b`, `${site}/icone`);
+    await attendre("sorti", () => lu()[0].dossier === null);
+    await choisir([{ commande: { action: "rangerFavori", adresse: `${site}/b`, dossier: 1 } }], 0);
+    await attendre("rangé encore", () => lu()[0].dossier === 1);
+    const duDossier = await js(ui, `choixDuDossier(dossiers[0])`);
+    await choisir(duDossier, 1);
+    await attendre("le dossier supprimé, pas ses favoris", () => contenu().dossiers.length === 0 && lu().length === 2 && lu()[0].dossier === null);
+
+    await choisirPour(1, T.retirer);
     await attendre("le retrait", async () => lu().length === 1);
     await js(ui, `document.querySelector("#ajouter-site input").value = "localhost:${port}/n"; document.getElementById("ajouter-site").requestSubmit()`);
     await attendre("le site ajouté", async () => lu()[1]?.adresse === `http://localhost:${port}/n`);
-    await js(ui, `document.querySelector("#regle-sites li:last-child .fermer").click()`);
+    await choisirPour(1, T.retirer);
     await attendre("son retrait", async () => lu().length === 1);
     await clic("volet-fermer");
     assert.deepEqual(await noms(), ["<b>Mon nom</b>"]);
@@ -509,7 +568,7 @@ const espaces = {
   async "chaque espace a ses connexions, ses onglets, ses favoris et son historique"() {
     const changer = (nom) => js(ui, `document.querySelector('#autres [data-espace="${nom}"]').click()`);
     const ouvrir = async (chemin, titre) => { await taper(site + chemin); await quand(titre, (e) => e.actif === titre && !e.charge); };
-    const favoris = () => js(ui, `document.querySelectorAll("#favoris li").length`);
+    const favoris = () => js(ui, `document.querySelectorAll("#racc .carre:not(.plus)").length`);
     const [perso, travail] = ["personnel", "travail"];
     const decor = () => js(ui, `[document.body.dataset.c, document.querySelector("#ici small").textContent, getComputedStyle(document.querySelector(".z-onglets")).backgroundColor].join("|")`);
     const avant = await decor();
@@ -557,7 +616,10 @@ const espaces = {
   async "un espace se crée, se nomme, se colore et se supprime avec ses données"() {
     const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "espaces.json"), "utf8")).espaces;
     const ligne = (n, quoi) => js(ui, `document.querySelectorAll("#liste-espaces li")[${n}].querySelector(${JSON.stringify(quoi)}).click()`);
-    await clic("ici");
+    const menu = await js(ui, `choixEspace()`);
+    assert.equal(menu.filter((c) => c.commande?.action === "changerEspace").length, 2);
+    await choisir(menu, menu.length - 1);
+    await attendre("le volet des espaces", () => js(ui, `document.getElementById("volet-titre").textContent === T.espacesCourt || document.querySelector("[data-nom=espaces]").offsetWidth > 0`));
     await clic("nouvel-espace");
     await attendre("son nom à saisir", () => js(ui, `document.body.dataset.c === "violet" && document.activeElement === document.querySelector("#nom-espace input")`));
     await js(ui, `document.activeElement.value = "<b>Club"; document.getElementById("nom-espace").requestSubmit(); document.querySelector("#nom-espace input").dispatchEvent(new Event("change"))`);
@@ -796,6 +858,126 @@ const reglages = {
     assert.deepEqual(await js(ui, `[matchMedia("(prefers-color-scheme: dark)").matches, document.documentElement.dataset.sombre, moteur.value]`), [true, "nuit", "qwant"]);
   },
 };
+const profil = {
+  async "la bienvenue occupe toute la fenêtre et demande le prénom"() {
+    await attendre("la bienvenue", () => js(ui, `document.body.classList.contains("accueille") && document.activeElement === document.getElementById("b-nom")`));
+    assert.deepEqual(await js(ui, `(() => { const r = document.getElementById("bienvenue").getBoundingClientRect(); return [r.x, r.y, r.width - innerWidth, r.height - innerHeight]; })()`), [0, 0, 0, 0]);
+    const dessus = (id) => js(ui, `(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("#${id}"); })()`);
+    assert.deepEqual([await dessus("quitter"), await dessus("nouveau"), await dessus("espace")], [true, false, false], "seuls les boutons de la fenêtre restent");
+    assert.equal(await js(ui, `document.querySelector(".z-rail").inert && document.querySelector(".z-onglets").inert`), true, "le clavier ne passe pas derrière");
+    await capture("bienvenue");
+    const taille = await js(ui, `[innerWidth, innerHeight]`);
+    await cdp(ui, "Emulation.setDeviceMetricsOverride", { width: 560, height: 360, deviceScaleFactor: 1, mobile: false });
+    assert.ok(await js(ui, `(() => { const b = document.getElementById("bienvenue"); b.scrollTop = 9999; const r = document.getElementById("b-tard").getBoundingClientRect(); return b.scrollWidth <= 560 && r.bottom <= 360 && r.top >= 0; })()`), "tout reste atteignable dans une petite fenêtre");
+    await capture("bienvenue-petite");
+    await cdp(ui, "Emulation.clearDeviceMetricsOverride");
+    await attendre("la taille d'avant", async () => String(await js(ui, `[innerWidth, innerHeight]`)) === String(taille));
+    await js(ui, `(() => { const c = document.getElementById("b-nom"); c.value = "<b>Zoé"; c.dispatchEvent(new Event("input")); })()`);
+    assert.equal((await js(ui, `document.getElementById("b-titre").textContent`)).split(", ")[1], "<b>Zoé", "le nom s'affiche pendant qu'on le tape");
+    await js(ui, `document.querySelector("#b-forme .teintes [data-c=violet]").click()`);
+    await attendre("la couleur", () => js(ui, `document.querySelector("#b-forme .avatar").dataset.c === "violet"`));
+    assert.equal(await js(ui, `document.getElementById("b-nom").value`), "<b>Zoé", "choisir une couleur garde le nom tapé");
+    await capture("bienvenue-nom");
+    await js(ui, `document.getElementById("b-forme").requestSubmit()`);
+    await attendre("l'accueil", () => js(ui, `document.getElementById("bienvenue").hidden && !document.querySelector("[inert]") && document.activeElement === document.getElementById("recherche").elements[0]`));
+    assert.match(await js(ui, `document.getElementById("salut").textContent`), /^\S+, <b>Zoé$/);
+    assert.deepEqual([lireProfil().nom, lireProfil().couleur, lireProfil().fait], ["<b>Zoé", "violet", true]);
+    assert.equal(await js(ui, `document.querySelectorAll("#accueil li").length`), 0, "pas de liste sur l'accueil");
+    await capture("accueil");
+  },
+  async "le texte reste lisible sur chaque fond, à toute heure"() {
+    const faibles = [];
+    for (const theme of ["light", "dark"]) {
+      await cdp(ui, "Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+      await pause(300);
+      faibles.push(...await js(ui, `(() => {
+        const toile = document.getElementById("fond"), c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true }), faibles = [], scene = Fond.scene;
+        [c.width, c.height] = [160, 24];
+        const lum = ([r, g, b]) => { [r, g, b] = [r, g, b].map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        x.fillStyle = getComputedStyle(document.body).color; x.fillRect(0, 0, 1, 1);
+        const texte = lum(x.getImageData(0, 0, 1, 1).data), o = toile.getBoundingClientRect(), k = toile.width / o.width;
+        for (const nom of Fond.noms) for (let heure = 0; heure < 24; heure += ["etang", "aurore", "recif"].includes(nom) ? 24 : 1.5) {
+          Fond.regler({ scene: nom, heure });
+          for (const [id, min] of [["ou", 4.5], ["salut", 3]]) {
+            const r = document.getElementById(id).getBoundingClientRect();
+            x.drawImage(toile, (r.x - o.x) * k, (r.y - o.y) * k, r.width * k, r.height * k, 0, 0, 160, 24);
+            const d = x.getImageData(0, 0, 160, 24).data, rapports = [];
+            for (let i = 0; i < d.length; i += 4) { const [a, b] = [lum(d.subarray(i, i + 3)), texte].sort((p, q) => q - p); rapports.push((a + 0.05) / (b + 0.05)); }
+            rapports.sort((a, b) => a - b);
+            const pire = rapports[Math.floor(rapports.length * 0.02)];
+            if (pire < min) faibles.push([${JSON.stringify(theme)}, nom, heure, id, pire.toFixed(2)].join(" "));
+          }
+        }
+        reglerFond(scene); saluer();
+        return faibles;
+      })()`));
+    }
+    await cdp(ui, "Emulation.setEmulatedMedia", { features: [] });
+    assert.deepEqual(faibles, []);
+  },
+  async "le volet change le nom, la photo et le fond"() {
+    await clic("moi");
+    await attendre("le volet", () => js(ui, `volet === "profil"`));
+    await js(ui, `(() => { const c = document.getElementById("p-nom"); c.value = "Zoé"; c.dispatchEvent(new Event("input")); c.dispatchEvent(new Event("change")); })()`);
+    await attendre("le nom", async () => lireProfil().nom === "Zoé" && /, Zoé$/.test(await js(ui, `document.getElementById("salut").textContent`)));
+    await js(ui, `(async () => { const c = document.createElement("canvas"); c.width = 900; c.height = 500; const x = c.getContext("2d"); x.fillStyle = "teal"; x.fillRect(0, 0, 900, 500); await poserPhoto(await new Promise((r) => c.toBlob(r))); })()`);
+    await attendre("la photo", async () => lireProfil().photo.startsWith("data:image/webp") && (await js(ui, `document.querySelector("#moi").style.backgroundImage`)).startsWith('url("data:image/webp'));
+    await js(ui, `poserPhoto(new Blob(["pas une image"]))`);
+    await capture("profil");
+    await js(ui, `document.querySelector("#volet .oter-photo").click()`);
+    await attendre("sans photo", async () => lireProfil().photo === "" && (await js(ui, `document.querySelector("#moi span").textContent`)) === "Z");
+    const vide = await js(ui, `[...document.querySelectorAll("#fonds canvas")].filter((c) => new Set(c.getContext("2d").getImageData(0, 0, c.width, c.height).data).size < 8).length`);
+    assert.equal(vide, 0, "les vignettes sont dessinées");
+    await js(ui, `document.querySelector("[data-fond=etang]").click()`);
+    await attendre("l'étang", async () => (await js(ui, "Fond.scene")) === "etang" && lireProfil().rythme === "jamais");
+    await clic("volet-fermer");
+  },
+  async "le fond change au bon moment, et ne travaille que quand on le voit"() {
+    const scene = () => js(ui, "Fond.scene");
+    await clic("nouveau");
+    await quand("un deuxième accueil", (e) => e.onglets.length === 2);
+    await pause(500);
+    assert.equal(await scene(), "etang", "choisi exprès : il reste");
+    await js(ui, `document.querySelector('[data-profil="rythme"][data-valeur="onglet"]').click()`);
+    await attendre("le rythme", () => lireProfil().rythme === "onglet");
+    await clic("nouveau");
+    await attendre("le fond suivant", async () => (await scene()) === "mer");
+    const images = async (ms) => { const n = await js(ui, "Fond.images"); await pause(ms); return (await js(ui, "Fond.images")) - n; };
+    const vives = await images(1000);
+    assert.ok(vives > 5 && vives <= 34, `${vives} images par seconde`);
+    await js(ui, `document.querySelector('[data-profil="immobile"][data-valeur="true"]').click()`);
+    await attendre("immobile", async () => (await images(300)) === 0);
+    await js(ui, `document.querySelector('[data-profil="immobile"][data-valeur="false"]').click()`);
+    await attendre("animé", async () => (await images(300)) > 0);
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    assert.equal(await images(600), 0, "rien derrière un site");
+  },
+  async "le profil est gardé, et la bienvenue passe devant un site rouvert"() {
+    const relancer = async () => {
+      await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
+      await attendre("la sortie", () => sortie !== undefined);
+      await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    };
+    await relancer();
+    lancer();
+    await demarrer();
+    await quand("le site rouvert", (e) => e.actif === "Page /a" && e.site);
+    assert.equal(await js(ui, `document.getElementById("bienvenue").hidden && profil.nom`), "Zoé");
+    await relancer();
+    fs.rmSync(path.join(donnees, "profil.json"));
+    lancer();
+    await demarrer();
+    await attendre("la bienvenue", () => js(ui, `document.body.classList.contains("accueille")`));
+    const page = await vue("/a"), visible = () => js(page, `document.visibilityState`);
+    await pause(400);
+    assert.equal(await visible(), "hidden", "le site attend");
+    await clic("b-tard");
+    await attendre("le site", async () => (await visible()) === "visible");
+    assert.equal(lireProfil().nom, "");
+  },
+};
+const lireProfil = () => JSON.parse(fs.readFileSync(path.join(donnees, "profil.json"), "utf8"));
 const demarrer = async () => { ui = await attendre("l'interface", async () => (await pages()).find((p) => p.url === INTERFACE), 20000); };
 // Les outils de ces suites.
 const LI = `[...document.querySelectorAll("#onglets li[data-id]")]`;
@@ -814,7 +996,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

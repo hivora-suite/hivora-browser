@@ -38,6 +38,8 @@ pub enum Sombre {
 pub struct Reglages {
     /// Onglets dans une colonne à gauche plutôt qu'en haut.
     pub cote: bool,
+    /// La barre de gauche, avec l'espace et ses favoris. Sinon, un bouton à côté de l'adresse.
+    pub rail: bool,
     pub theme: Theme,
     pub sombre: Sombre,
     /// Démarrer sur l'accueil plutôt qu'avec les onglets de la dernière fois.

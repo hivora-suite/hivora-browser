@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -26,6 +26,7 @@ use crate::historique::{Historique, Visite};
 use crate::listes;
 use crate::onglets::{Erreur, Id, Onglet, Onglets};
 use crate::plateforme::{self, Fin, INTERFACE, Signal};
+use crate::profil::Profil;
 use crate::reglages::Reglages;
 use crate::session::Session;
 use crate::telechargements::{Suivi, Telechargements};
@@ -34,7 +35,7 @@ use crate::veille::{Delais, Geste, Veille};
 /// Place prise par l'interface autour du site. Les mêmes valeurs sont dans `ui/style.css`.
 const HAUT: f64 = 88.0;
 const BANDE: f64 = 41.0;
-/// La barre de l'espace, à gauche dans les deux dispositions.
+/// La barre de gauche, si la personne la demande.
 const RAIL: f64 = 60.0;
 const COLONNE: f64 = 232.0;
 const VOLET: f64 = 340.0;
@@ -53,6 +54,8 @@ pub struct Navigateur {
     onglets: Onglets,
     canal: EventLoopProxy<Evenement>,
     reglages: Reglages,
+    /// Tant que la bienvenue n'est pas passée, elle occupe la fenêtre : aucun site ne se montre.
+    profil: Profil,
     favoris: Favoris,
     bloqueur: Rc<Bloqueur>,
     pages: HashMap<Id, Rc<Page>>,
@@ -70,6 +73,8 @@ pub struct Navigateur {
     /// Où remettre une page fermée par la veille, une fois rechargée.
     a_defiler: HashMap<Id, f64>,
     volet: Option<Volet>,
+    /// Quand et où le dernier menu s'est fermé.
+    dernier_menu: Option<(Instant, (f64, f64))>,
     /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
     prevenue: bool,
     plein_ecran: bool,
@@ -137,6 +142,7 @@ impl Navigateur {
             onglets,
             canal,
             reglages,
+            profil: Profil::lire(&plateforme::dossier_donnees()),
             favoris: Favoris::lire(&espaces.dossier(espaces.actif())),
             bloqueur,
             pages: HashMap::new(),
@@ -151,6 +157,7 @@ impl Navigateur {
             prochaine_ronde: Instant::now(),
             a_defiler: HashMap::new(),
             volet: None,
+            dernier_menu: None,
             prevenue: false,
             plein_ecran: false,
             quitter: false,
@@ -418,6 +425,7 @@ impl Navigateur {
     pub fn traiter(&mut self, evenement: Evenement) {
         match evenement {
             Evenement::Commande(c) => self.commander(c),
+            Evenement::Raccourci(_) if !self.profil.fait => return,
             Evenement::Raccourci(r) => match r {
                 Raccourci::Nouveau => self.commander(Commande::Nouveau),
                 Raccourci::Fermer => self.commander(Commande::Fermer {
@@ -469,6 +477,7 @@ impl Navigateur {
         let vue = self.vues.get(&actif);
         match commande {
             Commande::Pret => {
+                self.montrer_profil();
                 self.montrer_favoris();
                 self.montrer_icones();
                 self.tenir_les_veilles(); // rouvre le site de la dernière fois
@@ -528,6 +537,7 @@ impl Navigateur {
                     titre: titre.clone(),
                     icone: o.icone.clone(),
                     montre: true,
+                    dossier: None,
                 }));
                 self.montrer_favoris();
             }
@@ -611,6 +621,29 @@ impl Navigateur {
                 signaler_echec(self.favoris.montrer(&adresse, montre));
                 self.montrer_favoris();
             }
+            Commande::NommerFavori { adresse } => self.nommer("Favori", json!(adresse)),
+            Commande::NommerDossier { id } => self.nommer("Dossier", json!(id)),
+            Commande::CreerDossier { adresse } => {
+                match self.favoris.creer_dossier(adresse.as_deref()) {
+                    Ok(id) => {
+                        self.montrer_favoris();
+                        self.nommer("Dossier", json!(id));
+                    }
+                    Err(e) => eprintln!("favoris : {e}"),
+                }
+            }
+            Commande::RenommerDossier { id, nom } => {
+                signaler_echec(self.favoris.renommer_dossier(id, &nom));
+                self.montrer_favoris();
+            }
+            Commande::SupprimerDossier { id } => {
+                signaler_echec(self.favoris.supprimer_dossier(id));
+                self.montrer_favoris();
+            }
+            Commande::RangerFavori { adresse, dossier } => {
+                signaler_echec(self.favoris.ranger(&adresse, dossier));
+                self.montrer_favoris();
+            }
             Commande::Grouper { ids, groupe } => {
                 let id = self.onglets.grouper(&ids, groupe);
                 if let (Some(id), None) = (id, groupe) {
@@ -619,11 +652,7 @@ impl Navigateur {
                 }
             }
             Commande::Degrouper { ids } => self.onglets.degrouper(&ids),
-            Commande::NommerGroupe { id } => {
-                noter(Some(self.interface.focus()));
-                let script = format!("nommerGroupe({id})");
-                noter(Some(self.interface.evaluate_script(&script)));
-            }
+            Commande::NommerGroupe { id } => self.nommer("Groupe", json!(id)),
             Commande::PlierGroupe { id } => self.onglets.changer_groupe(id, |g| g.plie = !g.plie),
             Commande::RenommerGroupe { id, nom } => {
                 self.onglets.changer_groupe(id, |g| g.nom = nom)
@@ -637,9 +666,17 @@ impl Navigateur {
                 }
             }
             Commande::Menu { x, y, choix } => {
-                let rang = plateforme::menu(&self.fenetre, x, y, &choix);
-                if let Some(c) = rang.and_then(|i| choix.into_iter().nth(i)?.commande) {
-                    self.commander(*c);
+                // Le clic qui ferme un menu arrive aussi à son bouton : il ne doit pas le rouvrir.
+                let encore = |(quand, ou): (Instant, _)| {
+                    ou == (x, y) && quand.elapsed() < Duration::from_millis(250)
+                };
+                if self.dernier_menu.take().is_some_and(encore) {
+                    return;
+                }
+                let choisie = plateforme::menu(&self.fenetre, x, y, &choix);
+                self.dernier_menu = Some((Instant::now(), (x, y)));
+                if let Some(c) = choisie {
+                    self.commander(c);
                 }
             }
             Commande::SupprimerEspace { id } => self.supprimer_espace(&id),
@@ -664,8 +701,18 @@ impl Navigateur {
                 self.bloqueur.exclure(self.reglages.sans_blocage.clone());
                 noter(vue.map(WebView::reload));
             }
+            Commande::Profil(changement) => {
+                let avant = self.profil.fait;
+                let dossier = plateforme::dossier_donnees();
+                signaler_echec(self.profil.changer(&dossier, changement));
+                self.montrer_profil();
+                if self.profil.fait && !avant {
+                    self.changer_d_onglet(); // le site de la dernière fois, s'il y en a un
+                }
+            }
             Commande::Regler {
                 cote,
+                rail,
                 theme,
                 sombre,
                 accueil,
@@ -674,6 +721,7 @@ impl Navigateur {
                 let dossier = plateforme::dossier_donnees();
                 signaler_echec(self.reglages.changer(&dossier, |r| {
                     r.cote = cote.unwrap_or(r.cote);
+                    r.rail = rail.unwrap_or(r.rail);
                     r.theme = theme.unwrap_or(r.theme);
                     r.sombre = sombre.unwrap_or(r.sombre);
                     r.accueil = accueil.unwrap_or(r.accueil);
@@ -827,7 +875,7 @@ impl Navigateur {
                 self.volet = None; // il cacherait la page demandée
             }
             self.placer();
-            noter(self.vues.get(&id).map(WebView::focus));
+            self.donner_clavier();
         }
     }
 
@@ -919,12 +967,29 @@ impl Navigateur {
         ));
     }
 
+    /// Le clavier passe au champ de ce nom.
+    fn nommer(&self, genre: &str, quoi: serde_json::Value) {
+        noter(Some(self.interface.focus()));
+        let script = format!("nommer{genre}({quoi})");
+        noter(Some(self.interface.evaluate_script(&script)));
+    }
+
+    /// À part de l'état : il peut contenir une photo.
+    fn montrer_profil(&self) {
+        let script = format!("afficherProfil({})", json!(self.profil));
+        noter(Some(self.interface.evaluate_script(&script)));
+    }
+
     /// À part de l'état : la liste contient des images et change rarement.
     fn montrer_favoris(&self) {
         noter(Some(self.interface.evaluate_script(&format!(
             "afficherFavoris({})",
-            json!(self.favoris.liste())
+            json!(self.favoris.contenu())
         ))));
+    }
+
+    fn rail(&self) -> f64 {
+        if self.reglages.rail { RAIL } else { 0.0 }
     }
 
     /// Quand un volet est ouvert.
@@ -934,7 +999,7 @@ impl Navigateur {
             .inner_size()
             .to_logical(self.fenetre.scale_factor());
         let colonne = if self.reglages.cote { COLONNE } else { 0.0 };
-        fenetre.width - RAIL - colonne - VOLET
+        fenetre.width - self.rail() - colonne - VOLET
     }
 
     /// Place l'interface et montre la vue de l'onglet actif par-dessus.
@@ -953,7 +1018,7 @@ impl Navigateur {
         let site = self
             .vues
             .get(&actif.id)
-            .filter(|_| actif.montre_le_site())
+            .filter(|_| actif.montre_le_site() && self.profil.fait)
             .filter(|_| !volet || self.largeur_du_site() >= SITE_MIN);
         let zone = |x: f64, y: f64| Rect {
             position: LogicalPosition::new(x, y).into(),
@@ -962,8 +1027,8 @@ impl Navigateur {
         };
         let (x, y) = match (self.plein_ecran, self.reglages.cote) {
             (true, _) => (0.0, 0.0),
-            (false, true) => (RAIL + COLONNE, BANDE),
-            (false, false) => (RAIL, HAUT),
+            (false, true) => (self.rail() + COLONNE, BANDE),
+            (false, false) => (self.rail(), HAUT),
         };
         noter(Some(self.interface.set_bounds(zone(0.0, 0.0))));
         if let Some(vue) = site {
@@ -1002,7 +1067,7 @@ impl Navigateur {
         match self
             .onglets
             .actif()
-            .filter(|o| o.montre_le_site())
+            .filter(|o| o.montre_le_site() && self.profil.fait)
             .and_then(|o| self.vues.get(&o.id))
         {
             Some(vue) => noter(Some(vue.focus())),
@@ -1058,6 +1123,8 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/" => fichier!("text/html; charset=utf-8", "index.html"),
         "/style.css" => fichier!("text/css; charset=utf-8", "style.css"),
         "/textes.js" => fichier!("text/javascript; charset=utf-8", "textes.js"),
+        "/fonds.js" => fichier!("text/javascript; charset=utf-8", "fonds.js"),
+        "/accueil.js" => fichier!("text/javascript; charset=utf-8", "accueil.js"),
         "/app.js" => fichier!("text/javascript; charset=utf-8", "app.js"),
         "/logo.svg" => fichier!("image/svg+xml", "logo.svg"),
         "/outfit.woff2" => fichier!("font/woff2", "polices/outfit-latin-wght-normal.woff2"),

@@ -1,6 +1,6 @@
 # Architecture
 
-État : les étapes 1 à 9 sont faites.
+État : les étapes 1 à 10 sont faites.
 
 ## Principe
 
@@ -36,6 +36,8 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | `src/bilan.rs` | Nombre de blocages du jour | 3 |
 | `src/espaces.rs` | Espaces séparés, dans `espaces.json` | 4 |
 | `src/session.rs` | Onglets et groupes retrouvés au démarrage, dans `session.json` | 8 |
+| `src/profil.rs` | Nom, couleur, photo et fond de l'accueil, dans `profil.json` | 10 |
+| `ui/accueil.js`, `ui/fonds.js` | Accueil, bienvenue et profil ; les fonds animés | 10 |
 | `src/veille.rs` | Mise en veille des onglets : quand figer, quand fermer | 5 |
 
 ## Règles
@@ -70,14 +72,16 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - `cargo test -- --ignored` : le vrai téléchargement des listes.
 
 - `cargo test` : logique et règles de sécurité.
-- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session` ou `reglages` en dernier pour les autres suites ; les six peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages` ou `profil` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
 
 ## Données
 
 - Windows : `%LOCALAPPDATA%\Hivora Browser`. Jamais dans le kDrive.
-- Raccourcis : les favoris de l'espace dont `montre` est vrai. Groupes (`src/onglets.rs`) : les onglets d'un groupe se suivent toujours dans la liste ; un groupe vide disparaît.
-- Clic droit : l'interface envoie les lignes et leur commande, `plateforme::menu` montre un menu du système (lui seul passe par-dessus un site), puis la commande choisie est exécutée.
+- Accès rapide : les favoris hors dossier dont `montre` est vrai. Supprimer un dossier en sort ses favoris, sans les retirer. Groupes (`src/onglets.rs`) : les onglets d'un groupe se suivent toujours dans la liste ; un groupe vide disparaît.
+- Menus (clic droit, bouton de l'espace) : l'interface envoie les lignes et leur commande, `plateforme::menu` montre un menu du système (lui seul passe par-dessus un site), puis la commande choisie est exécutée.
 - Thème : donné au moteur pour chaque vue (`mettre_theme`), qui le rend à l'interface et aux sites par `prefers-color-scheme`. Limite : si Windows est en clair et Hivora en sombre, le menu du clic droit reste clair.
+- Profil : commun aux espaces, jamais envoyé. La photo est réduite à 256 pixels par l'interface. Tant que la bienvenue n'est pas passée (`fait`), aucun site ne se montre et les raccourcis clavier sont ignorés.
+- Fonds : un seul canevas, 30 images par seconde au plus, arrêté quand l'accueil n'est pas affiché.
 - Session : écrite 2 secondes après un changement, et en quittant. Une seule fenêtre la tient (`session.verrou`) ; une seconde, ouverte en même temps, part de l'accueil et ses onglets ne sont pas gardés. Au retour, seules les adresses web sont rouvertes.
 - Espaces : Personnel garde le profil et les fichiers d'origine ; les autres ont un profil du moteur à leur nom et un dossier `espaces/<id>` (favoris, historique). Réglages, bloqueur et liste des téléchargements sont communs. Supprimer un espace efface son profil et son dossier, et coupe ses téléchargements en cours.
 - `favoris.json` et `espaces.json` portent un numéro de version ; chaque changement de format a sa migration et son test. Un fichier abîmé est mis de côté, jamais effacé ; celui d'une version plus récente n'est pas touché.

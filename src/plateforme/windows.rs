@@ -31,18 +31,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_STYLE, GetWindowLongW, HWND_TOP, IsZoomed,
-    MF_CHECKED, MF_SEPARATOR, MF_STRING, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
-    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_NCCALCSIZE, WS_THICKFRAME,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_STYLE, GetWindowLongW, HMENU, HWND_TOP,
+    IsZoomed, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, NCCALCSIZE_PARAMS,
+    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{Fin, Signal, SurRaccourci};
 use crate::blocage::{Bloqueur, Page};
-use crate::commandes::{Choix, Raccourci, Volet};
+use crate::commandes::{Choix, Commande, Raccourci, Volet};
 use crate::espaces::PERSONNEL;
 use crate::listes::Reponse;
 use crate::reglages::Theme;
@@ -125,33 +125,50 @@ unsafe extern "system" fn sans_titre(
     }
 }
 
-/// Un menu du système à cet endroit de la fenêtre. Rend le rang de la ligne choisie.
-pub fn menu(fenetre: &Window, x: f64, y: f64, choix: &[Choix]) -> Option<usize> {
+/// Un menu du système à cet endroit de la fenêtre. Rend la commande choisie.
+pub fn menu(fenetre: &Window, x: f64, y: f64, choix: &[Choix]) -> Option<Commande> {
     let echelle = fenetre.scale_factor();
     let hwnd = HWND(fenetre.hwnd() as _);
     let mut point = POINT {
         x: (x * echelle) as i32,
         y: (y * echelle) as i32,
     };
-    // SAFETY: la fenêtre est vivante et appartient à ce fil ; le menu est détruit ici.
+    let mut commandes = Vec::new();
+    // SAFETY: la fenêtre est vivante et appartient à ce fil ; le menu est détruit ici, sous-menus compris.
     unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        for (i, c) in choix.iter().enumerate() {
-            let genre = match (&c.commande, c.coche) {
-                (None, _) => MF_SEPARATOR,
-                (_, true) => MF_STRING | MF_CHECKED,
-                (_, false) => MF_STRING,
-            };
-            // Un « & » seul soulignerait la lettre suivante.
-            let texte = HSTRING::from(c.texte.replace('&', "&&"));
-            _ = AppendMenuW(menu, genre, i + 1, &texte);
-        }
+        let menu = remplir_menu(choix, &mut commandes).ok()?;
         _ = ClientToScreen(hwnd, &mut point);
         _ = SetForegroundWindow(hwnd); // sinon un clic ailleurs ne le ferme pas
         let options = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
         let choisi = TrackPopupMenu(menu, options, point.x, point.y, None, hwnd, None);
         _ = DestroyMenu(menu);
-        usize::try_from(choisi.0).ok()?.checked_sub(1)
+        let rang = usize::try_from(choisi.0).ok()?.checked_sub(1)?;
+        commandes.get(rang).map(|c| Commande::clone(c))
+    }
+}
+
+/// Le numéro d'une ligne est la place de sa commande dans `commandes`, plus un.
+fn remplir_menu<'a>(choix: &'a [Choix], commandes: &mut Vec<&'a Commande>) -> Result<HMENU> {
+    // SAFETY: les menus viennent d'être créés ; les textes vivent pendant chaque appel.
+    unsafe {
+        let menu = CreatePopupMenu()?;
+        for c in choix {
+            // Un « & » seul soulignerait la lettre suivante.
+            let texte = HSTRING::from(c.texte.replace('&', "&&"));
+            let coche = if c.coche { MF_CHECKED } else { MF_STRING };
+            let (genre, numero) = if let Some(commande) = &c.commande {
+                commandes.push(commande);
+                (MF_STRING | coche, commandes.len())
+            } else if !c.sous.is_empty() {
+                (MF_POPUP, remplir_menu(&c.sous, commandes)?.0 as usize)
+            } else if c.texte.is_empty() {
+                (MF_SEPARATOR, 0)
+            } else {
+                (MF_STRING | MF_GRAYED, 0)
+            };
+            _ = AppendMenuW(menu, genre, numero, &texte);
+        }
+        Ok(menu)
     }
 }
 

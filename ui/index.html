@@ -6,13 +6,15 @@
 <title>Hivora Browser</title>
 <link rel="stylesheet" href="style.css">
 <script src="textes.js" defer></script>
+<script src="fonds.js" defer></script>
 <script src="app.js" defer></script>
+<script src="accueil.js" defer></script>
 </head>
 <body>
 <div id="bord"></div>
 <aside class="z-rail">
   <button id="ici" class="b" data-volet="espaces" data-aide="espaces"><b class="embleme" aria-hidden="true"></b><small></small></button>
-  <ul id="racc" data-aide="raccourcisCourt"></ul>
+  <ul id="racc" data-aide="favorisCourt"></ul>
   <div id="autres"></div>
 </aside>
 <nav class="z-onglets" data-glisser data-aide="onglets">
@@ -30,6 +32,7 @@
   <button id="precedent" class="ic b" data-aide="precedent"><svg class="i g-precedent" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg></button>
   <button id="suivant" class="ic b" data-aide="suivant"><svg class="i g-suivant" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
   <button id="recharger" class="ic b" data-aide="recharger"><svg class="i g-recharger" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg></button>
+  <button id="espace" class="b" data-aide="espaceEtFavoris"><i></i><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
 </div>
 <div class="z-adresse">
   <form id="barre" class="champ">
@@ -65,10 +68,22 @@
     </div>
     <h3 data-texte="onglets"></h3>
     <div class="duo" role="group" data-aide="onglets"><button class="b" data-regle="cote" data-valeur="false"><span data-texte="enHaut"></span></button><button class="b" data-regle="cote" data-valeur="true"><span data-texte="surLeCote"></span></button></div>
+    <h3 data-texte="barreGauche"></h3>
+    <div class="duo" role="group" data-aide="barreGauche"><button class="b" data-regle="rail" data-valeur="false" data-texte="masquee"></button><button class="b" data-regle="rail" data-valeur="true" data-texte="affichee"></button></div>
     <h3 data-texte="demarrage"></h3>
     <div class="duo" role="group" data-aide="demarrage"><button class="b" data-regle="accueil" data-valeur="false"><span data-texte="mesOnglets"></span></button><button class="b" data-regle="accueil" data-valeur="true"><span data-texte="accueil"></span></button></div>
     <h3 data-texte="moteur"></h3>
     <div class="tri"><select id="moteur" class="champ" data-aide="moteur"><option value="duckDuckGo">DuckDuckGo</option><option value="google">Google</option><option value="bing">Bing</option><option value="qwant">Qwant</option><option value="ecosia">Ecosia</option></select></div>
+  </section>
+  <section data-nom="profil">
+    <div class="carte-profil"><button type="button" class="b avatar choisir-photo" data-aide="choisirPhoto"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button><div><label for="p-nom" data-texte="votreNom"></label><input id="p-nom" class="champ" maxlength="30" autocomplete="off" spellcheck="false"></div></div>
+    <div class="photo"><button type="button" class="b choisir-photo" data-texte="choisirPhoto"></button><button type="button" class="b oter-photo" data-texte="oterPhoto" hidden></button></div>
+    <div class="teintes" role="group" data-aide="couleur"></div>
+    <h3 data-texte="fondAccueil"></h3>
+    <div id="fonds" role="group" data-aide="fondAccueil"></div>
+    <h3 data-texte="changerFond"></h3>
+    <div class="duo" role="group"><button class="b" data-profil="rythme" data-valeur="onglet" data-texte="chaqueOnglet"></button><button class="b" data-profil="rythme" data-valeur="jour" data-texte="chaqueJour"></button><button class="b" data-profil="rythme" data-valeur="jamais" data-texte="jamais"></button></div>
+    <div id="animation"><h3 data-texte="animation"></h3><div class="duo" role="group"><button class="b" data-profil="immobile" data-valeur="false" data-texte="anime"></button><button class="b" data-profil="immobile" data-valeur="true" data-texte="immobile"></button></div></div>
   </section>
   <section data-nom="historique">
     <div class="tri"><input id="chercher" class="champ" autocomplete="off" spellcheck="false" data-aide="chercher" data-indice="chercher"></div>
@@ -84,14 +99,11 @@
     <p class="note" data-texte="noteEspaces"></p>
     <footer><button id="nouvel-espace" class="b" data-texte="nouvelEspace"></button></footer>
   </section>
-  <section data-nom="raccourcis">
+  <section data-nom="favoris">
     <form id="ajouter-site" class="tri"><input class="champ" autocomplete="off" spellcheck="false" data-aide="adresseSite" data-indice="adresseSite"><button class="principal b" data-texte="ajouter"></button></form>
-    <div class="defile">
-      <p class="rien" data-texte="aucunFavori"></p>
-      <ul id="regle-sites"></ul>
-    </div>
+    <ul id="liste-favoris" class="defile"></ul>
+    <footer><button id="nouveau-dossier" class="b" data-texte="nouveauDossier"></button></footer>
   </section>
-  <section data-nom="favoris"><ul id="liste-favoris" class="defile"></ul></section>
   <section data-nom="telechargements">
     <p id="avis" role="alert" data-texte="avisQuitter" hidden></p>
     <ul id="fichiers" class="defile"></ul>
@@ -100,17 +112,15 @@
 </aside>
 <div class="scene">
 <main id="accueil" hidden>
-  <div class="tete"><b class="embleme" aria-hidden="true"></b><div><h1 id="titre-espace"></h1><p id="date"></p></div><button id="theme" class="b" data-aide="changerTheme"><svg aria-hidden="true" class="i soleil" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/></svg><svg aria-hidden="true" class="i lune" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></svg></button></div>
-  <form id="recherche" class="champ"><svg class="i g-loupe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input autocomplete="off" spellcheck="false" data-aide="adresse" data-indice="saisir"><button class="go b" data-aide="aller"><svg class="i g-suivant" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></form>
-  <section class="pan">
-    <h2><span data-texte="raccourcisCourt"></span><button id="personnaliser" class="b" data-volet="raccourcis" data-texte="personnaliser"></button></h2>
-    <p id="aucun" data-texte="aucunFavori"></p>
-    <ul id="favoris"></ul>
-  </section>
-  <section class="pan" id="bilan" hidden>
-    <h2 data-texte="aujourdhui"></h2>
-    <p><b id="bloques"></b> <span id="bloques-texte"></span></p>
-  </section>
+  <canvas id="fond" aria-hidden="true"></canvas>
+  <div id="coin"><button id="theme" class="b" data-aide="changerTheme"><svg aria-hidden="true" class="i soleil" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/></svg><svg aria-hidden="true" class="i lune" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></svg></button><button type="button" id="moi" class="b avatar " data-aide="profil"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button></div>
+  <div id="centre">
+    <p id="ou"><i></i><span id="titre-espace"></span> · <span id="date"></span></p>
+    <h1 id="salut"></h1>
+    <form id="recherche" class="champ"><svg class="i g-loupe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input autocomplete="off" spellcheck="false" data-aide="adresse" data-indice="saisir"><button class="go b" data-aide="aller"><svg class="i g-suivant" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></form>
+  </div>
+  <p id="bilan" class="puce" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></svg><b id="bloques"></b> <span id="bloques-texte"></span></p>
+  <button id="autre-fond" class="b puce" data-aide="autreFond"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 4 3-3 4 5M4 5h16v14H4z"/><circle cx="15.500" cy="9" r="1.200"/></svg><span></span></button>
 </main>
 <main id="erreur" role="alert" hidden>
   <img src="logo.svg" alt="" width="52" height="52">
@@ -120,5 +130,18 @@
   <button id="reessayer" class="principal b" data-texte="reessayer"></button>
 </main>
 </div>
+<div id="bienvenue" hidden>
+  <div class="prise" data-glisser></div>
+  <form id="b-forme">
+    <button type="button" class="b avatar choisir-photo" data-aide="choisirPhoto"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button>
+    <h1 id="b-titre" aria-live="polite"></h1>
+    <label for="b-nom" data-texte="commentNom"></label>
+    <div class="champ grand"><input id="b-nom" maxlength="30" autocomplete="off" spellcheck="false" data-indice="unPrenom"><button class="go b" data-aide="continuer"><svg class="i g-suivant" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
+    <div class="teintes" role="group" data-aide="couleur"></div>
+    <div class="photo"><button type="button" class="b choisir-photo" data-texte="choisirPhoto"></button><button type="button" class="b oter-photo" data-texte="oterPhoto" hidden></button><button type="button" id="b-tard" class="b" data-texte="plusTard"></button></div>
+    <p class="puce" data-texte="resteIci"></p>
+  </form>
+</div>
+<input id="fichier" type="file" accept="image/*" tabindex="-1" hidden>
 </body>
 </html>

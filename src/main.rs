@@ -12,6 +12,7 @@ mod historique;
 mod listes;
 mod onglets;
 mod plateforme;
+mod profil;
 mod reglages;
 mod session;
 mod telechargements;

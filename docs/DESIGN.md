@@ -1,6 +1,6 @@
 # Direction artistique
 
-Validée sur `docs/maquettes/index.html`, puis `docs/maquettes/espaces.html` (espaces, raccourcis, groupes) et `docs/maquettes/themes.html` (thème sombre, réglages), simplifiée ensuite à la demande de l'utilisateur. Le navigateur fait foi.
+Validée sur `docs/maquettes/index.html`, puis `docs/maquettes/espaces.html` (espaces, raccourcis, groupes) et `docs/maquettes/themes.html` (thème sombre, réglages) et `docs/maquettes/accueil.html` (accueil, profil) et `docs/maquettes/barre.html` (bouton de l'espace), simplifiée ensuite à la demande de l'utilisateur. Le navigateur fait foi.
 
 ## Règles
 
@@ -17,7 +17,7 @@ Validée sur `docs/maquettes/index.html`, puis `docs/maquettes/espaces.html` (es
 
 ## Dispositions, au choix (dans les réglages)
 
-À gauche dans les deux cas, une barre de 60 px : l'espace où l'on est, ses raccourcis, puis les autres espaces.
+L'espace est un bouton avec sa couleur et son nom, à côté de l'adresse. Son menu montre les espaces, puis les favoris : les dossiers (en sous-menus) et ceux en accès rapide. En option, une barre de gauche de 60 px le remplace : l'espace, ses favoris, les autres espaces.
 
 - **En haut** (d'origine) : onglets sur la ligne des boutons de la fenêtre, puis navigation, avec les trois mêmes boutons à droite.
 - **Sur le côté** : colonne de 232 px avec navigation, adresse, onglets, et en bas historique, téléchargements et menu.
@@ -30,10 +30,12 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 
 ## Volets
 
-Menu, réglages, historique et téléchargements s'ouvrent dans un volet de 340 px **à côté** du site (un site est toujours dessiné par-dessus l'interface). Échap ou le même bouton le ferme. Fenêtre trop étroite : le volet prend la place du site.
+Menu, réglages, historique et téléchargements s'ouvrent dans un volet de 340 px **à côté** du site (un site est toujours dessiné par-dessus l'interface). Échap ou le même bouton le ferme. Dans celui des favoris, un favori se range en le glissant sur un dossier, ou par son bouton « ⋯ » (aussi au clic droit). Fenêtre trop étroite : le volet prend la place du site.
 
 ## Accueil
 
-Nom de l'espace, salut et date, bouton clair ou sombre, recherche, puis les raccourcis et le bilan du jour. Aucune actualité ni publicité.
+Un fond animé sur toute la page, et peu de choses dessus : espace et date, « Bonjour » avec le nom, recherche. En haut à droite, le thème et le profil ; en bas, les blocages du jour et le fond suivant. Pas de liste de favoris (ils sont dans le menu de l'espace), aucune actualité ni publicité.
 
-De la maquette, à ajouter **avec leur fonction, jamais avec de faux chiffres** : reprendre.
+- Sept paysages : Collines, Mer, Neige et Forêt (le ciel suit l'heure), Étang, Aurore, Récif. Rien d'abstrait : Soie et Relief ont été retirés, l'utilisateur ne les aimait pas. Le texte garde un contraste AA sur chacun, à toute heure et dans les deux thèmes : un essai le mesure.
+- Ce qui est posé sur le fond a sa propre surface (`--carte`), sauf le bonjour et la date.
+- Bienvenue du premier lancement : toute la fenêtre, une seule question, « Plus tard » toujours possible. Le bonjour s'écrit pendant qu'on tape son nom.

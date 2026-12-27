@@ -4,7 +4,7 @@ Navigateur grand public, léger, au style Hivora.
 
 ## Reprendre ici (noté le 2026-12-27)
 
-Étapes 1 à 9 faites et testées. Ensuite, dans l'ordre proposé (à confirmer avec l'utilisateur) :
+Étapes 1 à 10 faites et testées. Ensuite, dans l'ordre proposé (à confirmer avec l'utilisateur) :
 
 1. Le reste de « Avant de publier » : licences, installateur signé, mises à jour.
 
@@ -22,6 +22,8 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 | 2026-12-27 | Design refait d'après une maquette validée ; fenêtre sans barre de titre ; onglets en haut ou sur le côté | L'utilisateur trouvait le premier trop vide et peu moderne |
 | 2026-12-27 | Moteur de blocage de Brave plutôt qu'une extension intégrée | Mesuré : +0,35 ms par requête (extension : +0,15), mais listes complètes, compteur et exceptions sans convertisseur à entretenir ; +3 Mo, environ 8 Mo de mémoire |
 | 2026-12-27 | Thème sombre Graphite d'origine, Nuit bleue au choix (maquette `themes.html`) | L'ancien mêlait un cadre marron et une page gris-bleu |
+| 2026-12-27 | Accueil sans liste de raccourcis ; fonds dessinés par le code (maquette `accueil.html`) | Les raccourcis sont déjà dans la barre de gauche ; aucune image à télécharger |
+| 2026-12-27 | Barre de gauche masquée d'origine, remplacée par un bouton avec le nom de l'espace (maquette `barre.html`) | L'utilisateur la trouvait perturbante : espace, favoris et autres espaces s'y ressemblaient |
 
 ## Prévoir Mac dès maintenant
 
@@ -33,7 +35,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 ## Version 1 (Windows)
 
 1. [x] Fenêtre, onglets, barre d'adresse (détail ci-dessous)
-2. [x] Favoris : étoile ou Ctrl+D, accueil, colonne, renommer, retirer. Pas encore : dossiers, ordre à la souris, import d'un autre navigateur
+2. [x] Favoris : étoile ou Ctrl+D, accueil, colonne, renommer, retirer, dossiers (un seul niveau). Pas encore : ordre à la souris, import d'un autre navigateur
 3. [x] Bloqueur de pub et de traqueurs : EasyList, EasyPrivacy, Liste FR ; compteur, arrêt par site, bilan du jour
 4. [x] Espaces séparés : connexions, onglets, favoris et historique propres à chacun ; couleur et raccourcis au choix ; ajouter, renommer, supprimer. Pas encore : déplacer un onglet d'un espace à l'autre, ordre des raccourcis à la souris
 5. [x] Onglets en veille (6 vrais sites cachés : 873 Mo, 505 Mo allégés, 476 Mo figés, environ 200 Mo avec 5 fermés)
@@ -41,7 +43,8 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 7. [x] Groupes d'onglets : Maj+clic ou Ctrl+clic pour en choisir plusieurs, clic droit pour grouper ; nom, couleur, repli. Pas encore : glisser à la souris
 8. [x] Onglets et groupes retrouvés au démarrage, dans chaque espace ; un site se recharge quand on y va. Pas encore : place dans la page et pages précédentes
 9. [x] Réglages dans un volet : thème, teinte du sombre, place des onglets, démarrage, moteur de recherche ; bouton du thème sur l'accueil
-10. [ ] Avant de publier : mentions de licence (MPL-2.0 du moteur `adblock`, polices), installateur signé, mises à jour
+10. [x] Profil (nom, couleur, photo) demandé au premier lancement sur toute la fenêtre ; accueil avec bonjour, recherche et quatre fonds animés
+11. [ ] Avant de publier : mentions de licence (MPL-2.0 du moteur `adblock`, polices), installateur signé, mises à jour
 
 ### Étape 1 en détail
 
