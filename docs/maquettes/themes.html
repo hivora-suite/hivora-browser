@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Hivora Browser</title>
+<link rel="stylesheet" href="../../ui/style.css">
+<script src="../../ui/textes.js" defer></script>
+<script src="../../ui/app.js" defer></script>
+<style>
+@font-face { font-family: Outfit; src: url(../../ui/polices/outfit-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
+/* Clair : les valeurs actuelles, reprises pour pouvoir le forcer. */
+:root[data-t="clair"] {
+  color-scheme: light;
+  --coque0: oklch(0.925 0.006 85); --barre: oklch(0.978 0.004 85); --fond0: oklch(0.95 0.005 85); --carte: oklch(0.978 0.004 85); --champ: oklch(0.965 0.004 85);
+  --texte: oklch(0.2 0.012 60); --doux0: oklch(0.47 0.012 70); --trait0: oklch(0.81 0.009 85); --miel: oklch(0.72 0.15 70); --sur-miel: oklch(0.2 0.03 60);
+  --c-miel: oklch(0.52 0.13 65); --c-bleu: oklch(0.5 0.11 210); --c-violet: oklch(0.5 0.13 300); --c-rouge: oklch(0.52 0.2 25); --c-vert: oklch(0.52 0.12 160);
+  --sur: #fff; --dose: 13%; --danger: oklch(0.52 0.2 27); --ombre: oklch(0.35 0.04 60 / 0.16);
+}
+:root[data-t="sombre"] {
+  color-scheme: dark;
+  --coque0: oklch(0.19 0.012 270); --barre: oklch(0.245 0.012 275); --fond0: oklch(0.215 0.012 272); --carte: oklch(0.255 0.013 275); --champ: oklch(0.215 0.012 272);
+  --texte: oklch(0.955 0.008 85); --doux0: oklch(0.74 0.014 80); --trait0: oklch(0.4 0.015 275); --miel: oklch(0.8 0.16 76); --sur-miel: oklch(0.2 0.04 60);
+  --c-miel: oklch(0.78 0.14 75); --c-bleu: oklch(0.76 0.11 210); --c-violet: oklch(0.76 0.12 300); --c-rouge: oklch(0.74 0.17 25); --c-vert: oklch(0.76 0.12 160);
+  --sur: oklch(0.18 0.02 60); --dose: 17%; --danger: oklch(0.72 0.17 27); --ombre: oklch(0 0 0 / 0.4);
+}
+/* Les trois propositions : une seule teinte partout, traits discrets, l'espace ne colore plus le cadre qu'à peine. */
+:root[data-t="sombre"]:not([data-v="actuel"]) { --dose: 3%; }
+:root[data-t="sombre"]:not([data-v="actuel"]) body { --trait: var(--trait0); --doux: var(--doux0); --fond: var(--fond0); }
+:root[data-t="sombre"][data-v="graphite"] {
+  --coque0: oklch(0.17 0.003 270); --fond0: oklch(0.205 0.003 270); --barre: oklch(0.24 0.004 270); --carte: oklch(0.245 0.004 270); --champ: oklch(0.185 0.003 270);
+  --trait0: oklch(0.325 0.005 270); --texte: oklch(0.95 0.003 270); --doux0: oklch(0.75 0.006 270);
+}
+:root[data-t="sombre"][data-v="nuit"] {
+  --coque0: oklch(0.175 0.022 262); --fond0: oklch(0.21 0.024 262); --barre: oklch(0.245 0.026 262); --carte: oklch(0.25 0.027 262); --champ: oklch(0.19 0.022 262);
+  --trait0: oklch(0.34 0.028 262); --texte: oklch(0.955 0.008 262); --doux0: oklch(0.76 0.02 262);
+}
+:root[data-t="sombre"][data-v="pierre"] { /* .dark du Hub */
+  --coque0: oklch(0.21 0.01 60); --fond0: oklch(0.21 0.01 60); --barre: oklch(0.25 0.012 60); --carte: oklch(0.25 0.012 60); --champ: oklch(0.23 0.01 60);
+  --trait0: oklch(0.34 0.012 60); --texte: oklch(0.94 0.01 85); --doux0: oklch(0.72 0.015 70);
+}
+:root[data-t="sombre"]:not([data-v="actuel"]) .pan h2 { background: color-mix(in oklab, var(--coque), transparent 45%); }
+/* Bouton de l'accueil. */
+#theme { margin-left: auto; width: 40px; height: 40px; border: 1px solid var(--trait); border-radius: 11px; background: var(--carte); display: grid; place-items: center; }
+#theme:hover { border-color: var(--miel); }
+[data-t="sombre"] #theme .lune, [data-t="clair"] #theme .soleil { display: none; }
+/* Réglages. */
+.duo { display: flex; gap: 8px; padding: 9px 14px 14px; border-bottom: 1px solid var(--trait); }
+.duo button { flex: 1; min-width: 0; padding: 7px 4px 8px; border: 1px solid var(--trait); border-radius: 9px; background: var(--champ); font-size: 13px; }
+.duo button:hover { border-color: var(--doux); }
+.duo [aria-pressed="true"] { border-color: var(--miel); box-shadow: 0 0 0 1px var(--miel); font-weight: 500; }
+.duo i { display: block; height: 42px; margin: 0 3px 7px; border-radius: 6px; border: 1px solid oklch(0.6 0 0 / 0.4); }
+.duo .v-clair { background: linear-gradient(oklch(0.925 0.006 85) 32%, oklch(0.978 0.004 85) 32%); }
+.duo .v-sombre { background: linear-gradient(oklch(0.17 0.003 270) 32%, oklch(0.245 0.004 270) 32%); }
+.duo .v-auto { background: linear-gradient(105deg, oklch(0.978 0.004 85) 50%, oklch(0.205 0.003 270) 50%); }
+.choix-moteur { padding: 9px 14px 14px; border-bottom: 1px solid var(--trait); }
+.choix-moteur select { width: 100%; height: 36px; padding: 0 9px; font: inherit; color: var(--texte); background: var(--champ); border: 1px solid var(--trait); border-radius: 9px; }
+/* Hors navigateur : le choix à faire. */
+#propos { position: fixed; z-index: 9; bottom: 14px; left: 50%; translate: -50%; display: flex; gap: 6px; align-items: center; padding: 8px 10px 8px 14px; border-radius: 13px; background: #fff; color: #222; box-shadow: 0 6px 30px #0007; font-size: 13px; white-space: nowrap; }
+#propos button { padding: 6px 11px; border-radius: 8px; background: #eee; } #propos [aria-pressed="true"] { background: #222; color: #fff; }
+</style>
+<script>
+const lu = location.hash.slice(1).split(",");
+const racine = document.documentElement.dataset;
+racine.v = lu[0] || "graphite"; racine.t = lu[1] || "sombre";
+let theme = racine.t;
+const etat = {
+  onglets: [
+    { id: 1, titre: "", adresse: "", bloques: 0 },
+    { id: 2, groupe: 1, titre: "Gîtes en Bretagne", adresse: "https://gites.example/bretagne", bloques: 4 },
+    { id: 3, groupe: 1, titre: "Horaires des trains", adresse: "https://trains.example/", bloques: 2 },
+    { id: 4, titre: "Recette de crêpes", adresse: "https://cuisine.example/crepes", bloques: 7 }],
+  actif: 1, cote: false, groupes: [{ id: 1, nom: "Vacances", couleur: "vert", plie: false }],
+  espaces: [{ id: "personnel", nom: "", couleur: "miel" }, { id: "travail", nom: "", couleur: "bleu" }, { id: "club", nom: "Club photo", couleur: "violet" }],
+  espace: "personnel", volet: lu[2] || null, enCours: 0, prevenue: false, blocage: true, bloquesAujourdhui: 128, agrandie: false };
+// app.js ne connaît pas encore le volet Réglages : son premier passage échoue après l'avoir ouvert.
+const montrer = () => { try { afficher(etat); } catch { afficher(etat); } marquer(); };
+const actions = {
+  pret() { afficherFavoris(["Cuisine", "Trains", "Météo", "Journal"].map((t) => ({ adresse: `https://${t.toLowerCase().replaceAll("é", "e")}.example/`, titre: t, icone: "", montre: true }))); },
+  volet({ nom }) { etat.volet = etat.volet === nom ? null : nom; }, fermerVolet() { etat.volet = null; },
+  activer({ id }) { etat.actif = id; }, disposer({ cote }) { etat.cote = cote; }, changerEspace({ id }) { etat.espace = id; },
+  plierGroupe({ id }) { const g = etat.groupes.find((g) => g.id === id); g.plie = !g.plie; },
+  colorerEspace({ id, couleur }) { etat.espaces.find((e) => e.id === id).couleur = couleur; },
+};
+window.ipc = { postMessage(m) { const c = JSON.parse(m); setTimeout(() => { actions[c.action]?.(c); montrer(); }); } };
+function mettreTheme(t) { theme = t; racine.t = t === "auto" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "sombre" : "clair") : t; marquer(); }
+function marquer() {
+  const appuyer = (q, test) => document.querySelectorAll(q).forEach((b) => b.setAttribute("aria-pressed", test(b)));
+  appuyer("[data-theme]", (b) => b.dataset.theme === theme);
+  appuyer("#propos [data-v]", (b) => b.dataset.v === racine.v);
+  appuyer("[data-cote]", (b) => (b.dataset.cote === "1") === etat.cote);
+}
+addEventListener("DOMContentLoaded", () => {
+  T.reglagesCourt = "Réglages";
+  const vraie = image;
+  image = (o) => vraie(o).replace("logo.svg", "../../ui/logo.svg");
+  document.getElementById("theme").onclick = () => mettreTheme(racine.t === "sombre" ? "clair" : "sombre");
+  document.getElementById("m-reglages").onclick = () => envoyer("volet", { nom: "reglages" });
+  document.querySelectorAll("[data-theme]").forEach((b) => b.onclick = () => mettreTheme(b.dataset.theme));
+  document.querySelectorAll("#propos [data-v]").forEach((b) => b.onclick = () => { racine.v = b.dataset.v; mettreTheme("sombre"); });
+  document.querySelectorAll("[data-cote]").forEach((b) => b.onclick = () => envoyer("disposer", { cote: b.dataset.cote === "1" }));
+  document.querySelectorAll("[data-depart]").forEach((b) => b.onclick = () => document.querySelectorAll("[data-depart]").forEach((x) => x.setAttribute("aria-pressed", x === b)));
+  montrer();
+});
+</script>
+</head>
+<body>
+<div id="bord"></div>
+<aside class="z-rail">
+  <button id="ici" class="b" data-volet="espaces" data-aide="espaces"><b class="embleme" aria-hidden="true"></b><small></small></button>
+  <ul id="racc" data-aide="raccourcisCourt"></ul>
+  <div id="autres"></div>
+</aside>
+<nav class="z-onglets" data-glisser data-aide="onglets">
+  <h2 data-texte="onglets"></h2>
+  <ul id="onglets"></ul>
+  <button id="nouveau" class="ic b" data-aide="nouveau"><svg class="i g-nouveau" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+</nav>
+<div id="nom" data-glisser></div>
+<div class="ctl">
+  <button id="reduire" data-aide="reduire"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/></svg></button>
+  <button id="agrandir" data-aide="agrandir"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path class="grand" d="M4 4h16v16H4z"/><path class="petit" d="M4 8h12v12H4zM8 8V4h12v12h-4"/></svg></button>
+  <button id="quitter" data-aide="quitter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M20 4 4 20"/></svg></button>
+</div>
+<div class="z-boutons" data-glisser>
+  <button id="precedent" class="ic b" data-aide="precedent"><svg class="i g-precedent" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg></button>
+  <button id="suivant" class="ic b" data-aide="suivant"><svg class="i g-suivant" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+  <button id="recharger" class="ic b" data-aide="recharger"><svg class="i g-recharger" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg></button>
+</div>
+<div class="z-adresse">
+  <form id="barre" class="champ">
+    <img id="logo-barre" src="../../ui/logo.svg" alt="" width="18" height="18">
+    <span id="danger" data-texte="nonSecurise" hidden></span>
+    <span class="saisie">
+      <input id="adresse" autocomplete="off" autocapitalize="off" spellcheck="false" data-aide="adresse">
+      <span id="lisible" aria-hidden="true"></span>
+    </span>
+    <button type="button" id="bouclier" class="b" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path class="barre" d="M4 4l16 16"/></svg><span></span></button>
+    <button type="button" id="etoile" class="ic b" hidden><svg class="i g-etoile" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z"/></svg></button>
+  </form>
+</div>
+<div class="z-outils"><button id="historique" class="ic b" data-volet="historique" data-aide="historique"><svg class="i g-historique" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.500-5.600L4.500 8.500M4.500 4v4.500H9M12 8v4.300l3 1.700"/></svg></button><button id="telechargements" class="ic b" data-volet="telechargements" data-aide="telechargements"><svg class="i g-telechargements" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></button><button id="menu" class="ic b" data-volet="menu" data-aide="menu"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button></div>
+<aside id="volet" hidden>
+  <header><h2 id="volet-titre"></h2><button id="volet-fermer" class="fermer b" data-aide="fermerVolet">×</button></header>
+  <section data-nom="menu">
+    <button id="m-nouveau" class="b ligne"><svg class="i g-nouveau" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-texte="nouvelOnglet"></span><kbd>Ctrl+T</kbd></button>
+    <button id="m-favoris" class="b ligne"><svg class="i g-etoile" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z"/></svg><span data-texte="favorisCourt"></span></button>
+    <button id="m-historique" class="b ligne"><svg class="i g-historique" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.500-5.600L4.500 8.500M4.500 4v4.500H9M12 8v4.300l3 1.700"/></svg><span data-texte="historiqueCourt"></span><kbd>Ctrl+H</kbd></button>
+    <button id="m-telechargements" class="b ligne"><svg class="i g-telechargements" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span data-texte="telechargementsCourt"></span><kbd>Ctrl+J</kbd></button>
+    <button id="m-espaces" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z"/></svg><span data-texte="espacesCourt"></span></button>
+    <button id="m-imprimer" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z"/></svg><span data-texte="imprimer"></span></button>
+    <button id="m-disposer" class="b ligne" hidden><svg class="i g-disposer" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path class="v" d="M10 5v14"/><path class="h" d="M4 10h16"/></svg><span></span></button>
+    <button id="m-reglages" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Réglages</span></button>
+    <button id="m-quitter" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v8M7 7a7 7 0 1 0 10 0"/></svg><span data-texte="quitterHivora"></span></button>
+  </section>
+  <section data-nom="reglages">
+    <h3>Thème</h3>
+    <div class="duo"><button data-theme="clair"><i class="v-clair"></i>Clair</button><button data-theme="sombre"><i class="v-sombre"></i>Sombre</button><button data-theme="auto"><i class="v-auto"></i>Comme le PC</button></div>
+    <h3>Onglets</h3>
+    <div class="duo"><button data-cote="0">En haut</button><button data-cote="1">Sur le côté</button></div>
+    <h3>Au démarrage</h3>
+    <div class="duo"><button data-depart aria-pressed="true">Mes onglets</button><button data-depart aria-pressed="false">L'accueil</button></div>
+    <h3>Moteur de recherche</h3>
+    <div class="choix-moteur"><select aria-label="Moteur de recherche"><option>DuckDuckGo</option><option>Google</option><option>Bing</option><option>Qwant</option><option>Ecosia</option></select></div>
+  </section>
+  <section data-nom="historique">
+    <div class="tri"><input id="chercher" class="champ" autocomplete="off" spellcheck="false" data-aide="chercher" data-indice="chercher"></div>
+    <div id="visites" class="defile"></div>
+    <footer><button id="effacer" class="b"></button></footer>
+  </section>
+  <section data-nom="espaces">
+    <h3 data-texte="cetEspace"></h3>
+    <form id="nom-espace" class="tri"><input class="champ" maxlength="40" autocomplete="off" spellcheck="false" data-aide="nomEspace"></form>
+    <div id="couleurs" role="group" data-aide="couleur"></div>
+    <h3 data-texte="tousEspaces"></h3>
+    <ul id="liste-espaces" class="defile"></ul>
+    <p class="note" data-texte="noteEspaces"></p>
+    <footer><button id="nouvel-espace" class="b" data-texte="nouvelEspace"></button></footer>
+  </section>
+  <section data-nom="raccourcis">
+    <form id="ajouter-site" class="tri"><input class="champ" autocomplete="off" spellcheck="false" data-aide="adresseSite" data-indice="adresseSite"><button class="principal b" data-texte="ajouter"></button></form>
+    <div class="defile">
+      <p class="rien" data-texte="aucunFavori"></p>
+      <ul id="regle-sites"></ul>
+    </div>
+  </section>
+  <section data-nom="favoris"><ul id="liste-favoris" class="defile"></ul></section>
+  <section data-nom="telechargements">
+    <p id="avis" role="alert" data-texte="avisQuitter" hidden></p>
+    <ul id="fichiers" class="defile"></ul>
+    <footer><button id="vider" class="b" data-texte="vider"></button></footer>
+  </section>
+</aside>
+<div class="scene">
+<main id="accueil" hidden>
+  <div class="tete"><b class="embleme" aria-hidden="true"></b><div><h1 id="titre-espace"></h1><p id="date"></p></div>
+    <button id="theme" class="b" title="Passer en clair ou en sombre" aria-label="Passer en clair ou en sombre"><svg class="i soleil" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/></svg><svg class="i lune" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></svg></button></div>
+  <form id="recherche" class="champ"><svg class="i g-loupe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input autocomplete="off" spellcheck="false" data-aide="adresse" data-indice="saisir"><button class="go b" data-aide="aller"><svg class="i g-suivant" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></form>
+  <section class="pan">
+    <h2><span data-texte="raccourcisCourt"></span><button id="personnaliser" class="b" data-volet="raccourcis" data-texte="personnaliser"></button></h2>
+    <p id="aucun" data-texte="aucunFavori"></p>
+    <ul id="favoris"></ul>
+  </section>
+  <section class="pan" id="bilan" hidden>
+    <h2 data-texte="aujourdhui"></h2>
+    <p><b id="bloques"></b> <span id="bloques-texte"></span></p>
+  </section>
+</main>
+<main id="erreur" role="alert" hidden>
+  <img src="../../ui/logo.svg" alt="" width="52" height="52">
+  <h2 id="erreur-titre"></h2>
+  <p id="erreur-texte"></p>
+  <p class="mono" id="erreur-adresse"></p>
+  <button id="reessayer" class="principal b" data-texte="reessayer"></button>
+</main>
+</div>
+<div id="propos"><b>Thème sombre :</b><button data-v="graphite">1. Graphite</button><button data-v="nuit">2. Nuit bleue</button><button data-v="pierre">3. Pierre (le Hub)</button><button data-v="actuel">Actuel</button></div>
+</body>
+</html>

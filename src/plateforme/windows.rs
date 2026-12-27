@@ -45,6 +45,7 @@ use crate::blocage::{Bloqueur, Page};
 use crate::commandes::{Choix, Raccourci, Volet};
 use crate::espaces::PERSONNEL;
 use crate::listes::Reponse;
+use crate::reglages::Theme;
 use crate::telechargements::{Etat, Suivi};
 use crate::veille::{Delais, Figee};
 
@@ -774,6 +775,24 @@ pub fn montrer_fichier(chemin: &Path) -> io::Result<()> {
         .raw_arg(format!("/select,\"{}\"", chemin.display()))
         .spawn()
         .map(drop)
+}
+
+/// Le cadre et les menus de la fenêtre.
+pub fn mettre_theme_fenetre(fenetre: &Window, theme: Theme) {
+    fenetre.set_theme(match theme {
+        Theme::Clair => Some(tao::window::Theme::Light),
+        Theme::Sombre => Some(tao::window::Theme::Dark),
+        Theme::Auto => None,
+    });
+}
+
+/// Vaut pour toutes les vues du même espace, et pour les sites qui ont les deux thèmes.
+pub fn mettre_theme(vue: &WebView, theme: Theme) -> wry::Result<()> {
+    vue.set_theme(match theme {
+        Theme::Clair => wry::Theme::Light,
+        Theme::Sombre => wry::Theme::Dark,
+        Theme::Auto => wry::Theme::Auto,
+    })
 }
 
 /// L'historique que le moteur garde de son côté (liens déjà visités).

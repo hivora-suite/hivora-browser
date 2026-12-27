@@ -1,6 +1,6 @@
 # Architecture
 
-État : les étapes 1 à 7 sont faites.
+État : les étapes 1 à 9 sont faites.
 
 ## Principe
 
@@ -24,7 +24,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | `src/adresse.rs` | Texte saisi → adresse ou recherche ; logique pure, testée | 1 |
 | `src/commandes.rs` | Actions acceptées de la barre | 1 |
 | `src/plateforme/` | Tout ce qui est propre à un système : `windows.rs`, plus tard `mac.rs` | 1 |
-| `src/reglages.rs` | Réglages, dans `reglages.json` (onglets en haut ou sur le côté) | 1 |
+| `src/reglages.rs` | Réglages, dans `reglages.json` (thème, place des onglets, démarrage, moteur de recherche, sites sans blocage) | 1 |
 | `build.rs`, `assets/hivora.ico` | Icône du programme, tirée de `ui/logo.svg` | 1 |
 | `ui/` | Barre, page d'accueil, page d'erreur, textes fr/en | 1 |
 | `src/favoris.rs` | Favoris, dans `favoris.json` | 2 |
@@ -35,6 +35,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | `src/listes.rs` | Listes de filtres : téléchargement et préparation, en arrière-plan | 3 |
 | `src/bilan.rs` | Nombre de blocages du jour | 3 |
 | `src/espaces.rs` | Espaces séparés, dans `espaces.json` | 4 |
+| `src/session.rs` | Onglets et groupes retrouvés au démarrage, dans `session.json` | 8 |
 | `src/veille.rs` | Mise en veille des onglets : quand figer, quand fermer | 5 |
 
 ## Règles
@@ -69,13 +70,15 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - `cargo test -- --ignored` : le vrai téléchargement des listes.
 
 - `cargo test` : logique et règles de sécurité.
-- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces` ou `groupes` en dernier pour les autres suites ; les quatre peuvent tourner ensemble.
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session` ou `reglages` en dernier pour les autres suites ; les six peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
 
 ## Données
 
 - Windows : `%LOCALAPPDATA%\Hivora Browser`. Jamais dans le kDrive.
 - Raccourcis : les favoris de l'espace dont `montre` est vrai. Groupes (`src/onglets.rs`) : les onglets d'un groupe se suivent toujours dans la liste ; un groupe vide disparaît.
 - Clic droit : l'interface envoie les lignes et leur commande, `plateforme::menu` montre un menu du système (lui seul passe par-dessus un site), puis la commande choisie est exécutée.
+- Thème : donné au moteur pour chaque vue (`mettre_theme`), qui le rend à l'interface et aux sites par `prefers-color-scheme`. Limite : si Windows est en clair et Hivora en sombre, le menu du clic droit reste clair.
+- Session : écrite 2 secondes après un changement, et en quittant. Une seule fenêtre la tient (`session.verrou`) ; une seconde, ouverte en même temps, part de l'accueil et ses onglets ne sont pas gardés. Au retour, seules les adresses web sont rouvertes.
 - Espaces : Personnel garde le profil et les fichiers d'origine ; les autres ont un profil du moteur à leur nom et un dossier `espaces/<id>` (favoris, historique). Réglages, bloqueur et liste des téléchargements sont communs. Supprimer un espace efface son profil et son dossier, et coupe ses téléchargements en cours.
 - `favoris.json` et `espaces.json` portent un numéro de version ; chaque changement de format a sa migration et son test. Un fichier abîmé est mis de côté, jamais effacé ; celui d'une version plus récente n'est pas touché.
 - L'historique ajoute une ligne par visite, sans réécrire le fichier. SQLite seulement si ce volume devient lent.

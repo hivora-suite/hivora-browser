@@ -13,6 +13,7 @@ mod listes;
 mod onglets;
 mod plateforme;
 mod reglages;
+mod session;
 mod telechargements;
 mod veille;
 

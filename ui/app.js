@@ -242,7 +242,8 @@ function afficher(etat) {
   dernier = etat;
   const { onglets, actif } = etat;
   const o = onglets.find((o) => o.id === actif);
-  cote = etat.cote;
+  cote = etat.reglages.cote;
+  afficherReglages(etat.reglages);
   const accueil = o.adresse === "";
   document.body.classList.toggle("cote", cote);
   document.body.classList.toggle("site", !accueil && !o.erreur);
@@ -290,7 +291,6 @@ $("bouclier").onclick = () => envoyer("basculerBlocage");
 let volet = null;
 function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   $("telechargements").classList.toggle("actif", enCours > 0);
-  $("m-disposer").lastElementChild.textContent = cote ? T.versHaut : T.versCote;
   $("m-imprimer").disabled = !o.adresse || !!o.erreur;
   $("avis").hidden = !prevenue || !enCours;
   if (nom === volet) return;
@@ -307,7 +307,7 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
     confirmation(false);
     chercherVisites();
   }
-  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), raccourcis: $("ajouter-site").elements[0] })[nom].focus();
+  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), reglages: $("volet-fermer"), raccourcis: $("ajouter-site").elements[0] })[nom].focus();
 }
 for (const b of document.querySelectorAll("[data-volet]")) b.onclick = () => envoyer("volet", { nom: b.dataset.volet });
 $("volet-fermer").onclick = () => envoyer("fermerVolet");
@@ -658,7 +658,20 @@ document.addEventListener("mousedown", (e) => {
   envoyer(e.detail === 2 ? "agrandir" : "deplacer");
 });
 $("bord").onmousedown = (e) => { if (e.button === 0) envoyer("etirerEnHaut"); };
-$("m-disposer").onclick = () => envoyer("disposer", { cote: !cote });
+// ---- Réglages. Le thème clair ou sombre est donné par le moteur (`prefers-color-scheme`), aux sites aussi.
+function afficherReglages(r) {
+  document.documentElement.dataset.sombre = r.sombre;
+  for (const b of document.querySelectorAll("[data-regle]")) b.setAttribute("aria-pressed", String(r[b.dataset.regle]) === b.dataset.valeur);
+  $("teintes").hidden = r.theme === "clair";
+  $("moteur").value = r.moteur;
+}
+for (const b of document.querySelectorAll("[data-regle]")) {
+  const { regle, valeur } = b.dataset;
+  b.onclick = () => envoyer("regler", { [regle]: { true: true, false: false }[valeur] ?? valeur });
+}
+$("moteur").onchange = (e) => envoyer("regler", { moteur: e.target.value });
+$("theme").onclick = () => envoyer("regler", { theme: matchMedia("(prefers-color-scheme: dark)").matches ? "clair" : "sombre" });
+$("m-reglages").onclick = () => envoyer("volet", { nom: "reglages" });
 
 // L'animation du clic (style.css, « Clic »).
 document.addEventListener("click", (e) => {

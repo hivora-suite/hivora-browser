@@ -53,8 +53,22 @@
     <button id="m-telechargements" class="b ligne"><svg class="i g-telechargements" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span data-texte="telechargementsCourt"></span><kbd>Ctrl+J</kbd></button>
     <button id="m-espaces" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z"/></svg><span data-texte="espacesCourt"></span></button>
     <button id="m-imprimer" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z"/></svg><span data-texte="imprimer"></span></button>
-    <button id="m-disposer" class="b ligne"><svg class="i g-disposer" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path class="v" d="M10 5v14"/><path class="h" d="M4 10h16"/></svg><span></span></button>
+    <button id="m-reglages" class="b ligne"><svg class="i g-menu" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span data-texte="reglagesCourt"></span></button>
     <button id="m-quitter" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v8M7 7a7 7 0 1 0 10 0"/></svg><span data-texte="quitterHivora"></span></button>
+  </section>
+  <section data-nom="reglages">
+    <h3 data-texte="theme"></h3>
+    <div class="duo" role="group" data-aide="theme"><button class="b" data-regle="theme" data-valeur="clair"><i class="v-clair"></i><span data-texte="clair"></span></button><button class="b" data-regle="theme" data-valeur="sombre"><i class="v-sombre"></i><span data-texte="sombre"></span></button><button class="b" data-regle="theme" data-valeur="auto"><i class="v-auto"></i><span data-texte="commePc"></span></button></div>
+    <div id="teintes">
+    <h3 data-texte="teinte"></h3>
+    <div class="duo" role="group" data-aide="teinte"><button class="b" data-regle="sombre" data-valeur="graphite"><i class="v-graphite"></i><span data-texte="graphite"></span></button><button class="b" data-regle="sombre" data-valeur="nuit"><i class="v-nuit"></i><span data-texte="nuit"></span></button></div>
+    </div>
+    <h3 data-texte="onglets"></h3>
+    <div class="duo" role="group" data-aide="onglets"><button class="b" data-regle="cote" data-valeur="false"><span data-texte="enHaut"></span></button><button class="b" data-regle="cote" data-valeur="true"><span data-texte="surLeCote"></span></button></div>
+    <h3 data-texte="demarrage"></h3>
+    <div class="duo" role="group" data-aide="demarrage"><button class="b" data-regle="accueil" data-valeur="false"><span data-texte="mesOnglets"></span></button><button class="b" data-regle="accueil" data-valeur="true"><span data-texte="accueil"></span></button></div>
+    <h3 data-texte="moteur"></h3>
+    <div class="tri"><select id="moteur" class="champ" data-aide="moteur"><option value="duckDuckGo">DuckDuckGo</option><option value="google">Google</option><option value="bing">Bing</option><option value="qwant">Qwant</option><option value="ecosia">Ecosia</option></select></div>
   </section>
   <section data-nom="historique">
     <div class="tri"><input id="chercher" class="champ" autocomplete="off" spellcheck="false" data-aide="chercher" data-indice="chercher"></div>
@@ -86,7 +100,7 @@
 </aside>
 <div class="scene">
 <main id="accueil" hidden>
-  <div class="tete"><b class="embleme" aria-hidden="true"></b><div><h1 id="titre-espace"></h1><p id="date"></p></div></div>
+  <div class="tete"><b class="embleme" aria-hidden="true"></b><div><h1 id="titre-espace"></h1><p id="date"></p></div><button id="theme" class="b" data-aide="changerTheme"><svg aria-hidden="true" class="i soleil" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/></svg><svg aria-hidden="true" class="i lune" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></svg></button></div>
   <form id="recherche" class="champ"><svg class="i g-loupe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input autocomplete="off" spellcheck="false" data-aide="adresse" data-indice="saisir"><button class="go b" data-aide="aller"><svg class="i g-suivant" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></form>
   <section class="pan">
     <h2><span data-texte="raccourcisCourt"></span><button id="personnaliser" class="b" data-volet="raccourcis" data-texte="personnaliser"></button></h2>

@@ -2,8 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::adresse::Moteur;
 use crate::espaces::Couleur;
 use crate::onglets::Id;
+use crate::reglages::{Sombre, Theme};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
@@ -121,9 +123,13 @@ pub enum Commande {
     },
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
-    /// Onglets sur le côté, ou en haut.
-    Disposer {
-        cote: bool,
+    /// Change les réglages donnés, et eux seuls.
+    Regler {
+        cote: Option<bool>,
+        theme: Option<Theme>,
+        sombre: Option<Sombre>,
+        accueil: Option<bool>,
+        moteur: Option<Moteur>,
     },
     // La fenêtre n'a pas de barre de titre : l'interface en tient lieu.
     Deplacer,
@@ -142,6 +148,7 @@ pub enum Volet {
     Espaces,
     Raccourcis,
     Favoris,
+    Reglages,
 }
 
 /// Une ligne de menu ; sans commande, un trait.

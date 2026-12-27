@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::adresse;
 use crate::espaces::Couleur;
+use crate::session::{Contenu, GroupeGarde, OngletGarde};
 
 pub type Id = u32;
 
@@ -96,6 +98,70 @@ impl Onglets {
 
     pub fn changer_d_espace(&mut self, espace: &str) {
         self.espace = espace.into();
+    }
+
+    /// De quoi tout retrouver au prochain démarrage.
+    pub fn garder(&self) -> Contenu {
+        let onglets = self.liste.iter().map(|o| OngletGarde {
+            espace: o.espace.clone(),
+            actif: self.actifs.get(&o.espace) == Some(&o.id),
+            groupe: o.groupe,
+            titre: o.titre.clone(),
+            adresse: o.adresse.clone(),
+            icone: o.icone.clone(),
+        });
+        let groupes = self.groupes.iter().map(|g| GroupeGarde {
+            id: g.id,
+            espace: g.espace.clone(),
+            nom: g.nom.clone(),
+            couleur: g.couleur,
+            plie: g.plie,
+        });
+        Contenu {
+            onglets: onglets.collect(),
+            groupes: groupes.collect(),
+            ..Contenu::default()
+        }
+    }
+
+    /// Rouvre les onglets gardés, endormis : chacun se charge quand on y va.
+    /// Le fichier a pu être modifié : pas d'espace inconnu, et seulement des adresses web.
+    pub fn reprendre(&mut self, contenu: Contenu, espace_existe: impl Fn(&str) -> bool) {
+        for g in contenu.groupes {
+            self.dernier_groupe = self.dernier_groupe.max(g.id);
+            self.groupes.push(Groupe {
+                id: g.id,
+                espace: g.espace,
+                nom: g.nom,
+                couleur: g.couleur,
+                plie: g.plie,
+            });
+        }
+        let mut actifs = HashMap::new();
+        for g in contenu.onglets {
+            let accueil = g.adresse.is_empty();
+            if !espace_existe(&g.espace) || !(accueil || adresse::est_web(&g.adresse)) {
+                continue;
+            }
+            let du_meme_espace = |x: &&Groupe| Some(x.id) == g.groupe && x.espace == g.espace;
+            let groupe = self.groupes.iter().find(du_meme_espace).map(|x| x.id);
+            let id = self.inserer(self.liste.len(), g.espace.clone(), groupe);
+            if g.actif {
+                actifs.insert(g.espace, id);
+            }
+            if let Some(o) = self.trouver(id) {
+                o.titre = g.titre;
+                // Déjà dans l'historique : la recharger n'est pas une visite.
+                o.notee = g.adresse.split('#').next().unwrap_or_default().into();
+                o.adresse = g.adresse;
+                o.veille = !accueil;
+                if g.icone.starts_with("data:image/") {
+                    o.icone = g.icone;
+                }
+            }
+        }
+        self.actifs.extend(actifs);
+        self.oublier_groupes_vides();
     }
 
     /// Ouvre un onglet juste après l'actif, ou au bout de la liste, et l'active.
@@ -353,6 +419,37 @@ mod tests {
         assert!(o.actif().is_none());
         o.changer_d_espace("");
         assert_eq!((ids(&o), o.id_actif()), (vec![1, 6, 2, 3], 6));
+    }
+
+    #[test]
+    fn tout_se_retrouve_au_demarrage_suivant() {
+        let mut o = trois();
+        for id in 1..=3 {
+            o.trouver(id).unwrap().adresse = format!("https://a.fr/{id}#ici");
+        }
+        o.grouper(&[2, 3], None);
+        o.changer_groupe(1, |g| (g.nom, g.plie) = ("Vacances".into(), true));
+        o.activer(2);
+        o.changer_d_espace("travail");
+        o.ouvrir(true); // un accueil
+        let garde = o.garder();
+
+        let mut o = Onglets::dans("");
+        o.reprendre(garde.clone(), |_| true);
+        assert_eq!(o.garder(), garde);
+        assert_eq!((ids(&o), o.id_actif()), (vec![1, 2, 3], 2));
+        assert!(o.actif().unwrap().veille);
+        assert_eq!(o.actif().unwrap().notee, "https://a.fr/2");
+        assert_eq!(o.grouper(&[1], None), Some(2), "un numéro neuf");
+
+        // Un fichier modifié n'ouvre ni fichier du PC, ni espace inconnu.
+        let mut piege = garde;
+        piege.onglets[1].adresse = "file:///C:/secret.txt".into();
+        piege.onglets[2].adresse = "javascript:alert(1)".into();
+        let mut o = Onglets::dans("");
+        o.reprendre(piege, |e| e.is_empty());
+        assert_eq!((ids(&o), o.id_actif()), (vec![1], 1));
+        assert!(o.groupes().is_empty() && o.de_l_espace("travail").is_empty());
     }
 
     fn groupes(o: &Onglets) -> Vec<(Id, u32)> {

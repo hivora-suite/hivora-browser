@@ -1,21 +1,45 @@
 //! Ce que l'on tape dans la barre : une adresse ou une recherche.
 
+use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-const RECHERCHE: &str = "https://duckduckgo.com/";
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Moteur {
+    Google,
+    Bing,
+    Qwant,
+    Ecosia,
+    #[default]
+    #[serde(other)]
+    DuckDuckGo,
+}
+
+impl Moteur {
+    /// La page qui reçoit la recherche, dans `q`.
+    fn page(self) -> &'static str {
+        match self {
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::Google => "https://www.google.com/search",
+            Self::Bing => "https://www.bing.com/search",
+            Self::Qwant => "https://www.qwant.com/",
+            Self::Ecosia => "https://www.ecosia.org/search",
+        }
+    }
+}
 
 /// L'adresse à ouvrir, toujours en `http` ou `https`. `None` si le texte est vide.
 /// Un « ? » au début force la recherche.
-pub fn resoudre(texte: &str) -> Option<String> {
+pub fn resoudre(texte: &str, moteur: Moteur) -> Option<String> {
     let texte = texte.trim();
     if let Some(force) = texte.strip_prefix('?') {
         let force = force.trim();
-        return (!force.is_empty()).then(|| recherche(force));
+        return (!force.is_empty()).then(|| recherche(force, moteur));
     }
     if texte.is_empty() {
         return None;
     }
-    Some(comme_adresse(texte).unwrap_or_else(|| recherche(texte)))
+    Some(comme_adresse(texte).unwrap_or_else(|| recherche(texte, moteur)))
 }
 
 /// Les seules adresses qu'un onglet peut ouvrir de lui-même.
@@ -23,8 +47,8 @@ pub fn est_web(adresse: &str) -> bool {
     Url::parse(adresse).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
 }
 
-fn recherche(texte: &str) -> String {
-    let mut url = Url::parse(RECHERCHE).expect("adresse fixe valide");
+fn recherche(texte: &str, moteur: Moteur) -> String {
+    let mut url = Url::parse(moteur.page()).expect("adresse fixe valide");
     url.query_pairs_mut().append_pair("q", texte);
     url.into()
 }
@@ -68,8 +92,18 @@ pub fn comme_adresse(texte: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn chaque_moteur_recoit_la_recherche_et_jamais_une_adresse() {
+        use Moteur::*;
+        for m in [DuckDuckGo, Google, Bing, Qwant, Ecosia] {
+            let url = resoudre("miel & abeilles", m).unwrap();
+            assert_eq!(url, format!("{}?q=miel+%26+abeilles", m.page()));
+            assert_eq!(resoudre("exemple.fr", m).unwrap(), "https://exemple.fr/");
+        }
+    }
+
     fn r(texte: &str) -> String {
-        resoudre(texte).unwrap()
+        resoudre(texte, Moteur::default()).unwrap()
     }
 
     #[test]
@@ -115,8 +149,8 @@ mod tests {
                 r(texte)
             );
         }
-        assert_eq!(resoudre("  "), None);
-        assert_eq!(resoudre(" ? "), None);
+        assert_eq!(resoudre("  ", Moteur::Bing), None);
+        assert_eq!(resoudre(" ? ", Moteur::Bing), None);
     }
 
     #[test]

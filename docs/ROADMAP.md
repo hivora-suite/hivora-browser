@@ -2,6 +2,15 @@
 
 Navigateur grand public, léger, au style Hivora.
 
+## Reprendre ici (noté le 2026-12-27)
+
+Étapes 1 à 9 faites et testées. Ensuite, dans l'ordre proposé (à confirmer avec l'utilisateur) :
+
+1. Le reste de « Avant de publier » : licences, installateur signé, mises à jour.
+
+À demander d'abord : reste-t-il des boutons en trop, et la mémoire avec 3 onglets convient-elle ?
+Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression, Mac.
+
 ## Décisions
 
 | Date | Décision | Raison |
@@ -12,6 +21,7 @@ Navigateur grand public, léger, au style Hivora.
 | 2026-12-27 | Ne pas promettre la 4K sur les services protégés | Chaque service décide des navigateurs qu'il accepte |
 | 2026-12-27 | Design refait d'après une maquette validée ; fenêtre sans barre de titre ; onglets en haut ou sur le côté | L'utilisateur trouvait le premier trop vide et peu moderne |
 | 2026-12-27 | Moteur de blocage de Brave plutôt qu'une extension intégrée | Mesuré : +0,35 ms par requête (extension : +0,15), mais listes complètes, compteur et exceptions sans convertisseur à entretenir ; +3 Mo, environ 8 Mo de mémoire |
+| 2026-12-27 | Thème sombre Graphite d'origine, Nuit bleue au choix (maquette `themes.html`) | L'ancien mêlait un cadre marron et une page gris-bleu |
 
 ## Prévoir Mac dès maintenant
 
@@ -28,15 +38,17 @@ Navigateur grand public, léger, au style Hivora.
 4. [x] Espaces séparés : connexions, onglets, favoris et historique propres à chacun ; couleur et raccourcis au choix ; ajouter, renommer, supprimer. Pas encore : déplacer un onglet d'un espace à l'autre, ordre des raccourcis à la souris
 5. [x] Onglets en veille (6 vrais sites cachés : 873 Mo, 505 Mo allégés, 476 Mo figés, environ 200 Mo avec 5 fermés)
 6. [x] Historique, téléchargements et menu, dans un volet
-7. [x] Groupes d'onglets : Maj+clic ou Ctrl+clic pour en choisir plusieurs, clic droit pour grouper ; nom, couleur, repli. Pas encore : glisser à la souris, retrouver les groupes après avoir quitté (les onglets non plus)
-8. [ ] Avant de publier : mentions de licence (MPL-2.0 du moteur `adblock`, polices), réglages, installateur signé, mises à jour
+7. [x] Groupes d'onglets : Maj+clic ou Ctrl+clic pour en choisir plusieurs, clic droit pour grouper ; nom, couleur, repli. Pas encore : glisser à la souris
+8. [x] Onglets et groupes retrouvés au démarrage, dans chaque espace ; un site se recharge quand on y va. Pas encore : place dans la page et pages précédentes
+9. [x] Réglages dans un volet : thème, teinte du sombre, place des onglets, démarrage, moteur de recherche ; bouton du thème sur l'accueil
+10. [ ] Avant de publier : mentions de licence (MPL-2.0 du moteur `adblock`, polices), installateur signé, mises à jour
 
 ### Étape 1 en détail
 
 Compris :
 - ouvrir, fermer, changer d'onglet ; titre du site ; `target="_blank"` ouvre un onglet ;
 - précédent, suivant, recharger ;
-- barre d'adresse : adresse ou recherche (DuckDuckGo par défaut, modifiable plus tard) ;
+- barre d'adresse : adresse ou recherche (DuckDuckGo par défaut, modifiable dans les réglages) ;
 - raccourcis : Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+L, Ctrl+R ou F5, Alt+← et Alt+→, y compris quand le site a le focus ;
 - page d'accueil et page d'erreur Hivora, thèmes clair et sombre, français et anglais ;
 - plein écran des vidéos ;

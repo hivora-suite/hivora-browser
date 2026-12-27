@@ -27,6 +27,7 @@ use crate::listes;
 use crate::onglets::{Erreur, Id, Onglet, Onglets};
 use crate::plateforme::{self, Fin, INTERFACE, Signal};
 use crate::reglages::Reglages;
+use crate::session::Session;
 use crate::telechargements::{Suivi, Telechargements};
 use crate::veille::{Delais, Geste, Veille};
 
@@ -57,6 +58,7 @@ pub struct Navigateur {
     pages: HashMap<Id, Rc<Page>>,
     bilan: Bilan,
     espaces: Espaces,
+    session: Session,
     telechargements: Telechargements,
     operations: Rc<plateforme::Operations>,
     /// Onglets fermés dont un téléchargement continue : fermer la vue le couperait.
@@ -105,6 +107,8 @@ impl Navigateur {
         )?;
 
         let reglages = Reglages::lire(&plateforme::dossier_donnees());
+        plateforme::mettre_theme_fenetre(&fenetre, reglages.theme);
+        signaler_echec(plateforme::mettre_theme(&interface, reglages.theme));
         let bloqueur = Rc::new(Bloqueur::default());
         bloqueur.exclure(reglages.sans_blocage.clone());
         let pret = listes::deja_pret().is_some_and(|m| bloqueur.charger(&m));
@@ -118,7 +122,13 @@ impl Navigateur {
             }
         }
         let mut onglets = Onglets::dans(espaces.actif());
-        onglets.ouvrir(true);
+        let (session, contenu) = Session::ouvrir(plateforme::dossier_donnees());
+        if !reglages.accueil {
+            onglets.reprendre(contenu, |e| espaces.existe(e));
+        }
+        if onglets.liste().is_empty() {
+            onglets.ouvrir(true);
+        }
         let navigateur = Self {
             vues: HashMap::new(),
             interface,
@@ -132,6 +142,7 @@ impl Navigateur {
             pages: HashMap::new(),
             bilan: Bilan::lire(plateforme::dossier_donnees()),
             espaces,
+            session,
             telechargements: Telechargements::nouveau(plateforme::dossier_donnees()),
             operations: Rc::new(plateforme::Operations::depuis(millisecondes())),
             en_sursis: HashMap::new(),
@@ -225,6 +236,24 @@ impl Navigateur {
         self.favoris = Favoris::lire(&self.espaces.dossier(id));
         self.montrer_favoris();
         self.changer_d_onglet();
+        self.montrer_icones();
+    }
+
+    /// L'interface ne garde que les icônes des onglets qu'elle montre.
+    fn montrer_icones(&self) {
+        self.actualiser(); // elle doit connaître ces onglets
+        for o in self.onglets.liste() {
+            if !o.icone.is_empty() {
+                self.montrer_icone(o.id, &o.icone);
+            }
+        }
+    }
+
+    fn montrer_icone(&self, id: Id, image: &str) {
+        noter(Some(self.interface.evaluate_script(&format!(
+            "iconeDuSite({id}, {})",
+            json!(image)
+        ))));
     }
 
     /// Avec ses onglets, ses connexions, ses favoris et son historique.
@@ -283,7 +312,7 @@ impl Navigateur {
         }
     }
 
-    /// Endort les onglets oubliés. Rend le moment du prochain contrôle, s'il en faut un.
+    /// Endort les onglets oubliés et garde la session. Rend le moment du prochain contrôle, s'il en faut un.
     pub fn ronde(&mut self) -> Option<Instant> {
         let maintenant = Instant::now();
         if maintenant >= self.prochaine_ronde {
@@ -322,7 +351,11 @@ impl Navigateur {
                 }
             }
         }
-        (!self.veilles.is_empty()).then_some(self.prochaine_ronde)
+        if self.session.prevue().is_some_and(|p| maintenant >= p) {
+            signaler_echec(self.session.ecrire(self.onglets.garder()));
+        }
+        let veille = (!self.veilles.is_empty()).then_some(self.prochaine_ronde);
+        veille.into_iter().chain(self.session.prevue()).min()
     }
 
     /// L'onglet actif se réveille ; les autres commencent à compter.
@@ -366,6 +399,7 @@ impl Navigateur {
     /// Avant de quitter.
     pub fn enregistrer(&mut self) {
         signaler_echec(self.bilan.enregistrer());
+        signaler_echec(self.session.finir(self.onglets.garder()));
     }
 
     pub fn deplacee(&self) {
@@ -427,6 +461,7 @@ impl Navigateur {
         }
         self.tenir_les_veilles();
         self.actualiser();
+        self.session.prevoir();
     }
 
     fn commander(&mut self, commande: Commande) {
@@ -435,7 +470,9 @@ impl Navigateur {
         match commande {
             Commande::Pret => {
                 self.montrer_favoris();
-                self.viser_adresse();
+                self.montrer_icones();
+                self.tenir_les_veilles(); // rouvre le site de la dernière fois
+                self.donner_clavier();
             }
             Commande::Nouveau => {
                 self.onglets.ouvrir(true);
@@ -467,7 +504,7 @@ impl Navigateur {
                 self.changer_d_onglet();
             }
             Commande::Naviguer { texte } => {
-                if let Some(url) = adresse::resoudre(&texte) {
+                if let Some(url) = adresse::resoudre(&texte, self.reglages.moteur) {
                     self.aller(actif, url);
                 }
             }
@@ -627,9 +664,27 @@ impl Navigateur {
                 self.bloqueur.exclure(self.reglages.sans_blocage.clone());
                 noter(vue.map(WebView::reload));
             }
-            Commande::Disposer { cote } => {
+            Commande::Regler {
+                cote,
+                theme,
+                sombre,
+                accueil,
+                moteur,
+            } => {
                 let dossier = plateforme::dossier_donnees();
-                signaler_echec(self.reglages.changer(&dossier, |r| r.cote = cote));
+                signaler_echec(self.reglages.changer(&dossier, |r| {
+                    r.cote = cote.unwrap_or(r.cote);
+                    r.theme = theme.unwrap_or(r.theme);
+                    r.sombre = sombre.unwrap_or(r.sombre);
+                    r.accueil = accueil.unwrap_or(r.accueil);
+                    r.moteur = moteur.unwrap_or(r.moteur);
+                }));
+                if let Some(theme) = theme {
+                    plateforme::mettre_theme_fenetre(&self.fenetre, theme);
+                    for vue in self.vues.values().chain([&self.interface]) {
+                        signaler_echec(plateforme::mettre_theme(vue, theme));
+                    }
+                }
             }
             Commande::Deplacer => signaler_echec(self.fenetre.drag_window()),
             Commande::EtirerEnHaut => {
@@ -727,10 +782,7 @@ impl Navigateur {
                     Ok(false) => {}
                     Err(e) => eprintln!("favoris : {e}"),
                 }
-                noter(Some(self.interface.evaluate_script(&format!(
-                    "iconeDuSite({id}, {})",
-                    json!(image)
-                ))));
+                self.montrer_icone(id, &image);
             }
             Signal::Plantage => {
                 o.charge = false;
@@ -825,6 +877,7 @@ impl Navigateur {
             &vue,
             Box::new(move |r| _ = touches.send_event(Evenement::Raccourci(r))),
         )?;
+        signaler_echec(plateforme::mettre_theme(&vue, self.reglages.theme));
         // Après les branchements, pour ne manquer aucun signal.
         vue.load_url(url)?;
         self.vues.insert(id, vue);
@@ -849,7 +902,7 @@ impl Navigateur {
         let etat = json!({
             "onglets": self.onglets.liste(),
             "actif": actif.id,
-            "cote": self.reglages.cote,
+            "reglages": self.reglages,
             "groupes": self.onglets.groupes(),
             "espaces": self.espaces.liste(),
             "espace": self.espaces.actif(),

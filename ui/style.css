@@ -11,16 +11,21 @@
   --danger: oklch(0.52 0.2 27); --ombre: oklch(0.35 0.04 60 / 0.16);
   --net: cubic-bezier(0.22, 1, 0.36, 1); --ressort: cubic-bezier(0.34, 1.7, 0.5, 1);
 }
-/* Sombre : propre au navigateur, plus froid que celui du Hub (docs/DESIGN.md). */
+/* Sombre : propre au navigateur (docs/DESIGN.md). Graphite d'origine, Nuit bleue au choix. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --coque0: oklch(0.19 0.012 270); --barre: oklch(0.245 0.012 275); --fond0: oklch(0.215 0.012 272);
-    --carte: oklch(0.255 0.013 275); --champ: oklch(0.215 0.012 272);
-    --texte: oklch(0.955 0.008 85); --doux0: oklch(0.74 0.014 80);
-    --trait0: oklch(0.4 0.015 275); --miel: oklch(0.8 0.16 76); --sur-miel: oklch(0.2 0.04 60);
+    --coque0: oklch(0.17 0.003 270); --barre: oklch(0.24 0.004 270); --fond0: oklch(0.205 0.003 270);
+    --carte: oklch(0.245 0.004 270); --champ: oklch(0.185 0.003 270);
+    --texte: oklch(0.95 0.003 270); --doux0: oklch(0.75 0.006 270);
+    --trait0: oklch(0.325 0.005 270); --miel: oklch(0.8 0.16 76); --sur-miel: oklch(0.2 0.04 60);
     --c-miel: oklch(0.78 0.14 75); --c-bleu: oklch(0.76 0.11 210); --c-violet: oklch(0.76 0.12 300); --c-rouge: oklch(0.74 0.17 25); --c-vert: oklch(0.76 0.12 160);
-    --sur: oklch(0.18 0.02 60); --dose: 17%;
+    --sur: oklch(0.18 0.02 60); --dose: 3%;
     --danger: oklch(0.72 0.17 27); --ombre: oklch(0 0 0 / 0.4);
+  }
+  :root[data-sombre="nuit"] {
+    --coque0: oklch(0.175 0.022 262); --barre: oklch(0.245 0.026 262); --fond0: oklch(0.21 0.024 262);
+    --carte: oklch(0.25 0.027 262); --champ: oklch(0.19 0.022 262);
+    --texte: oklch(0.955 0.008 262); --doux0: oklch(0.76 0.02 262); --trait0: oklch(0.34 0.028 262);
   }
 }
 /* Couleurs d'espace et de groupe : --nav-* de hivora-hub/app/globals.css. */
@@ -31,6 +36,8 @@ body {
   --coque: color-mix(in oklab, var(--e) var(--dose), var(--coque0)); --fond: color-mix(in oklab, var(--e) 4%, var(--fond0));
   --trait: color-mix(in oklab, var(--e) 25%, var(--trait0)); --doux: color-mix(in oklab, var(--texte) 25%, var(--doux0));
 }
+/* En sombre, une seule teinte partout : l'espace ne colore que son bloc et, à peine, le cadre. */
+@media (prefers-color-scheme: dark) { body { --fond: var(--fond0); --trait: var(--trait0); --doux: var(--doux0); } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
@@ -84,9 +91,21 @@ body { display: grid; grid-template: "rail ong ong ctl" 41px "rail bou adr out" 
 #autres { flex: none; margin-top: auto; padding: 9px 0; display: grid; justify-items: center; gap: 6px; border-top: 1px solid var(--trait); }
 #autres button { width: 32px; height: 32px; border-radius: 10px; font-weight: 600; }
 #autres [data-espace], .fav.couleur { background: var(--c); color: var(--sur); }
-#volet section > h3 { flex: none; margin: 0; padding: 11px 14px 0; font-size: 12.5px; font-weight: 500; color: var(--doux); }
+#volet :is(section, #teintes) > h3 { flex: none; margin: 0; padding: 11px 14px 0; font-size: 12.5px; font-weight: 500; color: var(--doux); }
 #volet section > h3 + .defile { margin-top: 9px; border-top: 1px solid var(--trait); }
 #nom-espace { border: 0; }
+#volet [data-nom="reglages"] { overflow-y: auto; }
+.duo { flex: none; display: flex; gap: 8px; padding: 9px 14px 14px; border-bottom: 1px solid var(--trait); }
+.duo button { flex: 1; min-width: 0; padding: 7px 4px 8px; border: 1px solid var(--trait); border-radius: 9px; background: var(--champ); font-size: 13px; }
+.duo button:hover { border-color: var(--doux); }
+.duo [aria-pressed="true"] { border-color: var(--miel); box-shadow: 0 0 0 1px var(--miel); font-weight: 500; }
+.duo i { display: block; height: 42px; margin: 0 3px 7px; border: 1px solid oklch(0.6 0 0 / 0.4); border-radius: 6px; }
+.v-clair { background: linear-gradient(oklch(0.925 0.006 85) 32%, oklch(0.978 0.004 85) 32%); }
+.v-sombre, .v-graphite { background: linear-gradient(oklch(0.17 0.003 270) 32%, oklch(0.245 0.004 270) 32%); }
+.v-nuit, [data-sombre="nuit"] .v-sombre { background: linear-gradient(oklch(0.175 0.022 262) 32%, oklch(0.25 0.027 262) 32%); }
+.v-auto { background: linear-gradient(105deg, oklch(0.978 0.004 85) 50%, oklch(0.205 0.003 270) 50%); }
+#moteur { width: 100%; height: 36px; padding: 0 9px; color: inherit; font: inherit; }
+#moteur option { background: var(--barre); }
 #couleurs { flex: none; display: flex; gap: 9px; padding: 2px 14px 14px; border-bottom: 1px solid var(--trait); }
 #couleurs button { width: 30px; height: 30px; border-radius: 50%; background: var(--c); }
 #couleurs [aria-pressed="true"] { box-shadow: 0 0 0 2px var(--barre), 0 0 0 4px var(--texte); }
@@ -184,6 +203,8 @@ li:hover .fermer, [aria-current] + .fermer, .fermer:focus-visible { opacity: 0.8
 #lisible { position: absolute; inset: 0; padding: 0 9px; line-height: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; color: var(--doux); }
 #lisible b { font-weight: 500; color: var(--texte); }
 #adresse:not(:focus):not(:placeholder-shown) { color: transparent; }
+/* Une sélection restée là quand le clavier va au site rendrait ce texte visible sous l'autre. */
+#adresse:not(:focus)::selection { color: transparent; background: transparent; }
 #adresse:focus + #lisible { display: none; }
 input::placeholder { color: var(--doux); opacity: 1; }
 
@@ -254,13 +275,17 @@ main { animation: entrer 0.28s var(--net); }
 h1 { margin: 0; font-size: 29px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
 #accueil .embleme { flex: none; width: 54px; height: 54px; border-radius: 15px; background: var(--e); color: var(--sur); font-size: 27px; font-weight: 600; }
 .tete p { margin: 0; color: var(--doux); }
+#theme { flex: none; margin-left: auto; width: 40px; height: 40px; border: 1px solid var(--trait); border-radius: 11px; background: var(--carte); display: grid; place-items: center; }
+#theme:hover { border-color: var(--miel); }
+#theme .soleil { display: none; }
+@media (prefers-color-scheme: dark) { #theme .soleil { display: block; } #theme .lune { display: none; } }
 #recherche { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 7px 0 16px; border-radius: 12px; background: var(--carte); color: var(--doux); font-size: 16px; box-shadow: 0 1px 2px var(--ombre), 0 6px 16px -8px var(--ombre); }
 #recherche input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--texte); user-select: text; }
 .go { width: 46px; height: 38px; border-radius: 9px; display: grid; place-items: center; }
 .go, .principal { background: var(--miel); color: var(--sur-miel); border: 1px solid color-mix(in oklch, var(--miel), black 12%); }
 .go:hover, .principal:hover { background: color-mix(in oklch, var(--miel), black 7%); }
 .pan { margin-top: 18px; border: 1px solid var(--trait); border-radius: 12px; background: var(--carte); overflow: hidden; }
-.pan h2 { display: flex; justify-content: space-between; margin: 0; padding: 9px 14px; font-size: 12.5px; font-weight: 500; color: var(--doux); background: color-mix(in oklch, var(--coque), transparent 45%); border-bottom: 1px solid var(--trait); }
+.pan h2 { display: flex; justify-content: space-between; margin: 0; padding: 9px 14px; font-size: 12.5px; font-weight: 500; color: var(--doux); background: color-mix(in oklab, var(--coque), transparent 45%); border-bottom: 1px solid var(--trait); }
 #personnaliser { border-radius: 4px; color: var(--texte); text-decoration: underline; text-decoration-color: var(--miel); text-underline-offset: 3px; }
 #aucun, .defile .rien { margin: 0; padding: 18px 14px; color: var(--doux); }
 #aucun { border-bottom: 1px solid var(--trait); }
@@ -305,7 +330,6 @@ h1 { margin: 0; font-size: 29px; font-weight: 600; letter-spacing: -0.02em; line
 @keyframes remonter { to { transform: rotate(-360deg); } }
 .joue .g-nouveau { animation: quart 0.4s var(--ressort); }
 @keyframes quart { from { transform: rotate(-90deg); } }
-.joue .g-disposer { animation: retourner 0.4s var(--ressort); }
 @keyframes retourner { from { transform: rotate(90deg) scale(0.7); } }
 
 @media (prefers-reduced-motion: reduce) {

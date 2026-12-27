@@ -1,5 +1,5 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import fs from "node:fs";
@@ -61,12 +61,16 @@ const donnees = fs.mkdtempSync(path.join(os.tmpdir(), "hivora-essai-"));
 fs.mkdirSync(path.join(donnees, "filtres"));
 fs.writeFileSync(path.join(donnees, "filtres", "easylist.txt"), "/pub-essai/\n##.pub-generale\n###pub-fixe\n");
 fs.writeFileSync(path.join(donnees, "filtres", "etat.json"), JSON.stringify({ verifie: Math.floor(Date.now() / 1000), etags: {} }));
-const programme = spawn(exe, [], {
+let programme, sortie;
+function lancer() {
+  sortie = undefined;
+  programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}--remote-debugging-port=${debogage}` },
 });
-let sortie;
-programme.on("exit", (code) => { sortie = code; });
+  programme.on("exit", (code) => { sortie = code; });
+}
+lancer();
 const secours = setTimeout(() => { console.error("trop long"); programme.kill(); process.exit(1); }, 100000);
 
 const pages = async () => (await (await fetch(`http://127.0.0.1:${debogage}/json`)).json()).filter((p) => p.type === "page");
@@ -103,6 +107,12 @@ const etat = () => js(ui, `({
 })`);
 const taper = (texte) => js(ui, `adresse.focus(); adresse.value = ${JSON.stringify(texte)}; barre.requestSubmit()`);
 const clic = (id) => js(ui, `document.getElementById("${id}").click()`);
+const disposer = async () => {
+  const cote = () => js(ui, `document.body.classList.contains("cote")`), avant = await cote();
+  await regler("cote", !avant);
+  await attendre("l'autre disposition", async () => (await cote()) !== avant);
+};
+const regler = (regle, valeur) => js(ui, `document.querySelector('[data-regle="${regle}"][data-valeur="${valeur}"]').click()`);
 const vue = (fin) => attendre(`une vue sur ${fin}`, async () => (await pages()).find((p) => p.url === site + fin));
 const taille = (page) => js(page, "[innerWidth, innerHeight]");
 const place = (page, x, y) => attendre(`le site à ${x}, ${y}`, async () => {
@@ -120,11 +130,12 @@ async function capture(nom) {
     const { data } = await cdp(ui, "Page.captureScreenshot");
     fs.writeFileSync(path.join(captures, `${nom}-${theme}.png`), Buffer.from(data, "base64"));
   }
+  await cdp(ui, "Emulation.setEmulatedMedia", { features: [] }); // le vrai thème revient
 }
 
 const demarrage = {
   async "démarre sur l'accueil"() {
-    ui = await attendre("l'interface", async () => (await pages()).find((p) => p.url === INTERFACE), 20000);
+    await demarrer();
     await quand("l'accueil", (e) => e.accueil && e.onglets.length === 1 && !e.site);
     assert.ok(await js(ui, `document.activeElement === document.getElementById("recherche").elements[0]`), "le clavier est dans le grand champ");
     await capture("accueil");
@@ -168,12 +179,12 @@ const navigation = {
   async "les onglets passent sur le côté, et le choix est gardé"() {
     const page = await vue("/b");
     await place(page, RAIL, HAUT);
-    await clic("m-disposer");
+    await disposer();
     await place(page, COLONNE, BANDE);
     const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8")).cote;
     assert.equal(lu(), true);
     await capture("cote-site");
-    await clic("m-disposer");
+    await disposer();
     await place(page, RAIL, HAUT);
     assert.equal(lu(), false);
   },
@@ -213,10 +224,10 @@ const navigation = {
       await attendre("l'étoile pleine", async () => (await etoile()) === "true");
     }
     assert.deepEqual(lu().map((f) => [f.adresse, f.icone.slice(0, 15)]), [[`${site}/b`, ""], [`${site}/icone`, "data:image/png;"]]);
-    await clic("m-disposer");
+    await disposer();
     await attendre("les raccourcis de la colonne", () => js(ui, `document.querySelectorAll("#racc .carre:not(.plus)").length === 2`));
     await capture("cote-favoris");
-    await clic("m-disposer");
+    await disposer();
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
     assert.deepEqual(await noms(), ["Page /b", "Page /icone"]);
@@ -367,11 +378,11 @@ const navigation = {
     await large(l - RAIL - VOLET);
     await js(ui, `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
     await large(l - RAIL);
-    await clic("m-disposer");
+    await disposer();
     await clic("menu");
     await large(l - COLONNE - VOLET);
     await capture("volet-cote");
-    await clic("m-disposer");
+    await disposer();
     await large(l - RAIL - VOLET);
     await clic("volet-fermer");
     await large(l - RAIL);
@@ -455,8 +466,8 @@ const veille = {
       const page = await vue(`/veille/${nom}`);
       if (nom === "simple") await js(page, "scrollTo(0, 1200)");
       if (nom === "texte") await js(page, `t.value = "brouillon"`);
-      // Presque inaudible, mais c'est du son pour le moteur.
-      if (nom === "son") await js(page, `(async () => { const c = new AudioContext(), g = c.createGain(), o = c.createOscillator(); g.gain.value = 0.003; o.connect(g).connect(c.destination); o.start(); await c.resume(); })()`);
+      // 10 Hz, très faible : personne ne l'entend, mais c'est du son pour le moteur (`--mute-audio` le lui cacherait).
+      if (nom === "son") await js(page, `(async () => { const c = new AudioContext(), g = c.createGain(), o = c.createOscillator(); g.gain.value = 0.001; o.frequency.value = 10; o.connect(g).connect(c.destination); o.start(); await c.resume(); })()`);
       if (nom === "telecharge") await js(page, "g.click()");
     }
     await clic("nouveau");
@@ -555,9 +566,9 @@ const espaces = {
     await attendre("la couleur", async () => lu()[2].couleur === "vert" && (await js(ui, `document.body.dataset.c`)) === "vert");
     await taper(`${site}/connecter/carl`);
     await quand("connecté", (e) => e.actif === "connecté");
-    await clic("m-disposer");
+    await disposer();
     await capture("espace-cote");
-    await clic("m-disposer");
+    await disposer();
     const { id } = lu()[2];
     const profil = path.join(donnees, "EBWebView", `WV2Profile_${id}`);
     assert.ok(fs.existsSync(profil) && fs.existsSync(path.join(donnees, "espaces", id)));
@@ -579,8 +590,9 @@ const espaces = {
 const groupes = {
   async "les textes restent lisibles dans les cinq couleurs, en clair et en sombre"() {
     const faibles = [];
-    for (const theme of ["light", "dark"]) {
+    for (const [theme, teinte] of [["light", "graphite"], ["dark", "graphite"], ["dark", "nuit"]]) {
       await cdp(ui, "Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+      await js(ui, `document.documentElement.dataset.sombre = "${teinte}"`);
       faibles.push(...await js(ui, `(() => {
         const t = document.createElement("canvas").getContext("2d", { willReadFrequently: true }), sonde = document.createElement("i"), avant = document.body.dataset.c;
         document.body.append(sonde);
@@ -593,9 +605,9 @@ const groupes = {
         const faibles = [];
         for (const c of COULEURS) {
           document.body.dataset.c = c;
-          for (const [a, b] of [["--texte", "--coque"], ["--doux", "--coque"], ["--doux", "--fond"], ["--doux", "--barre"], ["--sur", "--e"]]) {
+          for (const [a, b] of [["--texte", "--coque"], ["--doux", "--coque"], ["--doux", "--fond"], ["--doux", "--barre"], ["--doux", "--carte"], ["--doux", "--champ"], ["--sur", "--e"]]) {
             const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p), r = (x + 0.05) / (y + 0.05);
-            if (r < 4.5) faibles.push([${JSON.stringify(theme)}, c, a, b, r.toFixed(2)].join(" "));
+            if (r < 4.5) faibles.push([${JSON.stringify(`${theme} ${teinte}`)}, c, a, b, r.toFixed(2)].join(" "));
           }
         }
         document.body.dataset.c = avant; sonde.remove();
@@ -645,12 +657,12 @@ const groupes = {
     assert.equal(await js(ui, `document.querySelector(".etiquette").textContent`), "Vacances · 3");
     assert.equal(await alignes(), avant, "le nom ne bouge pas");
     await capture("groupe-replie");
-    await clic("m-disposer");
+    await disposer();
     await capture("groupe-replie-cote");
     await js(ui, `document.querySelector(".etiquette").click()`);
     await attendre("déplié", async () => (await visibles()) === 5);
     await capture("groupe-cote");
-    await clic("m-disposer");
+    await disposer();
   },
   async "un lien reste dans le groupe ; on en sort, on le colore, on le ferme"() {
     await cliquer(1);
@@ -671,7 +683,121 @@ const groupes = {
     await attendre("leurs vues fermées", async () => !(await pages()).some((p) => /\/[bcd]$/.test(p.url)));
   },
 };
-// Les outils de cette suite.
+
+const session = {
+  async "onglets, groupes et espaces reviennent après avoir quitté"() {
+    const changer = (nom) => js(ui, `document.querySelector('#autres [data-espace="${nom}"]').click()`);
+    const icone = (n) => js(ui, `!!${LI}[${n}].querySelector(".fav img")`);
+    for (const [i, p] of ["/veille/un", "/icone", "/veille/trois"].entries()) {
+      if (i) await clic("nouveau");
+      await taper(site + p);
+      await quand(p, (e) => e.actif === (i === 1 ? "Page /icone" : p.slice(8)));
+    }
+    await attendre("l'icône", () => icone(1));
+    await js(ui, `window.ipc.postMessage(JSON.stringify({ action: "grouper", ids: dernier.onglets.slice(0, 2).map((o) => o.id), groupe: null }))`);
+    await attendre("le groupe", async () => String(await rangs()) === "1,1,0");
+    await js(ui, `window.ipc.postMessage(JSON.stringify({ action: "renommerGroupe", id: 1, nom: "Vacances" }))`);
+    await changer("travail");
+    await quand("l'autre espace", (e) => e.accueil && e.onglets.length === 1);
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a");
+    await changer("personnel");
+    await quand("le retour", (e) => e.actif === "trois" && e.onglets.length === 3);
+    await attendre("l'icône gardée d'un espace à l'autre", () => icone(1));
+
+    await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    const avant = { ...chargements };
+    const visites = () => fs.readFileSync(path.join(donnees, "historique.jsonl"), "utf8").trim().split("\n").length;
+    const nombre = visites();
+    lancer();
+    await demarrer();
+    const e = await quand("les trois onglets", (e) => e.onglets.length === 3 && e.actif === "trois" && e.site);
+    assert.deepEqual(e.onglets, ["un", "Page /icone", "trois"]);
+    await attendre("l'onglet affiché rechargé", () => chargements.trois === avant.trois + 1);
+    assert.deepEqual(await rangs(), [1, 1, 0]);
+    assert.equal(await js(ui, `document.querySelector(".etiquette").textContent`), "Vacances");
+    await attendre("son icône", () => icone(1));
+    assert.equal(await js(ui, "document.hasFocus()"), false, "le clavier va au site rouvert");
+    await capture("session");
+    await js(ui, "viserAdresse()"); // puis le clavier au site
+    await capture("session-adresse");
+    await pause(500);
+    assert.equal(chargements.un, avant.un, "les autres attendent qu'on y aille");
+    assert.equal(visites(), nombre, "rouvrir n'est pas une visite");
+    await cliquer(0);
+    await attendre("chargé au clic", () => chargements.un === avant.un + 1);
+    await changer("travail");
+    await quand("son onglet", (e) => e.actif === "Page /a" && e.site);
+    await vue("/a");
+  },
+  async "une coupure brutale ne perd pas les onglets"() {
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b");
+    await attendre("gardé", () => fs.readFileSync(path.join(donnees, "session.json"), "utf8").includes(`${site}/b`));
+    programme.kill();
+    await attendre("la coupure", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    lancer();
+    await demarrer();
+    await quand("/b", (e) => e.actif === "Page /b" && e.site && e.onglets.length === 1);
+  },
+};
+const reglages = {
+  async "le bouton de l'accueil change le thème, pour les sites de tous les espaces aussi"() {
+    const sombre = (page) => js(page, `matchMedia("(prefers-color-scheme: dark)").matches`);
+    const fond = () => js(ui, `getComputedStyle(document.body).backgroundColor`);
+    const changer = (nom) => js(ui, `document.querySelector('#autres [data-espace="${nom}"]').click()`);
+    const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8"));
+    await regler("theme", "clair");
+    await attendre("clair", async () => !(await sombre(ui)));
+    assert.equal(await js(ui, `document.getElementById("teintes").hidden`), true);
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a");
+    const page = await vue("/a");
+    assert.equal(await sombre(page), false);
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await clic("theme");
+    await attendre("sombre partout", async () => (await sombre(ui)) && (await sombre(page)));
+    assert.equal(lu().theme, "sombre");
+    await changer("travail");
+    await quand("l'autre espace", (e) => e.accueil && e.onglets.length === 1);
+    await taper(`${site}/b`);
+    await quand("/b", (e) => e.actif === "Page /b");
+    const autre = await vue("/b");
+    assert.equal(await sombre(autre), true, "un espace neuf aussi");
+    await changer("personnel");
+    await quand("le retour", (e) => e.onglets.length === 2);
+    const graphite = await fond();
+    await regler("sombre", "nuit");
+    await attendre("la nuit bleue", async () => (await fond()) !== graphite && lu().sombre === "nuit");
+    await clic("theme");
+    await attendre("clair partout", async () => !(await sombre(ui)) && !(await sombre(page)) && !(await sombre(autre)));
+    await clic("theme");
+    await attendre("sombre", () => sombre(ui));
+  },
+  async "les réglages se choisissent dans leur volet et sont gardés"() {
+    await clic("menu");
+    await clic("m-reglages");
+    await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.reglagesCourt && !document.getElementById("teintes").hidden`));
+    await js(ui, `moteur.value = "qwant"; moteur.dispatchEvent(new Event("change"))`);
+    await regler("accueil", "true");
+    const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8"));
+    await attendre("gardés", () => lu().accueil && lu().moteur === "qwant");
+    await capture("reglages");
+    await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    lancer();
+    await demarrer();
+    await quand("l'accueil seul", (e) => e.accueil && e.onglets.length === 1);
+    assert.deepEqual(await js(ui, `[matchMedia("(prefers-color-scheme: dark)").matches, document.documentElement.dataset.sombre, moteur.value]`), [true, "nuit", "qwant"]);
+  },
+};
+const demarrer = async () => { ui = await attendre("l'interface", async () => (await pages()).find((p) => p.url === INTERFACE), 20000); };
+// Les outils de ces suites.
 const LI = `[...document.querySelectorAll("#onglets li[data-id]")]`;
 const cliquer = (n, touches = {}) => js(ui, `${LI}[${n}].firstChild.dispatchEvent(new MouseEvent("click", { bubbles: true, ...${JSON.stringify(touches)} }))`);
 const choisis = () => js(ui, `${LI}.flatMap((l, i) => l.classList.contains("choisi") ? [i] : [])`);
@@ -688,7 +814,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

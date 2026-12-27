@@ -6,15 +6,43 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::adresse::Moteur;
 use crate::fichiers;
 
 const FICHIER: &str = "reglages.json";
+
+// Une valeur inconnue (version plus récente) redevient celle d'origine, sans perdre les autres réglages.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    Clair,
+    Sombre,
+    /// Comme le système.
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
+/// La teinte du thème sombre ; ses couleurs sont dans `ui/style.css`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Sombre {
+    Nuit,
+    #[default]
+    #[serde(other)]
+    Graphite,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reglages {
     /// Onglets dans une colonne à gauche plutôt qu'en haut.
     pub cote: bool,
+    pub theme: Theme,
+    pub sombre: Sombre,
+    /// Démarrer sur l'accueil plutôt qu'avec les onglets de la dernière fois.
+    pub accueil: bool,
+    pub moteur: Moteur,
     /// Sites où le bloqueur est désactivé.
     pub sans_blocage: Vec<String>,
 }
@@ -61,6 +89,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Reglages::lire(&dossier), r, "un réglage inconnu est ignoré");
+        let futur =
+            r#"{"cote":true,"sans_blocage":["a.fr"],"theme":"sepia","sombre":"noir","moteur":"x"}"#;
+        fs::write(dossier.join(FICHIER), futur).unwrap();
+        assert_eq!(
+            Reglages::lire(&dossier),
+            r,
+            "une valeur inconnue ne perd rien"
+        );
         fs::write(dossier.join(FICHIER), "{coupé").unwrap();
         assert_eq!(Reglages::lire(&dossier), Reglages::default());
         fs::remove_dir_all(dossier).unwrap();
