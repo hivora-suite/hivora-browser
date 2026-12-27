@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::adresse::Moteur;
 use crate::droits::Droit;
 use crate::espaces::Couleur;
+use crate::extensions::Source;
 use crate::meteo::Ville;
 use crate::onglets::Id;
 use crate::profil::Changement;
@@ -214,6 +215,26 @@ pub enum Commande {
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
     FenetrePrivee,
+    /// Prépare l'extension et montre ce qu'elle demande, sans l'installer.
+    ProposerExtension {
+        source: Source,
+    },
+    AccepterExtension,
+    RefuserExtension,
+    ActiverExtension {
+        id: String,
+        oui: bool,
+    },
+    SupprimerExtension {
+        id: String,
+    },
+    /// Sa petite fenêtre, contre le bouton dont voici le bord droit, le haut et le bas.
+    OuvrirExtension {
+        id: String,
+        droite: f64,
+        haut: f64,
+        bas: f64,
+    },
     /// La connexion, le certificat et les cookies du site affiché.
     Examiner,
     VoirCertificat,
@@ -263,6 +284,7 @@ pub enum Volet {
     Historique,
     Telechargements,
     Espaces,
+    Extensions,
     Favoris,
     Reglages,
     Profil,

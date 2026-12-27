@@ -14,7 +14,8 @@ use tao::window::{Icon, Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    BasicAuthenticationRequestedEventHandler, BytesReceivedChangedEventHandler,
+    BasicAuthenticationRequestedEventHandler, BrowserExtensionEnableCompletedHandler,
+    BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler,
     DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler,
@@ -22,25 +23,35 @@ use webview2_com::{
     FocusChangedEventHandler, GetCookiesCompletedHandler, GetFaviconCompletedHandler,
     GetNonDefaultPermissionSettingsCompletedHandler, HistoryChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler, SetPermissionStateCompletedHandler,
-    SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
-    WebResourceRequestedEventHandler, take_pwstr,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
+    SetPermissionStateCompletedHandler, SourceChangedEventHandler, StateChangedEventHandler,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
+    take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmFlush, DwmSetWindowAttribute,
+};
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::UI::CryptUIDlgViewContext;
 use windows::Win32::Security::Cryptography::{
-    CERT_STORE_CERTIFICATE_CONTEXT, CertCreateCertificateContext, CertFreeCertificateContext,
-    X509_ASN_ENCODING,
+    BCRYPT_SHA256_ALG_HANDLE, BCryptHash, CERT_STORE_CERTIFICATE_CONTEXT,
+    CertCreateCertificateContext, CertFreeCertificateContext, X509_ASN_ENCODING,
 };
-use windows::Win32::System::Com::IStream;
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize, IStream,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetActiveWindow, GetFocus, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+    SIGDN_FILESYSPATH, SetWindowSubclass, ShellExecuteW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS,
     SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
@@ -59,6 +70,7 @@ use crate::blocage::{Bloqueur, Page};
 use crate::commandes::{Raccourci, Volet};
 use crate::droits::{Droit, Droits};
 use crate::espaces::PERSONNEL;
+use crate::extensions::{Pose, Voulu};
 use crate::fichiers;
 use crate::listes::Reponse;
 use crate::reglages::Theme;
@@ -67,6 +79,7 @@ use crate::veille::{Delais, Figee};
 
 /// Page de l'interface, servie par nous sous le protocole `hivora`.
 pub const INTERFACE: &str = "http://hivora.localhost/";
+const PROFIL_INTERFACE: &str = "interface";
 pub const PANNEAU: &str = "http://hivora.localhost/panneau";
 
 pub fn dossier_donnees() -> PathBuf {
@@ -109,7 +122,8 @@ pub fn navigateurs() -> Vec<(&'static str, PathBuf)> {
 /// Sans cette ligne, `wry` coupe SmartScreen.
 /// Un processus par site et non par onglet ; deux sites différents restent séparés.
 pub fn regler(vue: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
-    vue.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --process-per-site")
+    vue.with_browser_extensions_enabled(true)
+        .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --process-per-site")
 }
 
 /// L'icône du programme, ajoutée par `build.rs`.
@@ -118,6 +132,17 @@ pub fn habiller(fenetre: WindowBuilder) -> WindowBuilder {
     fenetre
         .with_window_icon(icone.clone())
         .with_taskbar_icon(icone)
+}
+
+/// Celle où l'on travaille, parmi les nôtres.
+pub fn est_active(fenetre: &Window) -> bool {
+    // SAFETY: simple lecture.
+    unsafe { GetActiveWindow() == poignee(fenetre) }
+}
+
+/// Pour un autre fil.
+pub fn numero(fenetre: &Window) -> isize {
+    fenetre.hwnd()
 }
 
 fn poignee(fenetre: &Window) -> HWND {
@@ -199,7 +224,194 @@ pub fn cacher_fenetre(fenetre: &Window) {
 pub fn vue_liee(ouvrante: &NewWindowFeatures) -> WebViewBuilder<'static> {
     WebViewBuilder::new()
         .with_environment(ouvrante.opener.environment.clone())
-        .with_incognito(fichiers::prive()) // le même profil que l'interface
+        .with_incognito(fichiers::prive())
+        .with_profile_name(PROFIL_INTERFACE)
+}
+
+/// Une extension agit sur toutes les pages de son profil : l'interface a le sien, où il n'y en a aucune.
+pub fn dans_son_profil(interface: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    interface
+        .with_incognito(fichiers::prive())
+        .with_profile_name(PROFIL_INTERFACE)
+}
+
+/// La fenêtre d'une extension, sous son bouton.
+pub fn fenetre_extension(
+    boucle: &EventLoopWindowTarget<Evenement>,
+    dessous: &Window,
+) -> std::result::Result<Window, tao::error::OsError> {
+    let fenetre = WindowBuilder::new()
+        .with_title("Hivora")
+        .with_owner_window(dessous.hwnd())
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_visible(false)
+        .with_focused(false)
+        .build(boucle)?;
+    let coins = DWMWCP_ROUND;
+    // SAFETY: `coins` a la taille annoncée. Windows 10 refuse : les coins restent droits.
+    _ = unsafe {
+        DwmSetWindowAttribute(
+            poignee(&fenetre),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const coins).cast(),
+            size_of_val(&coins) as u32,
+        )
+    };
+    Ok(fenetre)
+}
+
+/// Appelle `fermer` quand la page le demande, ou (vrai) quand elle perd le clavier.
+pub fn brancher_fermeture(vue: &WebView, fermer: impl Fn(bool) + Clone + 'static) -> Result<()> {
+    let ailleurs = fermer.clone();
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.controller().add_LostFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                ailleurs(true);
+                Ok(())
+            })),
+            &mut Default::default(),
+        )?;
+        vue.webview().add_WindowCloseRequested(
+            &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                fermer(false);
+                Ok(())
+            })),
+            &mut Default::default(),
+        )
+    }
+}
+
+fn attendu(e: webview2_com::Error) -> windows::core::Error {
+    windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("{e:?}"))
+}
+
+/// Met les extensions du profil de cette vue comme il faut, et attend que ce soit fait.
+pub fn poser_extensions(vue: &WebView, poses: Vec<Pose>) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    let profil: ICoreWebView2Profile7 = unsafe {
+        let page = vue.webview().cast::<ICoreWebView2_13>()?;
+        page.Profile()?.cast()?
+    };
+    let la = Rc::new(RefCell::new(HashMap::new()));
+    let (p, l) = (profil.clone(), la.clone());
+    ProfileGetBrowserExtensionsCompletedHandler::wait_for_async_operation(
+        // SAFETY: comme ci-dessus.
+        Box::new(move |fini| unsafe { p.GetBrowserExtensions(&fini).map_err(Into::into) }),
+        Box::new(move |resultat, liste| {
+            resultat?;
+            let Some(liste) = liste else { return Ok(()) };
+            // SAFETY: la liste est valide ; `take_pwstr` libère le texte.
+            unsafe {
+                let mut nombre = 0;
+                liste.Count(&mut nombre)?;
+                for i in 0..nombre {
+                    let extension = liste.GetValueAtIndex(i)?;
+                    let mut id = PWSTR::null();
+                    extension.Id(&mut id)?;
+                    l.borrow_mut().insert(take_pwstr(id), extension);
+                }
+            }
+            Ok(())
+        }),
+    )
+    .map_err(attendu)?;
+    for pose in poses {
+        let deja = la.borrow_mut().remove(&pose.id);
+        match (pose.quoi, deja) {
+            (Voulu::Active { refaire: false, .. }, Some(e)) => activer_extension(e, true)?,
+            (Voulu::Active { chemin, .. }, _) => {
+                let (p, chemin) = (profil.clone(), HSTRING::from(chemin.as_path()));
+                ProfileAddBrowserExtensionCompletedHandler::wait_for_async_operation(
+                    // SAFETY: comme ci-dessus.
+                    Box::new(move |fini| unsafe {
+                        p.AddBrowserExtension(&chemin, &fini).map_err(Into::into)
+                    }),
+                    Box::new(|resultat, _| resultat),
+                )
+                .map_err(attendu)?;
+            }
+            (Voulu::Coupee, Some(e)) => activer_extension(e, false)?,
+            (Voulu::Retiree, Some(e)) => {
+                BrowserExtensionRemoveCompletedHandler::wait_for_async_operation(
+                    // SAFETY: comme ci-dessus.
+                    Box::new(move |fini| unsafe { e.Remove(&fini).map_err(Into::into) }),
+                    Box::new(|resultat| resultat),
+                )
+                .map_err(attendu)?;
+            }
+            (Voulu::Coupee | Voulu::Retiree, None) => {}
+        }
+    }
+    Ok(())
+}
+
+fn activer_extension(e: ICoreWebView2BrowserExtension, oui: bool) -> Result<()> {
+    let mut active = BOOL::default();
+    // SAFETY: l'extension est vivante et appartient à ce fil.
+    unsafe { e.IsEnabled(&mut active)? };
+    if active.as_bool() == oui {
+        return Ok(());
+    }
+    BrowserExtensionEnableCompletedHandler::wait_for_async_operation(
+        // SAFETY: comme ci-dessus.
+        Box::new(move |fini| unsafe { e.Enable(oui, &fini).map_err(Into::into) }),
+        Box::new(|resultat| resultat),
+    )
+    .map_err(attendu)
+}
+
+/// Le choix d'un dossier, dans la fenêtre habituelle de Windows. Depuis un autre fil que celui de la fenêtre.
+pub fn choisir_dossier(proprietaire: isize) -> Option<PathBuf> {
+    // Les essais ne savent pas cliquer dans une fenêtre de Windows.
+    if cfg!(debug_assertions)
+        && let Some(dossier) = std::env::var_os("HIVORA_EXTENSION")
+    {
+        return Some(dossier.into());
+    }
+    // SAFETY: COM est ouvert puis fermé sur ce fil, après la fin de `choix` ; `CoTaskMemFree` libère le texte.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let choisir = || -> Result<PathBuf> {
+            let choix: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            choix.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            choix.Show(Some(HWND(proprietaire as _)))?;
+            let chemin = choix.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let texte = chemin.to_string();
+            CoTaskMemFree(Some(chemin.as_ptr().cast()));
+            Ok(texte?.into())
+        };
+        let choisi = choisir().ok(); // annulé, c'est aussi une erreur
+        CoUninitialize();
+        choisi
+    }
+}
+
+pub fn sha256(octets: &[u8]) -> [u8; 32] {
+    let mut empreinte = [0; 32];
+    // SAFETY: les tampons vivent pendant l'appel.
+    let etat = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, octets, &mut empreinte) };
+    assert!(etat.is_ok(), "SHA-256 fait partie de Windows");
+    empreinte
+}
+
+/// Avec le `tar` de Windows, qui lit les `.zip` et refuse ce qui sortirait du dossier.
+pub fn extraire(archive: &Path, dossier: &Path) -> io::Result<()> {
+    const SANS_FENETRE: u32 = 0x0800_0000;
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let etat = std::process::Command::new(Path::new(&windows).join(r"System32\tar.exe"))
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dossier)
+        .creation_flags(SANS_FENETRE)
+        .status()?;
+    if etat.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("archive : {etat}")))
+    }
 }
 
 /// Bouge le cadre d'un site sans redimensionner sa page : ce qui dépasse est coupé. En pixels de l'écran.
@@ -1036,7 +1248,7 @@ pub fn poser_script(vue: &WebView, ancien: &str, script: &str) -> Result<String>
             resultat
         }),
     )
-    .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("{e:?}")))?;
+    .map_err(attendu)?;
     Ok(rendu.take())
 }
 
@@ -1264,7 +1476,7 @@ pub fn effacer_donnees(vue: &WebView, fini: impl FnOnce() + 'static) -> Result<(
 }
 
 /// L'historique que le moteur garde de son côté (liens déjà visités).
-pub fn effacer_historique(vue: &WebView) -> Result<()> {
+pub fn effacer_historique(vue: &WebView, fini: impl FnOnce() + 'static) -> Result<()> {
     // SAFETY: la vue est vivante et appartient à ce fil.
     unsafe {
         vue.webview()
@@ -1273,7 +1485,10 @@ pub fn effacer_historique(vue: &WebView) -> Result<()> {
             .cast::<ICoreWebView2Profile2>()?
             .ClearBrowsingData(
                 COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
-                &ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))),
+                &ClearBrowsingDataCompletedHandler::create(Box::new(|_| {
+                    fini();
+                    Ok(())
+                })),
             )
     }
 }
@@ -1323,10 +1538,10 @@ impl Drop for Poignee {
     }
 }
 
-/// Télécharge un petit fichier en `https`, avec le proxy et les certificats de Windows.
+/// Télécharge un fichier en `https`, avec le proxy et les certificats de Windows.
 /// `etag` : la version déjà reçue, ou vide.
 pub fn telecharger(url: &str, etag: &str) -> io::Result<Reponse> {
-    const MAX: usize = 32 * 1024 * 1024;
+    const MAX: usize = 100 * 1024 * 1024; // une extension passe déjà 30 Mo
     let adresse = url::Url::parse(url).map_err(io::Error::other)?;
     let hote = adresse
         .host_str()

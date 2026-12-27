@@ -31,6 +31,7 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 - Clic droit sur un onglet, ou sur plusieurs choisis avec Maj ou Ctrl : les fermer, ou fermer tous les autres de l'espace, ceux au repos compris. Le nombre est écrit. Ctrl+Maj+T, ou la dernière ligne du clic droit, rouvre ce qui a été fermé : d'un coup si c'était d'un seul geste.
 - Un favori glissé entre deux autres prend cette place : un trait miel la montre. Au clavier, Alt+↑ et Alt+↓ dans le volet.
 - Menu en trois groupes : ouvrir (onglet, fenêtre privée), retrouver (favoris, historique, téléchargements), le reste (espaces, imprimer, réglages, quitter).
+- Une extension montre ce qu'elle pourra faire avant d'être installée, le plus grave en rouge. Son bouton est dans la barre, à gauche des nôtres.
 - Une fenêtre privée a tout son cadre en violet et dit sur son accueil ce qui est oublié, et ce qui ne l'est pas.
 - Cadenas au début de l'adresse, rouge si la connexion n'est pas chiffrée : connexion, certificat, cookies. Effacer des données demande toujours un second clic.
 - Droits d'un site : bouton dans la barre d'adresse seulement si le site a demandé quelque chose ou a un droit ; fond miel s'il en a un. Aucune question ne s'ouvre toute seule. Les réglages listent les sites autorisés.

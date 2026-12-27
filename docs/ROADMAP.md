@@ -54,7 +54,8 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 14. [x] Protection contre l'empreinte, désactivée d'origine. À décider après essai : l'activer pour tous
 15. [x] Cadenas : connexion, certificat, cookies ; données effacées par site ou pour tout l'espace. Pas encore : liste des cookies un par un, effacement à la fermeture
 16. [x] Navigation privée : fenêtre à part (Ctrl+Maj+N), rien sur le disque
-17. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
+17. [x] Extensions : Bitwarden en un clic, les autres depuis un dossier
+18. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
 
 ### Étape 1 en détail
 

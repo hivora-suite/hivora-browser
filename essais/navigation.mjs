@@ -1,5 +1,5 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo|repos|suggestions|droits|empreinte|donnees|favoris|privee]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo|repos|suggestions|droits|empreinte|donnees|favoris|privee|extensions]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import https from "node:https";
@@ -74,7 +74,7 @@ function lancer() {
   sortie = undefined;
   programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), HIVORA_EXTENSION: path.join(donnees, "a-choisir"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -977,11 +977,137 @@ const donneesSites = {
   },
 };
 const appuyerSur = (classe) => dansPanneau(`p.querySelector(".rang.${classe}").click()`);
+// Chargée : avant, elle n'a pas encore ses droits.
+const fenetreExtension = () => attendre("sa fenêtre", async () => {
+  const f = (await pages()).find((p) => p.url.endsWith("/fenetre.html"));
+  return f && (await js(f, `document.readyState === "complete" && !!chrome.storage`)) && f;
+});
+const extensionsSuite = {
+  async "une extension montre ce qu'elle demande avant d'être installée"() {
+    const choisi = path.join(donnees, "a-choisir");
+    await clic("m-extensions");
+    await attendre("le volet", () => js(ui, `volet === "extensions" && !$("bitwarden").hidden`));
+    await clic("ajouter-extension");
+    await attendre("un dossier sans extension", () => js(ui, `$("mot-extension").textContent === T.motsExtension.sansManifeste`));
+    fs.mkdirSync(choisi);
+    const manifeste = { manifest_version: 3, name: "Essai", version: "1", permissions: ["tabs", "scripting", "storage"], host_permissions: ["http://*/*"], content_scripts: [{ matches: ["http://*/*"], js: ["page.js"] }], background: { service_worker: "fond.js" }, action: { default_popup: "fenetre.html" } };
+    fs.writeFileSync(path.join(choisi, "manifest.json"), JSON.stringify(manifeste));
+    fs.writeFileSync(path.join(choisi, "page.js"), `document.documentElement.dataset.essai = "1";`);
+    fs.writeFileSync(path.join(choisi, "fond.js"), "");
+    fs.writeFileSync(path.join(choisi, "fenetre.html"), `<title>Fenêtre</title><h1>Extension</h1>`);
+    await clic("ajouter-extension");
+    await attendre("la proposition", () => js(ui, `!$("extension-proposee").hidden`));
+    assert.equal(await js(ui, `document.querySelector("#extension-proposee .grave").textContent === T.toutesPages`), true);
+    await pause(400);
+    await capture("proposee");
+    await js(ui, `$("extension-proposee").querySelector(".choix-extension button").click()`);
+    await attendre("refusée", () => js(ui, `$("extension-proposee").hidden && !extensions.liste.length`));
+    assert.deepEqual(fs.readdirSync(path.join(donnees, "extensions")), [], "ses fichiers sont partis");
+    await clic("ajouter-extension");
+    await attendre("la proposition", () => js(ui, `!$("extension-proposee").hidden`));
+    await js(ui, `$("extension-proposee").querySelector(".principal").click()`);
+    await attendre("installée", () => js(ui, `extensions.liste.length === 1 && extensions.liste[0].actif && !extensions.mot`));
+    await pause(300);
+    await capture("extensions");
+    await disposer();
+    await pause(300);
+    await capture("extensions-cote");
+    await disposer();
+    await clic("volet-fermer");
+  },
+  async "elle agit sur les sites, jamais sur l'interface"() {
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a" && e.site);
+    await attendre("son script dans la page", async () => js(await vue("/a"), `document.documentElement.dataset.essai === "1"`));
+    assert.equal(await js(ui, `document.documentElement.dataset.essai ?? "" `), "");
+  },
+  async "sa fenêtre connaît la page affichée et ouvre ses liens dans un onglet"() {
+    const ouvrir = async () => {
+      await pause(400);
+      await js(ui, `document.querySelector("[data-extension]").click()`);
+      return fenetreExtension();
+    };
+    const fermee = () => attendre("sa fenêtre fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
+    let f = await ouvrir();
+    const vus = (demande) => js(f, `chrome.tabs.query(${JSON.stringify(demande)}).then((l) => l.map((t) => t.url).sort().join())`);
+    assert.equal(await vus({ active: true, currentWindow: true }), `${site}/a`);
+    assert.equal(await js(f, `chrome.tabs.query({ active: true, windowId: chrome.windows.WINDOW_ID_CURRENT }).then((l) => l[0].url)`), `${site}/a`);
+    assert.ok(!(await vus({})).includes("hivora.localhost"), "l'interface ne se voit pas");
+    await js(f, `chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => { document.title = "rempli"; } })).then(() => true)`);
+    await quand("la page remplie", (e) => e.actif === "rempli");
+    await js(f, `chrome.storage.local.set({ coffre: "plein" }).then(() => true)`);
+    await js(f, `void chrome.tabs.create({ url: "${site}/b" })`);
+    await quand("un onglet de plus", (e) => e.onglets.length === 2 && e.actif === "Page /b");
+    await fermee();
+    f = await ouvrir();
+    assert.equal(await vus({ active: true, currentWindow: true }), `${site}/b`);
+    // Toute dans la fenêtre d'Hivora, que son bouton soit en haut ou en bas.
+    const dedans = async () => {
+      const place = (p) => js(p, "[screenX, screenY, screenX + innerWidth, screenY + innerHeight]"), [a, b] = [await place(f), await place(ui)];
+      assert.ok(a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3] && a[3] - a[1] > 400, `${a} dans ${b}`);
+    };
+    await dedans();
+    await js(f, "setTimeout(() => close())");
+    await fermee();
+    await disposer();
+    f = await ouvrir();
+    await dedans();
+    await js(f, "setTimeout(() => close())");
+    await fermee();
+    await disposer();
+  },
+  async "une nouvelle version garde ses données, dans chaque espace les siennes"() {
+    const choisi = path.join(donnees, "a-choisir", "manifest.json"), m = JSON.parse(fs.readFileSync(choisi, "utf8"));
+    fs.writeFileSync(choisi, JSON.stringify({ ...m, version: "2" }));
+    await clic("m-extensions");
+    await clic("ajouter-extension");
+    await attendre("la proposition", () => js(ui, `!$("extension-proposee").hidden && !$("extension-proposee").querySelector(".principal").disabled`));
+    await js(ui, `$("extension-proposee").querySelector(".principal").click()`);
+    await attendre("à jour", () => js(ui, `extensions.liste.length === 1 && extensions.liste[0].version === "2" && !extensions.mot`));
+    await clic("volet-fermer");
+    const lire = async () => {
+      await pause(400);
+      await js(ui, `document.querySelector("[data-extension]").click()`);
+      const f = await fenetreExtension();
+      const vu = await js(f, `chrome.storage.local.get("coffre").then((r) => (r.coffre ?? "vide") + chrome.runtime.getManifest().version)`);
+      await js(f, "setTimeout(() => close())");
+      await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
+      return vu;
+    };
+    assert.equal(await lire(), "plein2");
+    await js(ui, `envoyer("creerEspace", { nom: "Travail" })`);
+    await attendre("l'autre espace", () => js(ui, `espace !== "personnel"`));
+    assert.equal(await lire(), "vide2");
+    await js(ui, `envoyer("changerEspace", { id: "personnel" })`);
+    await attendre("le premier espace", () => js(ui, `espace === "personnel"`));
+  },
+  async "désactivée elle n'agit plus, et supprimée elle disparaît"() {
+    const agit = async (attendu) => {
+      await clic("recharger");
+      await pause(500);
+      await attendre(`agit : ${attendu}`, async () => (await js(await vue("/b"), `document.readyState === "complete" && (document.documentElement.dataset.essai === "1")`)) === attendu);
+    };
+    await quand("/b", (e) => e.actif === "Page /b");
+    await agit(true);
+    const bascule = async (oui) => { await js(ui, `document.querySelector("#liste-extensions .bascule").click()`); await attendre("la bascule", () => js(ui, `extensions.liste[0].actif === ${oui}`)); };
+    await bascule(false);
+    assert.equal(await js(ui, `document.querySelectorAll("[data-extension]").length`), 0);
+    await agit(false);
+    await bascule(true);
+    await agit(true);
+    const oter = () => js(ui, `document.querySelector("#liste-extensions .actions button:last-child").click()`);
+    await oter();
+    assert.equal(await js(ui, "extensions.liste.length"), 1, "deux clics");
+    await oter();
+    await attendre("supprimée", () => js(ui, "!extensions.liste.length"));
+    await agit(false);
+  },
+};
 const privee = {
   async "le menu range ses lignes en trois groupes"() {
     await clic("menu");
     await attendre("le menu", () => js(ui, `document.getElementById("volet-titre").textContent === T.menu`));
-    assert.equal(await js(ui, `[...document.querySelectorAll('[data-nom="menu"] > *')].map((e) => e.id.slice(2) || "|").join(" ")`), "nouveau prive | favoris historique telechargements | espaces imprimer reglages quitter");
+    assert.equal(await js(ui, `[...document.querySelectorAll('[data-nom="menu"] > *')].map((e) => e.id.slice(2) || "|").join(" ")`), "nouveau prive | favoris historique telechargements | espaces extensions imprimer reglages quitter");
     await pause(400);
     await capture("menu");
     await clic("volet-fermer");
@@ -2137,7 +2263,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos, suggestions, droits, empreinte, donnees: donneesSites, favoris: favorisSuite, privee }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos, suggestions, droits, empreinte, donnees: donneesSites, favoris: favorisSuite, privee, extensions: extensionsSuite }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

@@ -7,6 +7,7 @@ mod commandes;
 mod droits;
 mod empreinte;
 mod espaces;
+mod extensions;
 mod favoris;
 mod fenetre;
 mod fichiers;
@@ -48,8 +49,12 @@ pub enum Evenement {
     /// Les villes trouvées pour ce texte ; rien si le service n'a pas répondu.
     Villes(String, Option<Vec<Ville>>),
     Meteo(Option<Vec<Prevision>>),
-    /// Cookies et données des sites de l'espace effacés.
-    Efface,
+    /// L'historique du moteur est effacé, ou (vrai) les cookies et données des sites de l'espace.
+    Efface(bool),
+    /// L'extension demandée est prête à être proposée, ou non.
+    Extension(extensions::Suite),
+    /// La fenêtre de l'extension veut se fermer, ou (vrai) a perdu le clavier.
+    FermerExtension(bool),
     /// Les listes du bloqueur sont prêtes ou ont changé.
     Filtres(Vec<u8>),
 }
@@ -64,6 +69,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     boucle.run(move |evenement, _, suite| {
         match evenement {
             Event::UserEvent(e) => navigateur.traiter(e),
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(false),
+                ..
+            } if navigateur.est_l_extension(window_id) => {
+                navigateur.traiter(Evenement::FermerExtension(true));
+            }
             // Celle des panneaux n'a que son contenu ; l'interface la ferme.
             Event::WindowEvent { window_id, .. } if !navigateur.est_la_fenetre(window_id) => {}
             Event::WindowEvent { event, .. } => match event {

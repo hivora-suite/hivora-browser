@@ -561,6 +561,7 @@ function afficher(etat) {
     document.body.classList.add("prive");
     $("note-privee").hidden = false;
     saluer();
+    dessinerExtensions();
   }
   const { onglets, actif } = etat;
   const o = onglets.find((o) => o.id === actif);
@@ -657,7 +658,7 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
     confirmation(false);
     chercherVisites();
   }
-  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), reglages: $("volet-fermer"), apropos: $("volet-fermer"), profil: $("volet-fermer") })[nom].focus();
+  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), extensions: $("volet-fermer"), reglages: $("volet-fermer"), apropos: $("volet-fermer"), profil: $("volet-fermer") })[nom].focus();
 }
 for (const b of document.querySelectorAll("[data-volet]")) b.onclick = () => envoyer("volet", { nom: b.dataset.volet });
 $("volet-fermer").onclick = () => envoyer("fermerVolet");
