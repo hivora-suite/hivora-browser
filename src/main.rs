@@ -10,6 +10,7 @@ mod fenetre;
 mod fichiers;
 mod historique;
 mod listes;
+mod meteo;
 mod onglets;
 mod plateforme;
 mod profil;
@@ -23,6 +24,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 
 use commandes::{Commande, Raccourci};
 use fenetre::Navigateur;
+use meteo::{Prevision, Ville};
 use onglets::Id;
 use plateforme::Signal;
 use telechargements::Suivi;
@@ -39,6 +41,9 @@ pub enum Evenement {
     Lien(Id, String),
     /// L'écran vient d'être redessiné, pendant un glissement.
     Image,
+    /// Les villes trouvées pour ce texte ; rien si le service n'a pas répondu.
+    Villes(String, Option<Vec<Ville>>),
+    Meteo(Option<Vec<Prevision>>),
     /// Les listes du bloqueur sont prêtes ou ont changé.
     Filtres(Vec<u8>),
 }

@@ -71,8 +71,9 @@ pub fn dossier_donnees() -> PathBuf {
 
 /// Réglages communs à toutes les vues : elles partagent le même moteur, qui les veut identiques.
 /// Sans cette ligne, `wry` coupe SmartScreen.
+/// Un processus par site et non par onglet ; deux sites différents restent séparés.
 pub fn regler(vue: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
-    vue.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
+    vue.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --process-per-site")
 }
 
 /// L'icône du programme, ajoutée par `build.rs`.
@@ -1064,12 +1065,9 @@ pub fn telecharger(url: &str, etag: &str) -> io::Result<Reponse> {
             std::ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        let gzip_et_deflate = 3u32.to_ne_bytes();
-        WinHttpSetOption(
-            Some(demande.0),
-            WINHTTP_OPTION_DECOMPRESSION,
-            Some(&gzip_et_deflate),
-        )?;
+        // Pas « deflate » : WinHTTP refuse la forme qu'envoient certains serveurs, dont la météo.
+        let gzip = WINHTTP_DECOMPRESSION_FLAG_GZIP.to_ne_bytes();
+        WinHttpSetOption(Some(demande.0), WINHTTP_OPTION_DECOMPRESSION, Some(&gzip))?;
         let entetes: Option<Vec<u16>> = (!etag.is_empty() && !etag.contains(['\r', '\n']))
             .then(|| format!("If-None-Match: {etag}").encode_utf16().collect());
         WinHttpSendRequest(demande.0, entetes.as_deref(), None, 0, 0, 0)?;

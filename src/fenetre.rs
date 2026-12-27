@@ -25,6 +25,7 @@ use crate::espaces::{Espaces, PERSONNEL};
 use crate::favoris::{Favori, Favoris};
 use crate::historique::{Historique, Visite};
 use crate::listes;
+use crate::meteo::{self, Meteo};
 use crate::onglets::{Erreur, Id, Onglet, Onglets, Paire};
 use crate::plateforme::{self, Fin, INTERFACE, Signal};
 use crate::profil::Profil;
@@ -88,6 +89,7 @@ pub struct Navigateur {
     reglages: Reglages,
     /// Tant que la bienvenue n'est pas passée, elle occupe la fenêtre : aucun site ne se montre.
     profil: Profil,
+    meteo: Meteo,
     favoris: Favoris,
     bloqueur: Rc<Bloqueur>,
     pages: HashMap<Id, Rc<Page>>,
@@ -180,6 +182,7 @@ impl Navigateur {
             canal,
             reglages,
             profil: Profil::lire(&plateforme::dossier_donnees()),
+            meteo: Meteo::lire(plateforme::dossier_donnees()),
             favoris: Favoris::lire(&espaces.dossier(espaces.actif())),
             bloqueur,
             pages: HashMap::new(),
@@ -485,6 +488,16 @@ impl Navigateur {
     pub fn traiter(&mut self, evenement: Evenement) {
         match evenement {
             Evenement::Image => return self.glisser(),
+            Evenement::Villes(texte, villes) => {
+                let script = format!("afficherVilles({}, {})", json!(texte), json!(villes));
+                return noter(Some(self.interface.evaluate_script(&script)));
+            }
+            Evenement::Meteo(previsions) => {
+                signaler_echec(self.meteo.recevoir(previsions));
+                self.montrer_meteo();
+                // Une ville ajoutée pendant la demande n'y était pas.
+                return self.demander_la_meteo();
+            }
             Evenement::Commande(c) => self.commander(c),
             // Un clic dans la page d'à côté : elle devient l'active, et a déjà le clavier.
             Evenement::Moteur(id, Signal::Clavier) => {
@@ -545,6 +558,7 @@ impl Navigateur {
         let vue = self.vues.get(&actif);
         match commande {
             Commande::Pret => {
+                self.montrer_meteo();
                 self.montrer_profil();
                 self.montrer_favoris();
                 self.montrer_icones();
@@ -810,6 +824,23 @@ impl Navigateur {
                     self.changer_d_onglet(); // le site de la dernière fois, s'il y en a un
                 }
             }
+            Commande::ChercherVille { texte, francais } => {
+                let canal = self.canal.clone();
+                std::thread::spawn(move || {
+                    let villes = meteo::chercher(&texte, francais);
+                    _ = canal.send_event(Evenement::Villes(texte, connu(villes)));
+                });
+            }
+            Commande::AjouterVille(ville) => {
+                signaler_echec(self.meteo.ajouter(ville));
+                self.montrer_meteo();
+                self.demander_la_meteo();
+            }
+            Commande::RetirerVille { id } => {
+                signaler_echec(self.meteo.retirer(id));
+                self.montrer_meteo();
+            }
+            Commande::ActualiserMeteo => self.demander_la_meteo(),
             Commande::Regler {
                 cote,
                 rail,
@@ -1126,6 +1157,22 @@ impl Navigateur {
         noter(Some(self.interface.evaluate_script(&script)));
     }
 
+    fn montrer_meteo(&self) {
+        let script = format!("afficherMeteo({})", self.meteo.montrer());
+        noter(Some(self.interface.evaluate_script(&script)));
+    }
+
+    fn demander_la_meteo(&mut self) {
+        let Some(villes) = self.meteo.a_demander(maintenant()) else {
+            return;
+        };
+        let canal = self.canal.clone();
+        std::thread::spawn(move || {
+            let previsions = meteo::prevoir(&villes, maintenant());
+            _ = canal.send_event(Evenement::Meteo(connu(previsions)));
+        });
+    }
+
     /// À part de l'état : il peut contenir une photo.
     fn montrer_profil(&self) {
         let script = format!("afficherProfil({})", json!(self.profil));
@@ -1342,6 +1389,11 @@ fn partager([x, y, l, h]: Place, part: f64) -> [Place; 2] {
     ]
 }
 
+/// Le service météo a pu ne pas répondre : hors ligne, ce n'est pas une panne.
+fn connu<T>(reponse: std::io::Result<T>) -> Option<T> {
+    reponse.inspect_err(|e| eprintln!("météo : {e}")).ok()
+}
+
 /// En secondes depuis 1970.
 fn maintenant() -> u64 {
     std::time::SystemTime::now()
@@ -1381,6 +1433,7 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/style.css" => fichier!("text/css; charset=utf-8", "style.css"),
         "/textes.js" => fichier!("text/javascript; charset=utf-8", "textes.js"),
         "/fonds.js" => fichier!("text/javascript; charset=utf-8", "fonds.js"),
+        "/meteo.js" => fichier!("text/javascript; charset=utf-8", "meteo.js"),
         "/accueil.js" => fichier!("text/javascript; charset=utf-8", "accueil.js"),
         "/app.js" => fichier!("text/javascript; charset=utf-8", "app.js"),
         "/licences.txt" => fichier!("text/plain; charset=utf-8", "licences.txt"),

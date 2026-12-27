@@ -1,5 +1,5 @@
 // Essai du vrai navigateur sur des pages locales. Demande Node 22 ou plus, sans autre dépendance.
-//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee]
+//   cargo build && node essais/navigation.mjs <hivora-browser.exe> [dossier des captures] [navigation|veille|espaces|groupes|session|reglages|profil|scindee|meteo]
 // Les suites sont indépendantes et peuvent tourner en même temps.
 import http from "node:http";
 import fs from "node:fs";
@@ -73,7 +73,7 @@ function lancer() {
   sortie = undefined;
   programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -599,6 +599,19 @@ const veille = {
 };
 
 const espaces = {
+  async "les onglets d'un même site partagent un processus"() {
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${debogage}/json/version`)).json();
+    const compter = async () => (await cdp({ id: "moteur", webSocketDebuggerUrl }, "SystemInfo.getProcessInfo")).processInfo.filter((p) => p.type === "renderer").length;
+    const ouvrir = async (n) => { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); await taper(`${site}/partage${n}`); await vue(`/partage${n}`); };
+    await ouvrir(1);
+    await pause(1500); // le moteur en prépare un d'avance
+    const avant = await compter();
+    for (const n of [2, 3, 4]) await ouvrir(n);
+    await pause(1500);
+    assert.ok(await compter() <= avant, `${await compter()} processus, ${avant} avec un seul onglet`);
+    await js(ui, `document.querySelectorAll("#onglets li[data-id]").forEach((l) => l.textContent.includes("/partage") && l.querySelector(".fermer").click())`);
+    await quand("les onglets fermés", (e) => e.onglets.length === 1);
+  },
   async "chaque espace a ses connexions, ses onglets, ses favoris et son historique"() {
     const changer = (nom) => js(ui, `document.querySelector('#autres [data-espace="${nom}"]').click()`);
     const ouvrir = async (chemin, titre) => { await taper(site + chemin); await quand(titre, (e) => e.actif === titre && !e.charge); };
@@ -1194,6 +1207,113 @@ const moities = async (...fins) => {
     throw new Error(JSON.stringify({ cotes, tailles }));
   });
 };
+// Le service météo est joué par deux fichiers : l'essai ne va pas sur Internet.
+const CIELS = [[1, 1, 17], [1, 0, 9], [2, 1, 14], [61, 1, 11], [73, 1, -3], [95, 0, 19]]; // code, jour, degrés
+const repondre = (n, plus = 0) => {
+  const heure = (h) => new Date(Date.now() + h * 36e5).toISOString();
+  const suite = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  fs.writeFileSync(path.join(donnees, "previsions.json"), JSON.stringify(suite(n, (v) => {
+    const [code, jour, t] = CIELS[v];
+    return { utc_offset_seconds: 0, current: { temperature_2m: t + plus, weather_code: code, is_day: jour },
+      hourly: { time: suite(24, (h) => heure(h).slice(0, 13) + ":00"), temperature_2m: suite(24, (h) => t + 3 * Math.sin(h / 2)), weather_code: suite(24, (h) => h < 3 ? code : [2, 3, 45, 61][h % 4]), is_day: suite(24, (h) => h < 5 ? jour : 1 - jour) },
+      daily: { time: suite(5, (d) => heure(d * 24).slice(0, 10)), weather_code: [code, 2, 3, 80, 0], temperature_2m_max: suite(5, (d) => t + 4 - d), temperature_2m_min: suite(5, (d) => t - 4 - d % 3), precipitation_probability_max: [85, 5, 20, 100, null] } };
+  })));
+};
+const lireMeteo = () => JSON.parse(fs.readFileSync(path.join(donnees, "meteo.json"), "utf8"));
+const meteo = {
+  async "une ville se cherche, s'ajoute et montre son temps"() {
+    fs.writeFileSync(path.join(donnees, "villes.json"), JSON.stringify({ results: ["Paris", "<b>Nice", "Rennes", "Saint-Remy-en-Bouzemont-Saint-Genest-et-Isson", "Chamonix", "Lille"].map((name, i) => ({ id: 100 + i, name, latitude: 48, longitude: 2, admin1: "Région", country: "France" })) }));
+    assert.equal(await js(ui, `document.querySelectorAll(".ville").length`), 0);
+    assert.equal(fs.existsSync(path.join(donnees, "meteo.json")), false, "rien tant qu'on n'a rien demandé");
+    await capture("vide");
+    for (let n = 1; n <= 6; n++) {
+      repondre(n);
+      await clic("plus-ville");
+      assert.ok(await js(ui, `document.activeElement.matches(".bulle input")`), "le clavier est dans le champ");
+      await js(ui, `(() => { const c = document.querySelector(".bulle input"); c.value = "ville"; c.oninput(); })()`);
+      await attendre("les villes qui restent", async () => (await js(ui, `document.querySelectorAll(".bulle li").length`)) === 7 - n);
+      if (n === 2) await capture("ajout");
+      await js(ui, `document.querySelector(".bulle input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+      await attendre("la carte", () => js(ui, `document.querySelectorAll(".ville:not(.muette)").length === ${n}`), 4000);
+      if (n === 3) await capture("trois");
+      // Une réponse fraîche n'est pas redemandée : la suivante doit l'être pour la ville neuve.
+    }
+    assert.deepEqual(await js(ui, `[...document.querySelectorAll(".ville strong")].map((e) => e.textContent)`), CIELS.map((c) => `${c[2]}°`));
+    assert.equal(await js(ui, `document.querySelector(".ville:nth-child(2) > b").textContent`), "<b>Nice", "un nom reste du texte");
+    assert.equal(await js(ui, `!!document.getElementById("plus-ville")`), false, "six au plus");
+    const dessous = await js(ui, `document.getElementById("bilan").getBoundingClientRect().top - Math.max(...[...document.querySelectorAll(".ville")].map((e) => e.getBoundingClientRect().bottom))`);
+    assert.ok(dessous >= 0, `les cartes ne couvrent pas le bas : ${dessous}`);
+    await capture("six");
+  },
+  async "le texte blanc se lit sur chaque ciel"() {
+    const faibles = await js(ui, `(() => {
+      const c = document.createElement("canvas"), x = c.getContext("2d"), e = document.createElement("div"), faibles = [];
+      c.width = c.height = 1; e.className = "ciel"; document.body.append(e);
+      const lum = (couleur) => { x.fillStyle = couleur; x.fillRect(0, 0, 1, 1); const [r, g, b] = [...x.getImageData(0, 0, 1, 1).data].map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      for (const ciel of Object.keys(T.temps)) for (const jour of [true, false]) for (const bout of ["--h", "--b"]) {
+        e.dataset.ciel = ciel; e.dataset.jour = jour;
+        const rapport = 1.05 / (lum(getComputedStyle(e).getPropertyValue(bout)) + 0.05);
+        if (rapport < 4.5) faibles.push([ciel, jour, bout, rapport.toFixed(2)].join(" "));
+      }
+      e.remove();
+      return faibles;
+    })()`);
+    assert.deepEqual(faibles, []);
+  },
+  async "une carte ouvre les heures et la semaine, dans la fenêtre"() {
+    const dedans = () => js(ui, `(() => { const b = document.querySelector(".bulle").getBoundingClientRect(), a = accueil.getBoundingClientRect(); return b.left >= a.left && b.right <= a.right && b.top >= a.top && b.bottom <= a.bottom; })()`);
+    for (const n of [0, 3, 4]) {
+      await js(ui, `document.querySelectorAll(".ville")[${n}].click()`);
+      assert.deepEqual(await js(ui, `[".heures > div", ".semaine > div"].map((s) => document.querySelectorAll(s).length)`), [8, 5]);
+      assert.ok(await dedans(), `la carte ${n}`);
+      await capture(`detail-${n}`);
+      assert.deepEqual(await js(ui, `[...document.querySelectorAll(".bulle *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "visible" && e.clientWidth && !e.closest(".dessin, svg")).map((e) => e.className || e.tagName)`), [], "rien ne dépasse");
+    }
+    await js(ui, `dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    assert.ok(await js(ui, `!document.querySelector(".bulle") && document.activeElement.matches(".ville:nth-child(5)")`), "Échap rend le clavier à la carte");
+    await cdp(ui, "Emulation.setDeviceMetricsOverride", { width: 640, height: 560, deviceScaleFactor: 1, mobile: false });
+    await js(ui, `document.querySelectorAll(".ville")[1].click()`);
+    await pause(350);
+    assert.ok(await dedans(), "dans une petite fenêtre");
+    await capture("detail-petit");
+    await cdp(ui, "Emulation.clearDeviceMetricsOverride");
+    await clic("menu");
+    await attendre("un volet ferme la bulle", () => js(ui, `!document.querySelector(".bulle")`));
+    await pause(400);
+    await capture("volet");
+    await clic("menu");
+    await attendre("le volet rangé", () => js(ui, `document.getElementById("volet").hidden`));
+  },
+  async "les villes se retirent et se gardent, et une panne laisse l'ancienne météo"() {
+    for (let n = 6; n > 2; n--) {
+      await js(ui, `document.querySelectorAll(".ville")[2].click()`);
+      await js(ui, `document.querySelector(".bulle footer > button").click()`);
+      await attendre("retirée", () => js(ui, `document.querySelectorAll(".ville").length === ${n - 1}`));
+    }
+    assert.deepEqual(lireMeteo().villes.map((v) => v.id), [100, 101]);
+    await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    // Une heure plus tard, sans réseau.
+    const vieille = lireMeteo();
+    for (const p of vieille.previsions) p.recue -= 3600;
+    fs.writeFileSync(path.join(donnees, "meteo.json"), JSON.stringify(vieille));
+    fs.rmSync(path.join(donnees, "previsions.json"));
+    lancer();
+    await demarrer();
+    await attendre("l'échec connu", () => js(ui, `meteo.echec && document.querySelectorAll(".ville:not(.muette)").length === 2`));
+    repondre(2, 5);
+    assert.equal(await js(ui, `document.querySelector(".ville strong").textContent`), "17°");
+    await clic("plus-ville");
+    fs.rmSync(path.join(donnees, "villes.json"));
+    await js(ui, `(() => { const c = document.querySelector(".bulle input"); c.value = "ville"; c.oninput(); })()`);
+    await attendre("le service muet", () => js(ui, `document.querySelector(".bulle p").textContent === T.meteoMuette`));
+    // Une ville retirée puis rien d'autre : la météo fraîche arrive à la demande suivante.
+    await js(ui, `envoyer("ajouterVille", { id: 7, nom: "Oslo", region: "", latitude: 59.9, longitude: 10.7 })`);
+    repondre(3, 5);
+    await attendre("trois villes", () => js(ui, `document.querySelectorAll(".ville").length === 3`));
+  },
+};
 const lireProfil = () => JSON.parse(fs.readFileSync(path.join(donnees, "profil.json"), "utf8"));
 const demarrer = async () => { ui = await attendre("l'interface", async () => (await pages()).find((p) => p.url === INTERFACE), 20000); };
 // Les outils de ces suites.
@@ -1213,7 +1333,7 @@ const alignes = async () => {
 };
 
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

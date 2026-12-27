@@ -44,6 +44,10 @@ Un fond animé sur toute la page, et peu de choses dessus : espace et date, « B
 - Ce qui est posé sur le fond a sa propre surface (`--carte`), sauf le bonjour et la date.
 - Bienvenue du premier lancement : toute la fenêtre, une seule question, « Plus tard » toujours possible. Le bonjour s'écrit pendant qu'on tape son nom.
 
+## Météo
+
+Maquette : `docs/maquettes/meteo.html`. Une carte par ville sous la recherche, six au plus, à la couleur de son ciel (soleil, nuit, éclaircies, nuages, brouillard, pluie, neige, orage), en texte blanc de contraste AA. Un clic ouvre une bulle : huit heures, cinq jours, heure de mise à jour, source, « Retirer cette ville ». Sans ville : un seul petit bouton. Animations figées avec le réglage du profil ou celui du système. Une ancienne prévision reste affichée en cas de panne.
+
 ## Vue scindée
 
 - Les deux pages ont un contour de 2 px, miel pour l'active ; la poignée reste ainsi au milieu. Leurs onglets se touchent, séparés par un trait miel ; 4 px entre les autres onglets, 8 px autour d'une paire.

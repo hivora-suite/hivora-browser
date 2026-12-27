@@ -435,6 +435,7 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   if (nom === volet) return;
   const ouvert = !!volet, v = $("volet");
   volet = nom;
+  fermerBulle();
   document.body.classList.toggle("avec-volet", !!nom);
   for (const b of document.querySelectorAll("[data-volet]")) b.setAttribute("aria-pressed", b.dataset.volet === nom);
   clearTimeout(sortie);
@@ -924,6 +925,7 @@ for (const [cle, nom, licence, adresse] of [
   ["listes", "EasyList, EasyPrivacy, Liste FR", "GPL / CC BY-SA", "https://easylist.to/"],
   ["webview2", "Microsoft Edge WebView2", "Microsoft", "https://developer.microsoft.com/microsoft-edge/webview2/"],
   ["tauri", "tao, wry", "MIT / Apache 2.0", "https://tauri.app/"],
+  ["meteo", "Open-Meteo, GeoNames", "CC BY 4.0", "https://open-meteo.com/"],
   ["outfit", "Outfit", "OFL 1.1", "https://github.com/Outfitio/Outfit-Fonts"],
   ["mono", "JetBrains Mono", "OFL 1.1", "https://github.com/JetBrains/JetBrainsMono"],
 ]) {

@@ -39,11 +39,12 @@ function saluer() {
   }
   Fond.regler({ heure });
 }
-setInterval(saluer, 60000);
+setInterval(() => { saluer(); demanderMeteo(); }, 60000);
 
 // ---- Le fond.
 function reglerFond(scene) {
   Fond.regler({ ...(scene && { scene }), sombre: nuit.matches, anime: !profil?.immobile && !calme.matches });
+  $("accueil").classList.toggle("fige", !!profil?.immobile);
   $("autre-fond").lastElementChild.textContent = T.fonds[Fond.scene];
   for (const b of document.querySelectorAll("[data-fond]")) b.setAttribute("aria-pressed", b.dataset.fond === Fond.scene);
   if (volet === "profil") dessinerVignettes();
@@ -85,6 +86,7 @@ function arriver(id, ids) {
   if (neuf && profil.rythme === "onglet" || profil.rythme === "jour" && profil.jour !== aujourdhui()) changerFond();
   saluer();
   entrer();
+  demanderMeteo();
 }
 function entrer() {
   $("accueil").classList.remove("arrive");

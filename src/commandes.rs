@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::adresse::Moteur;
 use crate::espaces::Couleur;
+use crate::meteo::Ville;
 use crate::onglets::Id;
 use crate::profil::Changement;
 use crate::reglages::{Sombre, Theme};
@@ -169,6 +170,16 @@ pub enum Commande {
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
     Profil(Changement),
+    ChercherVille {
+        texte: String,
+        francais: bool,
+    },
+    AjouterVille(Ville),
+    RetirerVille {
+        id: u64,
+    },
+    /// L'accueil est affiché : demander la météo si elle date.
+    ActualiserMeteo,
     /// Change les réglages donnés, et eux seuls.
     Regler {
         cote: Option<bool>,

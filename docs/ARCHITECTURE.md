@@ -38,6 +38,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | `src/session.rs` | Onglets et groupes retrouvés au démarrage, dans `session.json` | 8 |
 | `src/profil.rs` | Nom, couleur, photo et fond de l'accueil, dans `profil.json` | 10 |
 | `ui/accueil.js`, `ui/fonds.js` | Accueil, bienvenue et profil ; les fonds animés | 10 |
+| `src/meteo.rs`, `ui/meteo.js` | Météo de l'accueil : villes et prévisions dans `meteo.json` ; cartes et bulle | 12 |
 | `src/veille.rs` | Mise en veille des onglets : quand figer, quand fermer | 5 |
 
 ## Règles
@@ -45,7 +46,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 1. **Un site ne peut jamais lancer une commande.** Seule la barre a un canal vers Rust, et son adresse est vérifiée à chaque message. Les vues des sites n'ont pas de canal.
 2. **Un site ne peut pas ouvrir nos pages internes**, ni une adresse `file:` ou `javascript:` par la barre.
 3. **SmartScreen reste actif** (protection contre le phishing). `wry` le coupe par défaut : il faut le remettre. Réglage pour le désactiver plus tard.
-4. **Aucune télémétrie.** Toute connexion faite par le navigateur lui-même est listée dans ce fichier. Aujourd'hui, une seule : les listes de filtres (`easylist.to` et `easylist-downloads.adblockplus.org`), au premier lancement puis une fois par jour. Leurs serveurs voient l'adresse IP, jamais les sites visités.
+4. **Aucune télémétrie.** Toute connexion faite par le navigateur lui-même est listée dans ce fichier. Aujourd'hui, deux. La météo (`api.open-meteo.com` et `geocoding-api.open-meteo.com`), seulement si une ville est cherchée ou choisie : une demande pour toutes les villes, quand l'accueil est affiché, une par demi-heure au plus (deux minutes après un échec) ; le service reçoit les villes et l'adresse IP, sans compte ni cookie. Et les listes de filtres (`easylist.to` et `easylist-downloads.adblockplus.org`), au premier lancement puis une fois par jour. Leurs serveurs voient l'adresse IP, jamais les sites visités.
 5. **Autorisations** (caméra, micro, position) : demandées à l'utilisateur, jamais accordées d'office.
 6. Le code hors de `plateforme/` compile sans appel propre à Windows.
 
@@ -56,6 +57,8 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 | Bloqueur de pub | Fait : chaque requête passe par `brancher_blocage` et le moteur `adblock` de Brave (MPL-2.0) ; emplacements cachés par une feuille de style ajoutée à la page | Listes converties en règles WebKit : travail à part, `wry` ne le fait pas |
 | Espaces séparés | Un profil par espace (`with_profile_name`) | Un stockage par espace (`with_data_store_identifier`, macOS 14 ou plus) |
 | Veille | Suspension (`TrySuspend`), puis fermeture et rechargement au retour | Fermeture et rechargement au retour |
+
+Processus : un par site et non par onglet (`--process-per-site`) ; deux sites différents restent séparés, et chaque espace a les siens. Avec huit onglets sur quatre sites : 10 processus au lieu de 14, 673 Mo au lieu de 886. En contrepartie, une page qui plante ou qui rame touche les autres onglets du même site.
 
 Veille : mémoire réduite par le moteur après 30 secondes caché (la page continue de vivre), figé après 10 minutes sans visite (rien n'est perdu), fermé après 1 heure et rechargé au même endroit au retour. Jamais figé s'il joue du son ou télécharge ; jamais fermé s'il contient un texte commencé (dans la page elle-même, pas dans ses cadres). Limites : un onglet figé ne reçoit plus rien (messages, notifications) ; un onglet fermé perd ses pages précédentes.
 
@@ -71,10 +74,10 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 
 ## Vérifier
 
-- `cargo test -- --ignored` : le vrai téléchargement des listes.
+- `cargo test -- --ignored` : le vrai téléchargement des listes et le vrai service météo.
 
 - `cargo test` : logique et règles de sécurité.
-- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages` ou `profil` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
+- `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages`, `profil`, `scindee` ou `meteo` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
 
 ## Données
 
@@ -86,6 +89,7 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - Menus (clic droit, bouton de l'espace) : l'interface envoie les lignes et leur commande, `plateforme::menu` montre un menu du système (lui seul passe par-dessus un site), puis la commande choisie est exécutée.
 - Thème : donné au moteur pour chaque vue (`mettre_theme`), qui le rend à l'interface et aux sites par `prefers-color-scheme`. Limite : si Windows est en clair et Hivora en sombre, le menu du clic droit reste clair.
 - Profil : commun aux espaces, jamais envoyé. La photo est réduite à 256 pixels par l'interface. Tant que la bienvenue n'est pas passée (`fait`), aucun site ne se montre et les raccourcis clavier sont ignorés.
+- Météo : les dessins bougent une dizaine de secondes, puis au survol et dans la bulle. En continu, six villes faisaient passer l'accueil de 8 à 20 % d'un cœur.
 - Fonds : un seul canevas, 30 images par seconde au plus, arrêté quand l'accueil n'est pas affiché.
 - Session : écrite 2 secondes après un changement, et en quittant. Une seule fenêtre la tient (`session.verrou`) ; une seconde, ouverte en même temps, part de l'accueil et ses onglets ne sont pas gardés. Au retour, seules les adresses web sont rouvertes.
 - Espaces : Personnel garde le profil et les fichiers d'origine ; les autres ont un profil du moteur à leur nom et un dossier `espaces/<id>` (favoris, historique). Réglages, bloqueur et liste des téléchargements sont communs. Supprimer un espace efface son profil et son dossier, et coupe ses téléchargements en cours.
