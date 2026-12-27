@@ -1030,6 +1030,7 @@ impl Navigateur {
         // Du JSON est aussi du JavaScript valide : rien ne peut sortir de la valeur.
         let etat = json!({
             "onglets": self.onglets.liste(),
+            "version": env!("CARGO_PKG_VERSION"),
             "actif": actif.id,
             "attend": actif.montre_le_site() && self.attentes.contains_key(&actif.id),
             "reglages": self.reglages,
@@ -1282,6 +1283,7 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/fonds.js" => fichier!("text/javascript; charset=utf-8", "fonds.js"),
         "/accueil.js" => fichier!("text/javascript; charset=utf-8", "accueil.js"),
         "/app.js" => fichier!("text/javascript; charset=utf-8", "app.js"),
+        "/licences.txt" => fichier!("text/plain; charset=utf-8", "licences.txt"),
         "/logo.svg" => fichier!("image/svg+xml", "logo.svg"),
         "/outfit.woff2" => fichier!("font/woff2", "polices/outfit-latin-wght-normal.woff2"),
         "/mono.woff2" => fichier!(
@@ -1295,7 +1297,7 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         .header("Content-Type", genre)
         .header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
         )
         .body(Cow::Borrowed(corps))
         .expect("réponse fixe valide")
@@ -1304,6 +1306,35 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn les_licences_suivent_les_dependances() {
+        let (verrou, manifeste) = (include_str!("../Cargo.lock"), include_str!("../Cargo.toml"));
+        let verrou = verrou.replace('\r', "");
+        let texte = include_str!("../ui/licences.txt");
+        let cites: Vec<_> = texte
+            .lines()
+            .filter_map(|l| l.strip_prefix("- ")?.split_once(" ("))
+            .filter_map(|(paquet, _)| paquet.split_once(' '))
+            .collect();
+        assert!(cites.len() > 50);
+        for (nom, version) in &cites {
+            let ligne = format!("name = \"{nom}\"\nversion = \"{version}\"\n");
+            assert!(
+                verrou.contains(&ligne),
+                "{nom} {version} : relancer essais/licences.mjs"
+            );
+        }
+        let directes = manifeste.split("[dependencies]").nth(1).unwrap();
+        let directes = directes.split("[target").next().unwrap();
+        for nom in directes.lines().filter_map(|l| l.split_once(" = ")) {
+            assert!(
+                cites.iter().any(|(n, _)| *n == nom.0),
+                "{} : licence absente",
+                nom.0
+            );
+        }
+    }
 
     #[test]
     fn un_glissement_part_avance_et_arrive() {

@@ -323,13 +323,14 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   $("volet-titre").textContent = nom === "menu" ? T.menu : T[`${nom}Court`];
   if (nom === "espaces") dessinerEspaces(aSupprimer = null);
   if (nom === "profil") dessinerVignettes();
+  if (nom === "apropos") $("version").textContent = T.version(dernier.version, /Edg\/(\d+)/.exec(navigator.userAgent)?.[1]);
   if (nom !== "favoris") aRenommer = null;
   if (nom === "historique") {
     $("chercher").value = "";
     confirmation(false);
     chercherVisites();
   }
-  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), reglages: $("volet-fermer"), profil: $("volet-fermer") })[nom].focus();
+  ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), reglages: $("volet-fermer"), apropos: $("volet-fermer"), profil: $("volet-fermer") })[nom].focus();
 }
 for (const b of document.querySelectorAll("[data-volet]")) b.onclick = () => envoyer("volet", { nom: b.dataset.volet });
 $("volet-fermer").onclick = () => envoyer("fermerVolet");
@@ -786,6 +787,30 @@ for (const b of document.querySelectorAll("[data-regle]")) {
 }
 $("moteur").onchange = (e) => envoyer("regler", { moteur: e.target.value });
 $("theme").onclick = () => envoyer("regler", { theme: matchMedia("(prefers-color-scheme: dark)").matches ? "clair" : "sombre" });
+// ---- À propos.
+for (const [cle, nom, licence, adresse] of [
+  ["adblock", "Brave adblock-rust", "MPL 2.0", "https://github.com/brave/adblock-rust"],
+  ["listes", "EasyList, EasyPrivacy, Liste FR", "GPL / CC BY-SA", "https://easylist.to/"],
+  ["webview2", "Microsoft Edge WebView2", "Microsoft", "https://developer.microsoft.com/microsoft-edge/webview2/"],
+  ["tauri", "tao, wry", "MIT / Apache 2.0", "https://tauri.app/"],
+  ["outfit", "Outfit", "OFL 1.1", "https://github.com/Outfitio/Outfit-Fonts"],
+  ["mono", "JetBrains Mono", "OFL 1.1", "https://github.com/JetBrains/JetBrainsMono"],
+]) {
+  const li = element("li", "element"), page = element("button", "page b");
+  page.title = adresse;
+  page.append(element("b", "", nom), element("small", "", T.merci[cle]), element("small", "", licence));
+  page.onclick = () => envoyer("ouvrirACote", { adresse });
+  li.append(page);
+  $("merci").append(li);
+}
+$("m-apropos").onclick = () => envoyer("volet", { nom: "apropos" });
+$("licences").onclick = async () => {
+  const texte = $("texte-licences"), ouvrir = texte.hidden;
+  if (ouvrir && !texte.textContent) texte.textContent = await (await fetch("licences.txt")).text();
+  texte.hidden = !ouvrir;
+  $("licences").setAttribute("aria-expanded", ouvrir);
+  if (ouvrir) $("licences").scrollIntoView({ block: "start", behavior: calme.matches ? "auto" : "smooth" });
+};
 $("m-reglages").onclick = () => envoyer("volet", { nom: "reglages" });
 
 // L'animation du clic (style.css, « Clic »).

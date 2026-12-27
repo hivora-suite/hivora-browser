@@ -872,6 +872,23 @@ const reglages = {
     await clic("theme");
     await attendre("sombre", () => sombre(ui));
   },
+  async "« À propos » montre la version, les remerciements et toutes les licences"() {
+    await clic("menu");
+    await clic("m-reglages");
+    await clic("m-apropos");
+    await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.aproposCourt`));
+    assert.match(await js(ui, `document.getElementById("version").textContent`), /^Version \d+\.\d+\.\d+ · .*\d+/);
+    await pause(400);
+    await capture("apropos");
+    await clic("licences");
+    const texte = await attendre("les licences", () => js(ui, `document.getElementById("texte-licences").textContent`));
+    for (const t of ["Mozilla Public License Version 2.0", "SIL OPEN FONT LICENSE", "Apache License", "Bill Avery", "Microsoft Corporation"]) assert.ok(texte.includes(t), t);
+    // Le texte passe sous l'en-tête du volet.
+    await attendre("la page descendue", () => js(ui, `document.getElementById("licences").getBoundingClientRect().top < innerHeight / 2`));
+    await pause(300);
+    await capture("licences");
+    await clic("volet-fermer");
+  },
   async "les réglages se choisissent dans leur volet et sont gardés"() {
     await clic("menu");
     await clic("m-reglages");

@@ -6,7 +6,7 @@ Navigateur grand public, léger, au style Hivora.
 
 Étapes 1 à 10 faites et testées. Ensuite, dans l'ordre proposé (à confirmer avec l'utilisateur) :
 
-1. Le reste de « Avant de publier » : licences, installateur signé, mises à jour.
+1. Le reste de « Avant de publier » : installateur signé, mises à jour.
 
 À demander d'abord : reste-t-il des boutons en trop, et la mémoire avec 3 onglets convient-elle ?
 Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression, Mac.
@@ -45,7 +45,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 8. [x] Onglets et groupes retrouvés au démarrage, dans chaque espace ; un site se recharge quand on y va. Pas encore : place dans la page et pages précédentes
 9. [x] Réglages dans un volet : thème, teinte du sombre, place des onglets, démarrage, moteur de recherche ; bouton du thème sur l'accueil
 10. [x] Profil (nom, couleur, photo) demandé au premier lancement sur toute la fenêtre ; accueil avec bonjour, recherche et quatre fonds animés
-11. [ ] Avant de publier : mentions de licence (MPL-2.0 du moteur `adblock`, polices), installateur signé, mises à jour
+11. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
 
 ### Étape 1 en détail
 

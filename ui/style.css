@@ -295,6 +295,14 @@ progress { grid-column: 2 / -1; width: 100%; height: 5px; margin: 5px 0 2px; acc
 #volet footer { flex: none; display: flex; justify-content: end; padding: 11px 14px; border-top: 1px solid var(--trait); font-size: 13px; }
 #volet footer:has([hidden]) { display: none; }
 
+/* ---- À propos ---- */
+#carte-apropos { display: grid; justify-items: center; gap: 3px; padding: 24px 14px 18px; }
+#carte-apropos b { margin-top: 9px; font-size: 19px; font-weight: 600; } #carte-apropos span { font-size: 13px; color: var(--doux); }
+#note-donnees { margin: 0; padding: 0 20px 20px; text-align: center; font-size: 13px; color: var(--doux); border-bottom: 1px solid var(--trait); }
+#merci .page { grid-template-columns: minmax(0, 1fr) auto; } #merci .page b { grid-column: 1 / -1; }
+#licences { width: 100%; }
+#texte-licences { margin: 0; padding: 12px 14px; font: 11px/1.5 "JetBrains Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--doux); }
+
 /* ---- Accueil et erreurs ---- */
 main { animation: entrer 0.28s var(--net); }
 @keyframes entrer { from { opacity: 0; transform: translateY(6px); } }

@@ -180,6 +180,7 @@ pub enum Volet {
     Favoris,
     Reglages,
     Profil,
+    Apropos,
 }
 
 /// Une ligne de menu : une commande, un sous-menu, un simple titre, ou un trait si elle est vide.

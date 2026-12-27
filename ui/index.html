@@ -74,6 +74,17 @@
     <div class="duo" role="group" data-aide="demarrage"><button class="b" data-regle="accueil" data-valeur="false"><span data-texte="mesOnglets"></span></button><button class="b" data-regle="accueil" data-valeur="true"><span data-texte="accueil"></span></button></div>
     <h3 data-texte="moteur"></h3>
     <div class="tri"><select id="moteur" class="champ" data-aide="moteur"><option value="duckDuckGo">DuckDuckGo</option><option value="brave">Brave Search</option><option value="google">Google</option><option value="bing">Bing</option><option value="qwant">Qwant</option><option value="ecosia">Ecosia</option></select></div>
+    <footer><button id="m-apropos" class="b" data-texte="apropos"></button></footer>
+  </section>
+  <section data-nom="apropos">
+    <div class="defile">
+      <div id="carte-apropos"><img src="logo.svg" alt="" width="64" height="64"><b>Hivora Browser</b><span id="version"></span></div>
+      <p id="note-donnees" data-texte="noteDonnees"></p>
+      <h3 data-texte="grace"></h3>
+      <ul id="merci"></ul>
+      <button id="licences" class="b ligne" aria-expanded="false"><span data-texte="toutesLicences"></span></button>
+      <pre id="texte-licences" hidden></pre>
+    </div>
   </section>
   <section data-nom="profil">
     <div class="carte-profil"><button type="button" class="b avatar choisir-photo" data-aide="choisirPhoto"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button><div><label for="p-nom" data-texte="votreNom"></label><input id="p-nom" class="champ" maxlength="30" autocomplete="off" spellcheck="false"></div></div>

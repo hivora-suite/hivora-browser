@@ -65,6 +65,8 @@ Veille : mémoire réduite par le moteur après 30 secondes caché (la page cont
 - Emplacements ajoutés par la page longtemps après son chargement ; règles avancées des listes (scripts, sélecteurs procéduraux).
 - Fenêtres de connexion : jamais filtrées.
 
+Licences des composants : `ui/licences.txt`, refait par `node essais/licences.mjs` quand une dépendance change (un test Rust le rappelle) ; les textes absents des paquets sont dans `assets/licences`.
+
 Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA) : elles viennent de leurs auteurs.
 
 ## Vérifier
