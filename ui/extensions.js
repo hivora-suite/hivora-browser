@@ -1,6 +1,6 @@
 "use strict";
 // ---- Les extensions : leurs boutons dans la barre, et leur page dans le volet.
-let extensions = { liste: [], proposee: null, mot: null }, extensionAttend = null, extensionASupprimer = null;
+let extensions = { liste: [], proposee: null, mot: null, enAttente: [] }, extensionAttend = null, extensionASupprimer = null;
 function afficherExtensions(e) {
   extensions = e;
   extensionAttend = null;
@@ -40,7 +40,7 @@ function dessinerExtensions() {
   const bouton = (texte, action, classe = "") => { const b = element("button", `b ${classe}`, texte); b.onclick = action; b.disabled = !!extensionAttend; return b; };
   $("liste-extensions").replaceChildren(...liste.map((e) => {
     const li = element("li"), qui = element("div"), inter = element("button", "bascule"), sur = extensionASupprimer === e.id, actions = element("div", "actions");
-    qui.append(element("b", "", e.nom), element("small", "", T.versionExtension(e.version)));
+    qui.append(element("b", "", e.nom), element("small", "", T.versionExtension(e.version) + (extensions.enAttente.includes(e.id) ? ` · ${T.auProchainDemarrage}` : "")));
     inter.setAttribute("role", "switch");
     inter.setAttribute("aria-checked", e.actif);
     inter.setAttribute("aria-label", e.nom);
@@ -57,6 +57,8 @@ function dessinerExtensions() {
     li.append(imageExtension(e), qui, inter, actions);
     return li;
   }));
+  // Une mise à jour qui demande plus de droits attend une réponse.
+  for (const id of ["menu", "m-extensions"]) $(id).classList.toggle("signale", !!proposee && volet !== "extensions");
   $("bitwarden").hidden = liste.some((e) => e.source === "bitwarden") || !!proposee;
   $("ajouter-bitwarden").disabled = $("ajouter-extension").disabled = !!extensionAttend;
   const texte = extensionAttend ? T.extensionAttend[extensionAttend] : T.motsExtension[mot] ?? "";
@@ -68,15 +70,18 @@ function dessinerExtensions() {
   carte.dataset.id = proposee ? proposee.id + proposee.version : "";
   if (!proposee) return carte.replaceChildren();
   if (!neuve) return;
-  const { graves, connus, autres } = pouvoirs(proposee), tete = element("div", "tete-extension"), nom = element("div"), peut = element("ul"), fin = element("div", "choix-extension");
+  // Une mise à jour ne montre que ce qu'elle demande de plus.
+  const avant = liste.find((e) => e.id === proposee.id), plus = (nom) => proposee[nom].filter((d) => !avant?.[nom].includes(d));
+  const { graves, connus, autres } = pouvoirs({ sites: plus("sites"), droits: plus("droits") }), rien = !graves.length && !connus.length && !autres.length, tete = element("div", "tete-extension"), nom = element("div"), peut = element("ul"), fin = element("div", "choix-extension");
   nom.append(element("b", "", proposee.nom), element("small", "", T.versionExtension(proposee.version)));
   tete.append(imageExtension(proposee), nom);
   peut.append(...graves.map((t) => element("li", "grave", t)), ...connus.map((t) => element("li", "", t)), ...(autres.length ? [element("li", "autres", T.autresPouvoirs(autres.join(", ")))] : []));
-  const oui = element("button", "principal b", liste.some((e) => e.id === proposee.id) ? T.mettreAJour : T.installer), non = element("button", "b", T.annuler);
+  const oui = element("button", "principal b", avant ? T.mettreAJour : T.installer), non = element("button", "b", T.annuler);
   oui.onclick = () => { oui.disabled = non.disabled = true; envoyer("accepterExtension"); };
   non.onclick = () => envoyer("refuserExtension");
   fin.append(non, oui);
-  carte.append(tete, element("h4", "", T.ellePourra), peut, element("p", "", T.confianceExtension), fin);
+  carte.append(tete, element("h4", "", !avant ? T.ellePourra : rien ? T.memesDroits : T.ellePourraAussi), peut, element("p", "", T.confianceExtension), fin);
+  if (volet !== "extensions") return; // elle arrive toute seule : ne pas prendre le clavier
   carte.scrollIntoView({ block: "nearest" });
   oui.focus();
 }

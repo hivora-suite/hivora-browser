@@ -85,6 +85,11 @@ impl Session {
         }
     }
 
+    /// Vrai pour une seule fenêtre à la fois.
+    pub fn tenue(&self) -> bool {
+        self.verrou.is_some()
+    }
+
     pub fn prevue(&self) -> Option<Instant> {
         self.prevue
     }

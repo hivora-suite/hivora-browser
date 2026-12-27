@@ -650,6 +650,7 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   for (const s of v.querySelectorAll("section")) s.hidden = s.dataset.nom !== nom;
   $("volet-titre").textContent = nom === "menu" ? T.menu : T[`${nom}Court`];
   if (nom === "espaces") dessinerEspaces(aSupprimer = null);
+  dessinerExtensions(); // le point du menu
   if (nom === "profil") dessinerVignettes();
   if (nom === "apropos") $("version").textContent = T.version(dernier.version, /Edg\/(\d+)/.exec(navigator.userAgent)?.[1]);
   if (nom !== "favoris") aRenommer = null;

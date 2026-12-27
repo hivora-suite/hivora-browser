@@ -51,8 +51,10 @@ pub enum Evenement {
     Meteo(Option<Vec<Prevision>>),
     /// L'historique du moteur est effacé, ou (vrai) les cookies et données des sites de l'espace.
     Efface(bool),
-    /// L'extension demandée est prête à être proposée, ou non.
-    Extension(extensions::Suite),
+    /// L'extension demandée est prête à être proposée, ou non. Vrai : personne ne l'a demandée.
+    Extension(extensions::Suite, bool),
+    /// Le moment de chercher une nouvelle version de Bitwarden, si la dernière fois date.
+    VerifierExtensions,
     /// La fenêtre de l'extension veut se fermer, ou (vrai) a perdu le clavier.
     FermerExtension(bool),
     /// Les listes du bloqueur sont prêtes ou ont changé.

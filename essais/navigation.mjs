@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 const [exe, captures, suite = "navigation"] = process.argv.slice(2);
@@ -74,7 +75,7 @@ function lancer() {
   sortie = undefined;
   programme = spawn(exe, [], {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), HIVORA_EXTENSION: path.join(donnees, "a-choisir"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), HIVORA_EXTENSION: path.join(donnees, "a-choisir"), HIVORA_BITWARDEN: path.join(donnees, "publications"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -1101,6 +1102,68 @@ const extensionsSuite = {
     await oter();
     await attendre("supprimée", () => js(ui, "!extensions.liste.length"));
     await agit(false);
+  },
+  async "Bitwarden se met à jour seul au démarrage suivant, sauf s'il demande plus de droits"() {
+    const ou = path.join(donnees, "publications"), fiche = path.join(donnees, "extensions.json");
+    const publier = (version, permissions, empreinte) => {
+      const d = path.join(ou, version), nom = `bit-dist-edge-${version}.zip`;
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Faux Bitwarden", version, permissions, action: { default_popup: "fenetre.html" } }));
+      fs.writeFileSync(path.join(d, "fenetre.html"), "<h1>Coffre</h1>");
+      execFileSync(path.join(process.env.SystemRoot, "System32", "tar.exe"), ["-a", "-cf", nom, "-C", version, "manifest.json", "fenetre.html"], { cwd: ou });
+      const digest = "sha256:" + (empreinte ?? createHash("sha256").update(fs.readFileSync(path.join(ou, nom))).digest("hex"));
+      fs.writeFileSync(path.join(ou, "releases.json"), JSON.stringify([{ tag_name: `browser-v${version}`, assets: [{ name: nom, digest, browser_download_url: `https://github.com/bitwarden/clients/${nom}` }] }]));
+    };
+    const redemarrer = async () => {
+      await js(ui, `setTimeout(() => $("quitter").click())`);
+      await attendre("la sortie", () => sortie !== undefined);
+      await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+      fs.writeFileSync(fiche, JSON.stringify({ ...JSON.parse(fs.readFileSync(fiche, "utf8")), verifie: 0 }));
+      lancer();
+      await demarrer();
+      await attendre("sa liste", () => js(ui, "extensions.liste.length === 1"));
+    };
+    const enMarche = async (code = "chrome.runtime.getManifest().version") => {
+      await pause(400);
+      await js(ui, `document.querySelector("[data-extension]").click()`);
+      const f = await fenetreExtension(), vu = await js(f, code);
+      await js(f, "setTimeout(() => close())");
+      await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
+      return vu;
+    };
+    publier("1", ["storage"], "00");
+    await clic("ajouter-bitwarden");
+    await attendre("fausse empreinte refusée", () => js(ui, "extensions.mot === 'empreinteFausse' && !extensions.proposee"));
+    publier("1", ["storage"]);
+    await clic("ajouter-bitwarden");
+    await attendre("la proposition", () => js(ui, "!!extensions.proposee"));
+    await js(ui, `$("extension-proposee").querySelector(".principal").click()`);
+    await attendre("installé", () => js(ui, "extensions.liste.length === 1"));
+    assert.equal(await enMarche(`chrome.storage.local.set({ coffre: "plein" }).then(() => chrome.runtime.getManifest().version)`), "1");
+
+    publier("2", ["storage"]);
+    await redemarrer();
+    assert.equal(await enMarche(), "1");
+    await attendre("la version 2 en attente", () => js(ui, "extensions.liste[0].version === '2' && extensions.enAttente.length === 1 && !extensions.proposee"));
+    assert.equal(await enMarche(), "1", "pas pendant qu'on s'en sert");
+    await redemarrer();
+    assert.equal(await enMarche(`chrome.storage.local.get("coffre").then((r) => r.coffre + chrome.runtime.getManifest().version)`), "plein2");
+    assert.equal(await js(ui, "extensions.enAttente.length"), 0);
+
+    publier("3", ["storage", "history"]);
+    await redemarrer();
+    await attendre("la question", () => js(ui, `!!extensions.proposee && $("menu").classList.contains("signale")`));
+    await clic("menu");
+    await attendre("le menu", () => js(ui, `volet === "menu" && $("m-extensions").classList.contains("signale")`));
+    await pause(400);
+    await capture("extension-signalee");
+    await clic("m-extensions");
+    await attendre("ses nouveaux droits seulement", () => js(ui, `[...document.querySelectorAll("#extension-proposee li")].map((l) => l.textContent).join() === T.pouvoirs.history && !$("menu").classList.contains("signale")`));
+    await capture("extension-droits");
+    await js(ui, `$("extension-proposee").querySelector(".choix-extension button").click()`);
+    await attendre("refusée", () => js(ui, "!extensions.proposee"));
+    assert.equal(await enMarche(), "2");
+    assert.ok(JSON.parse(fs.readFileSync(fiche, "utf8")).verifie > 0, "pas de nouvelle question avant demain");
   },
 };
 const privee = {

@@ -28,7 +28,7 @@ use crate::commandes::{self, Commande, Raccourci, Volet};
 use crate::droits::{Droits, origine};
 use crate::empreinte::Empreinte;
 use crate::espaces::{Espaces, PERSONNEL};
-use crate::extensions::{self, Extension, Extensions, Suite};
+use crate::extensions::{self, Extension, Extensions, Source, Suite};
 use crate::favoris::{Favori, Favoris};
 use crate::fichiers;
 use crate::historique::{Historique, Visite};
@@ -234,6 +234,10 @@ impl Navigateur {
         bloqueur.exclure(reglages.sans_blocage.clone());
         let pret = listes::deja_pret().is_some_and(|m| bloqueur.charger(&m));
         let vers = canal.clone();
+        if !fichiers::prive() {
+            let vers = canal.clone();
+            extensions::suivre(move || _ = vers.send_event(Evenement::VerifierExtensions));
+        }
         listes::suivre(!pret, move |m| _ = vers.send_event(Evenement::Filtres(m)));
 
         let espaces = Espaces::lire(plateforme::dossier_donnees());
@@ -389,6 +393,7 @@ impl Navigateur {
         self.droits = Droits::lire(&self.espaces.dossier(id));
         self.montrer_favoris();
         self.changer_d_onglet();
+        self.montrer_extensions(None);
         self.montrer_icones();
     }
 
@@ -600,7 +605,16 @@ impl Navigateur {
     pub fn traiter(&mut self, evenement: Evenement) {
         match evenement {
             Evenement::Image => return self.glisser(),
-            Evenement::Extension(suite) => return self.proposer(suite),
+            Evenement::Extension(suite, seule) => return self.proposer(suite, seule),
+            Evenement::VerifierExtensions => {
+                // Deux fenêtres ouvertes ne cherchent pas deux fois.
+                if self.session.tenue()
+                    && let Some(version) = self.extensions.a_verifier(maintenant())
+                {
+                    self.preparer_extension(Source::Bitwarden, version.into(), true);
+                }
+                return;
+            }
             Evenement::FermerExtension(clavier) => {
                 // À l'ouverture, le clavier passe du cadre à la page : elle n'est pas quittée pour autant.
                 if !clavier || !plateforme::est_active(&self.fenetre_extension) {
@@ -1125,18 +1139,7 @@ impl Navigateur {
                 self.refuser_extension();
                 let deja = self.extensions.liste().iter().find(|e| e.source == source);
                 let version = deja.map(|e| e.version.clone()).unwrap_or_default();
-                let fenetre = plateforme::numero(&self.fenetre);
-                let vers = self.canal.clone();
-                std::thread::spawn(move || {
-                    let suite = extensions::preparer(
-                        source,
-                        &plateforme::dossier_donnees(),
-                        &millisecondes().to_string(),
-                        &version,
-                        || plateforme::choisir_dossier(fenetre),
-                    );
-                    _ = vers.send_event(Evenement::Extension(suite));
-                });
+                self.preparer_extension(source, version, false);
             }
             Commande::AccepterExtension => {
                 if let Some(e) = self.proposee.take() {
@@ -1151,6 +1154,7 @@ impl Navigateur {
                 }
             }
             Commande::RefuserExtension => {
+                signaler_echec(self.extensions.noter_verification(maintenant())); // pas avant demain
                 self.refuser_extension();
                 self.montrer_extensions(None);
             }
@@ -1504,14 +1508,59 @@ impl Navigateur {
         let poses = self.extensions.poses(espace);
         if !poses.is_empty() {
             match plateforme::poser_extensions(vue, poses) {
-                Ok(()) => signaler_echec(self.extensions.noter_poses(espace)),
+                Ok(()) => {
+                    let attendait = !self.extensions.en_attente(espace).is_empty();
+                    signaler_echec(self.extensions.noter_poses(espace));
+                    if attendait {
+                        self.montrer_extensions(None);
+                    }
+                }
                 Err(e) => eprintln!("extensions : {e}"),
             }
         }
         self.accordes.insert(espace.into());
     }
 
-    fn proposer(&mut self, suite: Suite) {
+    fn preparer_extension(&self, source: Source, version: String, seule: bool) {
+        let fenetre = plateforme::numero(&self.fenetre);
+        let vers = self.canal.clone();
+        std::thread::spawn(move || {
+            let suite = extensions::preparer(
+                source,
+                &plateforme::dossier_donnees(),
+                &millisecondes().to_string(),
+                &version,
+                || plateforme::choisir_dossier(fenetre),
+            );
+            _ = vers.send_event(Evenement::Extension(suite, seule));
+        });
+    }
+
+    /// `seule` : une mise à jour que personne n'a demandée. Sans nouveau droit, elle attend le prochain
+    /// démarrage : remplacer Bitwarden tout de suite refermerait le coffre. Sinon, la personne choisit.
+    fn proposer(&mut self, suite: Suite, seule: bool) {
+        if seule {
+            match suite {
+                Suite::Prete(e) => {
+                    let version = self.extensions.trouver(&e.id).map(|e| &e.version);
+                    // Supprimée, déjà mise à jour ou déjà proposée entre-temps.
+                    if version.is_none_or(|v| *v == e.version) || self.proposee.is_some() {
+                        return signaler_echec(self.extensions.oublier(&e));
+                    }
+                    if self.extensions.sans_nouveau_droit(&e) {
+                        signaler_echec(self.extensions.installer(*e));
+                        signaler_echec(self.extensions.noter_verification(maintenant()));
+                    } else {
+                        self.proposee = Some(*e);
+                    }
+                    self.montrer_extensions(None);
+                }
+                Suite::AJour => signaler_echec(self.extensions.noter_verification(maintenant())),
+                // Hors ligne, par exemple : on réessaie dans une heure.
+                Suite::Annulee | Suite::Echec(_) => {}
+            }
+            return;
+        }
         let mot = match suite {
             Suite::Prete(e) => {
                 self.refuser_extension();
@@ -1536,6 +1585,7 @@ impl Navigateur {
         let etat = json!({
             "liste": self.extensions.liste(),
             "proposee": self.proposee,
+            "enAttente": self.extensions.en_attente(self.espaces.actif()),
             "mot": mot,
         });
         let script = format!("afficherExtensions({etat})");

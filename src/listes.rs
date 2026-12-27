@@ -1,6 +1,6 @@
 //! Listes de filtres : téléchargées au premier lancement, puis vérifiées une fois par jour.
-//! Avec la météo, si une ville est choisie (`meteo.rs`), c'est la seule connexion que le navigateur
-//! fait de lui-même. Rien sur la personne n'est envoyé.
+//! Avec la météo, si une ville est choisie (`meteo.rs`), et Bitwarden, s'il est installé (`extensions.rs`),
+//! ce sont les seules connexions que le navigateur fait de lui-même. Rien sur la personne n'est envoyé.
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,9 @@ struct Contenu {
     /// Supprimées, mais peut-être encore dans un espace pas ouvert depuis. Le moteur a aussi les
     /// siennes : on ne retire que celles qu'on connaît.
     retirees: Vec<String>,
+    /// Dernière recherche d'une nouvelle version, en secondes.
+    #[serde(default)]
+    verifie: u64,
 }
 
 pub struct Extensions {
@@ -173,6 +177,38 @@ impl Extensions {
         if change { self.ecrire() } else { Ok(()) }
     }
 
+    /// La version à remplacer, si la dernière recherche a plus d'un jour.
+    pub fn a_verifier(&self, maintenant: u64) -> Option<&str> {
+        let date = maintenant.saturating_sub(self.contenu.verifie) >= 24 * 3600;
+        let bitwarden = |e: &&Extension| e.source == Source::Bitwarden && e.actif;
+        let e = self.liste().iter().find(bitwarden)?;
+        date.then_some(&e.version)
+    }
+
+    pub fn noter_verification(&mut self, maintenant: u64) -> io::Result<()> {
+        self.contenu.verifie = maintenant;
+        self.ecrire()
+    }
+
+    /// La même extension est installée et avait déjà tous ces droits.
+    pub fn sans_nouveau_droit(&self, neuve: &Extension) -> bool {
+        self.trouver(&neuve.id).is_some_and(|e| {
+            neuve.droits.iter().all(|d| e.droits.contains(d))
+                && neuve.sites.iter().all(|s| e.sites.contains(s))
+        })
+    }
+
+    /// Celles dont la nouvelle version attend le prochain démarrage dans cet espace.
+    pub fn en_attente(&self, espace: &str) -> Vec<&str> {
+        let attend =
+            |e: &&Extension| e.actif && e.poses.get(espace).is_some_and(|d| *d != e.dossier);
+        self.liste()
+            .iter()
+            .filter(attend)
+            .map(|e| e.id.as_str())
+            .collect()
+    }
+
     /// Une proposition refusée.
     pub fn oublier(&self, e: &Extension) -> io::Result<()> {
         fs::remove_dir_all(self.racine.join(DOSSIER).join(&e.dossier))
@@ -215,7 +251,7 @@ pub fn preparer(
     let chez_nous = racine.join(DOSSIER);
     let dossier = chez_nous.join(nom);
     let resultat = match source {
-        Source::Bitwarden => match bitwarden(&chez_nous, &dossier, version) {
+        Source::Bitwarden => match bitwarden(&dossier, version) {
             Ok(true) => lire_manifeste(&dossier, source, b"hivora:bitwarden").map_err(illisible),
             Ok(false) => return Suite::AJour,
             Err(echec) => Err(echec),
@@ -250,8 +286,8 @@ fn illisible(e: io::Error) -> &'static str {
 }
 
 /// La dernière version officielle. Faux : c'est déjà celle-là.
-fn bitwarden(chez_nous: &Path, dossier: &Path, version: &str) -> Result<bool, &'static str> {
-    let recevoir = |url: &str| match plateforme::telecharger(url, "") {
+fn bitwarden(dossier: &Path, version: &str) -> Result<bool, &'static str> {
+    let recevoir = |url: &str| match demander(url) {
         Ok(Reponse::Nouvelle { texte, .. }) => Ok(texte),
         Ok(Reponse::Pareille) => Err("reseau"),
         Err(e) => {
@@ -267,7 +303,7 @@ fn bitwarden(chez_nous: &Path, dossier: &Path, version: &str) -> Result<bool, &'
     if hexa(&plateforme::sha256(&archive)) != empreinte {
         return Err("empreinteFausse");
     }
-    let provisoire = chez_nous.join("bitwarden.zip");
+    let provisoire = dossier.with_extension("zip");
     let extraire = || {
         fs::create_dir_all(dossier)?;
         fs::write(&provisoire, &archive)?;
@@ -276,6 +312,37 @@ fn bitwarden(chez_nous: &Path, dossier: &Path, version: &str) -> Result<bool, &'
     let extraite = extraire();
     _ = fs::remove_file(&provisoire);
     extraite.map(|()| true).map_err(illisible)
+}
+
+/// Les essais ne vont jamais sur Internet : ils lisent un dossier à la place.
+fn demander(url: &str) -> io::Result<Reponse> {
+    if cfg!(debug_assertions)
+        && let Some(dossier) = std::env::var_os("HIVORA_BITWARDEN")
+    {
+        let nom = url.rsplit('/').next().unwrap_or_default();
+        let nom = if url == BITWARDEN {
+            "releases.json"
+        } else {
+            nom
+        };
+        return Ok(Reponse::Nouvelle {
+            texte: fs::read(Path::new(&dossier).join(nom))?,
+            etag: String::new(),
+        });
+    }
+    plateforme::telecharger(url, "")
+}
+
+/// Prévient peu après le démarrage, puis toutes les heures : le PC peut rester allumé.
+pub fn suivre(prevenir: impl Fn() + Send + 'static) {
+    let essai = cfg!(debug_assertions) && std::env::var_os("HIVORA_BITWARDEN").is_some();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(if essai { 1 } else { 30 }));
+        loop {
+            prevenir();
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    });
 }
 
 /// Version, adresse et empreinte SHA-256 de l'archive pour Edge, dont Hivora a le moteur.
@@ -513,6 +580,21 @@ mod tests {
         e.noter_poses("a").unwrap();
         let mut e = Extensions::lire(d.0.clone());
         assert!(!la("1") && la("2"));
+
+        // Une mise à jour sans personne pour l'accepter.
+        assert_eq!(e.a_verifier(u64::MAX), None, "Bitwarden seulement");
+        e.contenu.extensions[0].source = Source::Bitwarden;
+        e.noter_verification(1000).unwrap();
+        assert_eq!(e.a_verifier(1000 + 86_399), None);
+        assert_eq!(e.a_verifier(1000 + 86_400), Some("1.2"));
+        let mut neuve = un.clone();
+        assert!(e.sans_nouveau_droit(&neuve));
+        neuve.droits.push("history".into());
+        assert!(!e.sans_nouveau_droit(&neuve));
+        neuve = un.clone();
+        neuve.sites.push("https://b.fr/*".into());
+        assert!(!e.sans_nouveau_droit(&neuve));
+        assert!(e.en_attente("a").is_empty());
 
         e.supprimer(&un.id).unwrap();
         assert!(matches!(
