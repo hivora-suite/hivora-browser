@@ -1006,6 +1006,7 @@ const profil = {
     await attendre("le rythme", () => lireProfil().rythme === "onglet");
     await clic("nouveau");
     await attendre("le fond suivant", async () => (await scene()) === "mer");
+    await js(ui, `dispatchEvent(new Event("focus"))`); // une autre fenêtre a pu passer devant
     const images = async (ms) => { const n = await js(ui, "Fond.images"); await pause(ms); return (await js(ui, "Fond.images")) - n; };
     const vives = await images(1000);
     assert.ok(vives > 5 && vives <= 34, `${vives} images par seconde`);
@@ -1040,6 +1041,16 @@ const profil = {
     await clic("b-tard");
     await attendre("le site", async () => (await visible()) === "visible");
     assert.equal(lireProfil().nom, "");
+  },
+  async "rien ne bouge sur l'accueil quand on est dans un autre programme"() {
+    if (await js(ui, `document.getElementById("accueil").hidden`)) { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); }
+    await js(ui, `dispatchEvent(new Event("focus"))`);
+    await js(ui, `dispatchEvent(new Event("blur"))`);
+    await attendre("les animations arrêtées", () => js(ui, `ailleurs && accueil.classList.contains("fige")`));
+    await pause(100);
+    const avant = await js(ui, "Fond.images");
+    await pause(500);
+    assert.equal(await js(ui, "Fond.images"), avant);
   },
 };
 const scindee = {

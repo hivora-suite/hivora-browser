@@ -18,8 +18,8 @@ impl Default for Delais {
     fn default() -> Self {
         Self {
             alleger: Duration::from_secs(30),
-            figer: Duration::from_secs(10 * 60),
-            fermer: Duration::from_secs(60 * 60),
+            figer: Duration::from_secs(3 * 60),
+            fermer: Duration::from_secs(30 * 60),
             ronde: Duration::from_secs(10),
         }
     }
@@ -86,8 +86,8 @@ mod tests {
         assert_eq!(v.geste(debut, &delais), Geste::Rien);
         assert_eq!(v.geste(apres(1), &delais), Geste::Alleger);
         v.allegee = true;
-        assert_eq!(v.geste(apres(9), &delais), Geste::Rien);
-        assert_eq!(v.geste(apres(10), &delais), Geste::Figer);
+        assert_eq!(v.geste(apres(2), &delais), Geste::Rien);
+        assert_eq!(v.geste(apres(3), &delais), Geste::Figer);
         assert_eq!(
             v.geste(apres(90), &delais),
             Geste::Figer,
@@ -98,9 +98,9 @@ mod tests {
             defilement: 40.0,
         };
         v.figer(page(false));
-        assert_eq!(v.geste(apres(59), &delais), Geste::Rien);
+        assert_eq!(v.geste(apres(29), &delais), Geste::Rien);
         assert_eq!(
-            v.geste(apres(60), &delais),
+            v.geste(apres(30), &delais),
             Geste::Fermer { defilement: 40.0 }
         );
         v.figer(page(true));

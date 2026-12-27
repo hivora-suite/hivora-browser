@@ -60,7 +60,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 
 Processus : un par site et non par onglet (`--process-per-site`) ; deux sites différents restent séparés, et chaque espace a les siens. Avec huit onglets sur quatre sites : 10 processus au lieu de 14, 673 Mo au lieu de 886. En contrepartie, une page qui plante ou qui rame touche les autres onglets du même site.
 
-Veille : mémoire réduite par le moteur après 30 secondes caché (la page continue de vivre), figé après 10 minutes sans visite (rien n'est perdu), fermé après 1 heure et rechargé au même endroit au retour. Jamais figé s'il joue du son ou télécharge ; jamais fermé s'il contient un texte commencé (dans la page elle-même, pas dans ses cadres). Limites : un onglet figé ne reçoit plus rien (messages, notifications) ; un onglet fermé perd ses pages précédentes.
+Veille : mémoire réduite par le moteur après 30 secondes caché (la page continue de vivre), figé après 3 minutes sans visite (rien n'est perdu), fermé après 30 minutes et rechargé au même endroit au retour. Jamais figé s'il joue du son ou télécharge ; jamais fermé s'il contient un texte commencé (dans la page elle-même, pas dans ses cadres). Limites : un onglet figé ne reçoit plus rien (messages, notifications) ; un onglet fermé perd ses pages précédentes.
 
 ## Bloqueur : ce qu'il ne fait pas
 
@@ -90,7 +90,7 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - Thème : donné au moteur pour chaque vue (`mettre_theme`), qui le rend à l'interface et aux sites par `prefers-color-scheme`. Limite : si Windows est en clair et Hivora en sombre, le menu du clic droit reste clair.
 - Profil : commun aux espaces, jamais envoyé. La photo est réduite à 256 pixels par l'interface. Tant que la bienvenue n'est pas passée (`fait`), aucun site ne se montre et les raccourcis clavier sont ignorés.
 - Météo : les dessins bougent une dizaine de secondes, puis au survol et dans la bulle. En continu, six villes faisaient passer l'accueil de 8 à 20 % d'un cœur.
-- Fonds : un seul canevas, 30 images par seconde au plus, arrêté quand l'accueil n'est pas affiché.
+- Fonds : un seul canevas, 30 images par seconde au plus, arrêté quand l'accueil n'est pas affiché ou que la personne est dans un autre programme (11 % d'un cœur avant, 0 ensuite).
 - Session : écrite 2 secondes après un changement, et en quittant. Une seule fenêtre la tient (`session.verrou`) ; une seconde, ouverte en même temps, part de l'accueil et ses onglets ne sont pas gardés. Au retour, seules les adresses web sont rouvertes.
 - Espaces : Personnel garde le profil et les fichiers d'origine ; les autres ont un profil du moteur à leur nom et un dossier `espaces/<id>` (favoris, historique). Réglages, bloqueur et liste des téléchargements sont communs. Supprimer un espace efface son profil et son dossier, et coupe ses téléchargements en cours.
 - `favoris.json` et `espaces.json` portent un numéro de version ; chaque changement de format a sa migration et son test. Un fichier abîmé est mis de côté, jamais effacé ; celui d'une version plus récente n'est pas touché.

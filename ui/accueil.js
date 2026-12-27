@@ -42,9 +42,11 @@ function saluer() {
 setInterval(() => { saluer(); demanderMeteo(); }, 60000);
 
 // ---- Le fond.
+let ailleurs = false; // la personne est dans un autre programme, ou la fenêtre est réduite : rien ne bouge
+for (const quand of ["focus", "blur"]) addEventListener(quand, () => { ailleurs = quand === "blur"; if (profil) reglerFond(); });
 function reglerFond(scene) {
-  Fond.regler({ ...(scene && { scene }), sombre: nuit.matches, anime: !profil?.immobile && !calme.matches });
-  $("accueil").classList.toggle("fige", !!profil?.immobile);
+  Fond.regler({ ...(scene && { scene }), sombre: nuit.matches, anime: !ailleurs && !profil?.immobile && !calme.matches });
+  $("accueil").classList.toggle("fige", ailleurs || !!profil?.immobile);
   $("autre-fond").lastElementChild.textContent = T.fonds[Fond.scene];
   for (const b of document.querySelectorAll("[data-fond]")) b.setAttribute("aria-pressed", b.dataset.fond === Fond.scene);
   if (volet === "profil") dessinerVignettes();
