@@ -32,7 +32,7 @@ function peindre(e, p) {
   e.dataset.jour = p?.jour ?? true;
 }
 
-let meteo = { villes: [], previsions: [], echec: false, complet: false }, ouverte = null; // un numéro de ville, ou « ajout »
+let meteo = { villes: [], previsions: [], echec: false, complet: false }, ouverte = null; // le numéro de la ville ouverte
 const previsionDe = (id) => meteo.previsions.find((p) => p.ville === id);
 // À l'heure de la ville : le début d'une prévision gardée est peut-être passé.
 const iciEtMaintenant = (p) => new Date(Date.now() + p.decalage * 1000).toISOString();
@@ -46,9 +46,10 @@ function afficherMeteo(m) {
   const premiere = !meteo.villes.length;
   meteo = m;
   const ici = document.activeElement?.closest("#meteo button")?.dataset.ville;
-  $("meteo").replaceChildren(...m.villes.map(carte), ...(m.complet ? [] : [boutonAjout()]));
+  $("meteo").replaceChildren(...m.villes.map(carte));
+  dessinerVilles();
   if (ici) $("meteo").querySelector(`[data-ville="${ici}"]`)?.focus();
-  if (typeof ouverte === "number") {
+  if (ouverte !== null) {
     if (m.villes.some((v) => v.id === ouverte)) ouvrirBulle(ouverte, false); else fermerBulle();
   }
   if (premiere) demanderMeteo(); // au démarrage, les villes arrivent après l'accueil
@@ -71,18 +72,6 @@ function carte(v) {
   b.onclick = () => ouverte === v.id ? fermerBulle() : ouvrirBulle(v.id);
   return b;
 }
-function boutonAjout() {
-  const seul = !meteo.villes.length, b = element("button", `b${seul ? " seul" : ""}`);
-  b.id = "plus-ville";
-  b.dataset.ville = "ajout";
-  b.append($("nouveau").firstElementChild.cloneNode(true), ...(seul ? [T.ajouterMeteo] : []));
-  b.setAttribute("aria-label", seul ? T.ajouterMeteo : T.ajouterVille);
-  b.title = seul ? "" : T.ajouterVille;
-  b.setAttribute("aria-expanded", ouverte === "ajout");
-  b.onclick = () => ouverte === "ajout" ? fermerBulle() : ouvrirBulle("ajout");
-  return b;
-}
-
 // ---- La bulle.
 const bulle = () => document.querySelector(".bulle");
 function fermerBulle(rendre = false) {
@@ -98,13 +87,13 @@ function ouvrirBulle(quoi, neuve = true) {
   if (neuve) fermerBulle(); else avant?.remove();
   ouverte = quoi;
   $("meteo").querySelector(`[data-ville="${quoi}"]`)?.setAttribute("aria-expanded", true);
-  const e = quoi === "ajout" ? bulleAjout() : bulleDetail(meteo.villes.find((v) => v.id === quoi));
+  const e = bulleDetail(meteo.villes.find((v) => v.id === quoi));
   e.setAttribute("role", "dialog");
   if (!neuve) e.style.animation = "none";
   $("accueil").append(e);
   placerBulle(e);
   e.tabIndex = -1; // le clavier entre dans la bulle, sans choisir un bouton à la place de la personne
-  if (neuve || clavier) (e.querySelector("input") ?? e).focus();
+  if (neuve || clavier) e.focus();
 }
 // Sous sa carte, sans sortir de ce qu'on voit de l'accueil.
 function placerBulle(e = bulle()) {
@@ -121,42 +110,47 @@ addEventListener("resize", () => placerBulle());
 addEventListener("mousedown", (e) => { if (!e.target.closest?.(".bulle, #meteo button")) fermerBulle(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") fermerBulle(true); });
 
+// ---- Dans le volet du profil : choisir les villes.
 let attenteVille = 0;
-function bulleAjout() {
-  const e = element("div", "bulle ajout"), champ = element("input", "champ"), liste = element("ul", ""), avis = element("p", "", T.noteMeteo);
-  e.setAttribute("aria-label", T.ajouterVille);
-  champ.placeholder = T.nomVille;
-  champ.setAttribute("aria-label", T.nomVille);
-  [champ.autocomplete, champ.spellcheck, champ.maxLength] = ["off", false, 60];
-  avis.setAttribute("role", "status");
-  champ.oninput = () => {
-    clearTimeout(attenteVille);
-    const texte = champ.value.trim();
-    if (texte.length < 2) { liste.replaceChildren(); avis.textContent = T.noteMeteo; return placerBulle(); }
-    attenteVille = setTimeout(() => envoyer("chercherVille", { texte, francais: LANGUE === "fr" }), 300);
-  };
-  champ.onkeydown = (e) => { if (e.key === "Enter") liste.querySelector("button")?.click(); };
-  e.append(champ, liste, avis);
-  return e;
+function dessinerVilles() {
+  $("villes").replaceChildren(...meteo.villes.map((v) => {
+    const li = element("li", ""), noms = element("div", ""), oter = lien(T.retirer, () => envoyer("retirerVille", { id: v.id }));
+    noms.append(element("b", "", v.nom), element("small", "", v.region));
+    oter.setAttribute("aria-label", `${T.retirer} : ${v.nom}`);
+    li.append(noms, oter);
+    return li;
+  }));
+  $("ajout-ville").hidden = meteo.complet;
 }
+function viderRecherche(avis = T.noteMeteo) {
+  $("villes-trouvees").replaceChildren();
+  $("avis-ville").textContent = avis;
+}
+$("ville").oninput = () => {
+  clearTimeout(attenteVille);
+  const texte = $("ville").value.trim();
+  if (texte.length < 2) return viderRecherche();
+  attenteVille = setTimeout(() => envoyer("chercherVille", { texte, francais: LANGUE === "fr" }), 300);
+};
+$("ville").onkeydown = (e) => { if (e.key === "Enter") $("villes-trouvees").querySelector("button")?.click(); };
 // Appelée par le navigateur. `villes` : rien si le service n'a pas répondu.
 function afficherVilles(texte, villes) {
-  const e = bulle();
-  if (ouverte !== "ajout" || e.querySelector("input").value.trim() !== texte) return; // une réponse en retard
+  if ($("ville").value.trim() !== texte) return; // une réponse en retard
   const neuves = (villes ?? []).filter((v) => !meteo.villes.some((x) => x.id === v.id));
-  e.querySelector("ul").replaceChildren(...neuves.map((v) => {
+  viderRecherche(!villes ? T.meteoMuette : neuves.length ? T.noteMeteo : T.aucuneVille);
+  $("villes-trouvees").append(...neuves.map((v) => {
     const li = element("li", ""), b = element("button", "b");
     b.append(element("b", "", v.nom), element("small", "", v.region));
-    b.onclick = () => { fermerBulle(); envoyer("ajouterVille", v); };
+    b.onclick = () => { $("ville").value = ""; viderRecherche(); $("ville").focus(); envoyer("ajouterVille", v); };
     li.append(b);
     return li;
   }));
-  e.querySelector("p").textContent = !villes ? T.meteoMuette : neuves.length ? T.noteMeteo : T.aucuneVille;
-  placerBulle();
 }
+viderRecherche();
+dessinerVilles();
 
 function bulleDetail(v) {
-  const p = previsionDe(v.id), e = element("div", "bulle detail"), pied = element("footer", ""), retirer = lien(T.retirerVille, () => { fermerBulle(); envoyer("retirerVille", { id: v.id }); });
+  const p = previsionDe(v.id), e = element("div", "bulle detail"), pied = element("footer", "");
   e.setAttribute("aria-label", v.nom);
   peindre(e, p);
   const gauche = element("div", ""), tete = element("header", ""), noms = element("div", "");
@@ -170,7 +164,7 @@ function bulleDetail(v) {
   }
   const source = lien("Open-Meteo", () => envoyer("ouvrirACote", { adresse: "https://open-meteo.com/" })), date = element("span", "");
   date.append(p ? `${T.aJour(new Date(p.recue * 1000).toLocaleTimeString(LANGUE, { hour: "2-digit", minute: "2-digit" }))} · ` : "", source);
-  pied.append(date, retirer);
+  pied.append(date);
   e.append(pied);
   return e;
 }

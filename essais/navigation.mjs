@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
 
 const [exe, captures, suite = "navigation"] = process.argv.slice(2);
@@ -29,6 +29,13 @@ async function attendre(quoi, test, ms = 8000) {
 
 const battements = {}, chargements = {}; // les pages de l'essai de veille signalent qu'elles vivent
 const passees = []; // les pubs qui atteignent le serveur
+const PDF = (() => {
+  const texte = "BT /F1 24 Tf 60 700 Td (Bail de location) Tj ET";
+  const objets = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>", `<</Length ${texte.length}>>stream\n${texte}\nendstream`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+  let corps = "%PDF-1.7\n";
+  const places = objets.map((o, i) => { const place = corps.length; corps += `${i + 1} 0 obj${o}endobj\n`; return place; });
+  return Buffer.from(`${corps}xref\n0 6\n0000000000 65535 f \n${places.map((x) => `${String(x).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${corps.length}\n%%EOF`, "latin1");
+})();
 const serveur = http.createServer((q, r) => {
   if (q.url.startsWith("/pub-essai/")) { passees.push(q.url.slice(11)); return r.writeHead(200, { "Content-Type": "text/html" }).end("PUB"); }
   if (q.url === "/journal") return r.writeHead(200, { "Content-Type": "text/html", "Content-Security-Policy": "style-src 'none'" }).end(`<title>Journal</title><p id="texte">texte</p>
@@ -51,6 +58,8 @@ const serveur = http.createServer((q, r) => {
   }
   if (q.url === "/lent") return setTimeout(() => r.writeHead(200, { "Content-Type": "text/html" }).end(`<title>Lent</title><body style="background:rgb(10, 90, 60)">lent`), 900);
   if (q.url === "/vide") return r.writeHead(200, { "Content-Type": "text/html" }).end("<title>Vide</title>");
+  if (q.url === "/ferme.pdf") return r.writeHead(200, { "Content-Type": "application/pdf", "Content-Security-Policy": "default-src 'none'; sandbox" }).end(PDF);
+  if (q.url.startsWith("/prive.pdf")) return /compte=/.test(q.headers.cookie) ? r.writeHead(200, { "Content-Type": "application/pdf", "Cache-Control": "no-store" }).end(PDF) : r.writeHead(403).end("non");
   if (q.url === "/fichier") return r.writeHead(200, { "Content-Disposition": "attachment; filename=essai.txt" }).end("essai");
   r.writeHead(["/404", "/favicon.ico"].includes(q.url) ? 404 : 200, { "Content-Type": "text/html; charset=utf-8" });
   const icone = q.url === "/icone" ? `<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><rect width='8' height='8' fill='red'/></svg>">` : "";
@@ -64,18 +73,33 @@ await new Promise((r) => reserve.close(r));
 const site = `http://127.0.0.1:${port}`;
 
 const donnees = fs.mkdtempSync(path.join(os.tmpdir(), "hivora-essai-"));
+const perso = path.join(donnees, "Profiles", "personnel"); // les fichiers de l'espace d'origine
 // Des listes à nous, déjà « vérifiées » : l'essai ne télécharge rien.
 fs.mkdirSync(path.join(donnees, "filtres"));
 fs.writeFileSync(path.join(donnees, "filtres", "easylist.txt"), "/pub-essai/\n##.pub-generale\n###pub-fixe\n");
 fs.writeFileSync(path.join(donnees, "filtres", "etat.json"), JSON.stringify({ verifie: Math.floor(Date.now() / 1000), etags: {} }));
 // La bienvenue a sa propre suite ; les autres partent d'un profil déjà fait.
 if (suite !== "profil") fs.writeFileSync(path.join(donnees, "profil.json"), JSON.stringify({ fait: true, nom: "Camille" }));
+// Un faux Google, chiffré, pour les comptes. Le certificat n'est jamais gardé ; `openssl` vient avec Git.
+const google = { sorties: 0 };
+if (suite === "connexion") {
+  const [cle, cert] = ["cle.pem", "cert.pem"].map((n) => path.join(donnees, n));
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", cle, "-out", cert, "-days", "30", "-subj", "/CN=essai.hivora"], { stdio: "ignore", env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
+  google.serveur = https.createServer({ key: fs.readFileSync(cle), cert: fs.readFileSync(cert) }, (q, r) => {
+    const co = /SID=zoe/.test(q.headers.cookie), html = { "Content-Type": "text/html; charset=utf-8" };
+    if (q.url.startsWith("/ListAccounts") && q.method === "POST") return r.end(JSON.stringify(["gaia.l.a.r", co ? [["gaia.l.a", 1, "Zoé", "zoe@exemple.fr", "", 1, 1, 0, null, 1]] : []]));
+    if (q.url === "/Logout") { google.sorties += co; return r.end("ok"); }
+    if (q.url === "/entrer") return r.writeHead(200, { ...html, "Set-Cookie": ["SID=zoe; Domain=google.com; Path=/; Max-Age=9999; Secure; HttpOnly", "ici=1; Path=/; Max-Age=9999"] }).end("<title>entrée</title>");
+    r.writeHead(200, html).end(`<title>${co ? "Boîte de Zoé" : "Sans compte"}</title>`);
+  });
+  google.port = await ecouter(google.serveur);
+}
 let programme, sortie;
-function lancer() {
+function lancer(...args) {
   sortie = undefined;
-  programme = spawn(exe, [], {
+  programme = spawn(exe, args, {
   stdio: "inherit",
-  env: { ...process.env, HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), HIVORA_EXTENSION: path.join(donnees, "a-choisir"), HIVORA_BITWARDEN: path.join(donnees, "publications"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${suite === "donnees" ? "--ignore-certificate-errors " : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, ...(!["connexion", "pdf"].includes(suite) && { HIVORA_CLAIR: "1" }), HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), HIVORA_EXTENSION: path.join(donnees, "a-choisir"), HIVORA_STORE: path.join(donnees, "store"), HIVORA_PDF: path.join(donnees, "Mon bail.pdf"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${["donnees", "connexion"].includes(suite) ? "--ignore-certificate-errors " : ""}${google.port ? `--host-resolver-rules="${["google.com", "live.com", "infomaniak.com", "proton.me"].map((d) => `MAP *.${d}:443 127.0.0.1:${google.port}`).join(",")}" ` : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -137,7 +161,7 @@ async function capturePanneau(nom) {
   fs.writeFileSync(path.join(captures, `panneau-${nom}.png`), Buffer.from((await cdp(page, "Page.captureScreenshot")).data, "base64"));
 }
 async function capture(nom) {
-  if (!captures) return;
+  if (!captures) return pause(800); // le même temps qu'avec : la suite en dépend
   fs.mkdirSync(captures, { recursive: true });
   for (const theme of ["light", "dark"]) {
     await cdp(ui, "Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
@@ -262,7 +286,7 @@ const navigation = {
     await quand("/b", (e) => e.actif === "Page /b" && e.adresse === `${site}/b`);
   },
   async "l'étoile ajoute un favori, l'accueil l'ouvre, le renomme et le retire"() {
-    const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8")).favoris;
+    const lu = () => JSON.parse(fs.readFileSync(path.join(perso, "favoris.json"), "utf8")).favoris;
     const etoile = () => js(ui, `document.getElementById("etoile").getAttribute("aria-pressed")`);
     const noms = () => js(ui, `[...document.querySelectorAll("#racc .carre:not(.plus)")].map((b) => b.title)`);
     for (const p of ["/b", "/icone"]) {
@@ -310,7 +334,7 @@ const navigation = {
     await attendre("le nom gardé", async () => lu()[0].titre === "<b>Mon nom</b>");
 
     // Les dossiers.
-    const contenu = () => JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8"));
+    const contenu = () => JSON.parse(fs.readFileSync(path.join(perso, "favoris.json"), "utf8"));
     await clic("nouveau-dossier");
     await saisie();
     await saisir("<i>Cuisine");
@@ -560,12 +584,52 @@ const navigation = {
     await attendre("son retrait", async () => (await noms()).length === 0);
     await js(ui, `chercher.value = ""; chercher.oninput()`);
     await attendre("les autres", async () => (await noms()).length > 3);
+    // Des visites d'avant, pour les périodes.
+    const f = path.join(perso, "historique.jsonl"), midi = (jours) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - jours); return Math.floor(d / 1000); };
+    const vieilles = [[60, "/vieux"], [3, "/trois"], [1, "/b"], [1, "/hier"]].map(([j, p]) => JSON.stringify({ quand: midi(j), adresse: site + p, titre: `Page ${p}` }));
+    fs.writeFileSync(f, `${vieilles.join("\n")}\n${fs.readFileSync(f, "utf8")}`);
+    const tetes = () => js(ui, `[...document.querySelectorAll("#visites .periode button:first-child")].map((b) => b.innerText.replace(/\\s+/g, " ") + (b.ariaExpanded === "true" ? " +" : ""))`);
+    await js(ui, "chercherVisites()");
+    await attendre("les périodes", async () => (await tetes()).length === 4);
+    const t = await tetes();
+    assert.ok(/^Aujourd'hui \d+ \+$/.test(t[0]) && t[1] === "Hier 2 +" && t[2] === "7 derniers jours 1" && / 1$/.test(t[3]), t.join());
+    const b = (liste) => liste.filter((n) => n === "Page /b").length;
+    assert.equal(b(await noms()), b(tous) + 1, "une fois par période");
+    await js(ui, `document.querySelector('[data-cle="semaine"] button').click()`);
+    assert.ok((await noms()).includes("Page /trois"));
+    await capture("volet-historique-periodes");
+    // La corbeille d'une période prépare ses dates ; on voit combien avant de confirmer.
+    const compte = (texte) => attendre(texte, async () => (await js(ui, `$("compte").textContent`)).startsWith(texte));
+    await js(ui, `document.querySelector('[data-cle="hier"] .oter').click()`);
+    await compte("2 pages");
+    assert.match(await js(ui, `$("efface-de").value + " " + $("efface-a").value`), /T00:00 .*T23:59$/);
+    await capture("volet-historique-effacer");
+    await js(ui, `$("efface-a").value = $("efface-de").value.replace("00:00", "11:59"); $("efface-a").oninput()`);
+    await compte("Aucune page");
+    assert.ok(await js(ui, `$("efface-oui").disabled`));
+    await js(ui, `$("efface-a").value = $("efface-de").value.replace("00:00", "12:00"); $("efface-a").oninput()`);
+    await compte("2 pages");
+    await js(ui, `$("efface-a").value = "2001-01-01T00:00"; $("efface-a").oninput()`);
+    await compte("La fin doit");
+    await js(ui, `$("efface-a").value = $("efface-de").value.replace("00:00", "12:00"); $("efface-a").oninput()`);
+    await compte("2 pages");
+    await clic("efface-oui");
+    await attendre("hier effacé", async () => (await tetes()).length === 3 && !(await noms()).includes("Page /hier"));
+    assert.ok((await noms()).includes("Page /b"), "celle d'aujourd'hui reste");
+    assert.deepEqual(["/hier", "/trois", "/vieux"].map((p) => fs.readFileSync(f, "utf8").includes(site + p)), [false, true, true]);
     await clic("effacer");
-    await pause(200);
-    assert.ok((await noms()).length > 3, "le premier clic demande confirmation");
+    await attendre("la dernière heure", () => js(ui, `/^\\d+ pages/.test($("compte").textContent) && $("precise").hidden`));
+    await clic("efface-oui");
+    await attendre("les vieilles restent", async () => (await tetes()).length === 2);
     await clic("effacer");
+    await clic("efface-non");
+    assert.equal((await tetes()).length, 2, "annuler n'efface rien");
+    await clic("effacer");
+    await js(ui, `document.querySelector('#periodes [data-cle="tout"]').click()`);
+    await compte("2 pages");
+    await clic("efface-oui");
     await attendre("plus rien", async () => (await noms()).length === 0);
-    assert.equal(fs.existsSync(path.join(donnees, "historique.jsonl")), false);
+    assert.equal(fs.existsSync(path.join(perso, "historique.jsonl")), false);
     await clic("historique");
   },
   async "un téléchargement se suit et survit à son onglet"() {
@@ -649,7 +713,7 @@ const veille = {
     await attendre("sa place dans la page", async () => (await js(page, "scrollY")) === 1200);
     assert.deepEqual([chargements.simple, chargements.texte], [2, 1]);
     assert.equal(await js(ui, `document.querySelector("#onglets [aria-current]").parentElement.classList.contains("veille")`), false);
-    assert.equal(fs.readFileSync(path.join(donnees, "historique.jsonl"), "utf8").split("veille/simple").length - 1, 1, "une seule visite");
+    assert.equal(fs.readFileSync(path.join(perso, "historique.jsonl"), "utf8").split("veille/simple").length - 1, 1, "une seule visite");
     // Quitter un onglet en ouvrant un lien compte aussi.
     await js(page, `Object.assign(document.createElement("a"), { href: "/b", target: "_blank" }).click()`);
     await quand("le lien", (e) => e.actif === "Page /b");
@@ -670,6 +734,14 @@ const espaces = {
     assert.ok(await compter() <= avant, `${await compter()} processus, ${avant} avec un seul onglet`);
     await js(ui, `document.querySelectorAll("#onglets li[data-id]").forEach((l) => l.textContent.includes("/partage") && l.querySelector(".fermer").click())`);
     await quand("les onglets fermés", (e) => e.onglets.length === 1);
+  },
+  async "les réglages disent où est le dossier de l'espace"() {
+    await js(ui, `envoyer("volet", { nom: "reglages" })`);
+    await attendre("son chemin", async () => (await js(ui, `$("chemin-profil").textContent`)) === perso);
+    assert.ok(fs.statSync(perso).isDirectory());
+    await js(ui, `$("ouvrir-profil").closest("details").open = true; $("ouvrir-profil").scrollIntoView()`);
+    await capture("reglages-dossier");
+    await clic("volet-fermer");
   },
   async "chaque espace a ses connexions, ses onglets, ses favoris et son historique"() {
     const changer = (nom) => js(ui, `document.querySelector('#autres [data-espace="${nom}"]').click()`);
@@ -703,8 +775,8 @@ const espaces = {
     await pause(400);
     assert.equal((await etat()).actif, "alice");
     const lignes = (d) => fs.readFileSync(path.join(donnees, d, "historique.jsonl"), "utf8");
-    assert.ok(lignes("").includes("alice") && !lignes("").includes("bob"));
-    assert.ok(lignes("espaces/travail").includes("bob") && !lignes("espaces/travail").includes("alice"));
+    assert.ok(lignes("Profiles/personnel").includes("alice") && !lignes("Profiles/personnel").includes("bob"));
+    assert.ok(lignes("Profiles/travail").includes("bob") && !lignes("Profiles/travail").includes("alice"));
   },
   async "fermer le dernier onglet d'un espace garde les autres espaces"() {
     await js(ui, `document.querySelector("#onglets .fermer").click()`);
@@ -740,7 +812,7 @@ const espaces = {
     await disposer();
     const { id } = lu()[2];
     const profil = path.join(donnees, "EBWebView", `WV2Profile_${id}`);
-    assert.ok(fs.existsSync(profil) && fs.existsSync(path.join(donnees, "espaces", id)));
+    assert.ok(fs.existsSync(profil) && fs.existsSync(path.join(donnees, "Profiles", id)));
     await ligne(2, ".fermer");
     await capture("espace-supprimer");
     assert.equal(lu().length, 3, "la croix demande confirmation");
@@ -748,7 +820,7 @@ const espaces = {
     await ligne(2, ".actions button");
     await attendre("deux espaces", async () => lu().length === 2);
     await quand("l'espace d'origine", (e) => e.onglets.length === 2);
-    assert.equal(fs.existsSync(path.join(donnees, "espaces", id)), false);
+    assert.equal(fs.existsSync(path.join(donnees, "Profiles", id)), false);
     await clic("volet-fermer");
     await js(ui, `setTimeout(() => document.getElementById("quitter").click())`);
     await attendre("la sortie", () => sortie !== undefined);
@@ -851,7 +923,7 @@ const droits = {
   async "un droit donné vaut pour ce site seul, dans cet espace, et se retire"() {
     await dansPanneau(`[...p.querySelectorAll("[role=switch]")].find((b) => b.textContent.startsWith(T.droits.micro)).click()`);
     await attendre("autorisé", () => dansPanneau(`p.querySelectorAll('[aria-checked="true"]').length === 1`));
-    const garde = () => JSON.parse(fs.readFileSync(path.join(donnees, "droits.json"), "utf8"));
+    const garde = () => JSON.parse(fs.readFileSync(path.join(perso, "droits.json"), "utf8"));
     assert.deepEqual(garde(), { [site]: ["micro"] });
     await js(ui, "fermerPanneau()");
     const page = await vue("/a");
@@ -881,7 +953,7 @@ const droits = {
     await clic("m-reglages");
     await attendre("dans les réglages", () => js(ui, `document.querySelectorAll("#sites-autorises li").length === 1`));
     await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.reglagesCourt`));
-    await js(ui, `document.querySelector("#sites-autorises li").scrollIntoView({ block: "end" })`);
+    await js(ui, `$("sites-autorises").closest("details").open = true; document.querySelector("#sites-autorises li").scrollIntoView({ block: "end" })`);
     await pause(400);
     await capture("droits-reglages");
     await taper(`${site}/a`);
@@ -983,18 +1055,162 @@ const fenetreExtension = () => attendre("sa fenêtre", async () => {
   const f = (await pages()).find((p) => p.url.endsWith("/fenetre.html"));
   return f && (await js(f, `document.readyState === "complete" && !!chrome.storage`)) && f;
 });
+// Un faux store, à la place d'Internet : de vrais paquets signés, avec une clé faite ici.
+const fausse = (name) => {
+  const cles = generateKeyPairSync("rsa", { modulusLength: 2048 }), publique = cles.publicKey.export({ type: "spki", format: "der" }), empreinte = createHash("sha256").update(publique).digest().subarray(0, 16);
+  const id = [...empreinte.toString("hex")].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join(""), ou = path.join(donnees, "store");
+  const nombre = (n) => { const o = []; do { o.push((n & 127) | (n > 127 ? 128 : 0)); n >>= 7; } while (n); return Buffer.from(o); };
+  const champ = (n, v) => Buffer.concat([nombre(n * 8 + 2), nombre(v.length), v]), sur4 = (n) => { const o = Buffer.alloc(4); o.writeUInt32LE(n); return o; };
+  const publier = (version, permissions, abimer) => {
+    const d = path.join(ou, id + version), zip = `${id}.zip`;
+    fs.mkdirSync(path.join(d, "_metadata"), { recursive: true });
+    fs.writeFileSync(path.join(d, "_metadata", "verified_contents.json"), "[]"); // comme dans le store
+    fs.writeFileSync(path.join(d, "manifest.json"), JSON.stringify({ manifest_version: 3, name, version, permissions, action: { default_popup: "fenetre.html" }, background: { service_worker: "fond.js" } }));
+    fs.writeFileSync(path.join(d, "fenetre.html"), "<h1>Coffre</h1>");
+    fs.writeFileSync(path.join(d, "fond.js"), `chrome.runtime.onMessage.addListener((url) => { chrome.tabs.create({ url }); });`);
+    execFileSync(path.join(process.env.SystemRoot, "System32", "tar.exe"), ["-a", "-cf", zip, "-C", id + version, "manifest.json", "fenetre.html", "fond.js", "_metadata"], { cwd: ou });
+    const archive = fs.readFileSync(path.join(ou, zip)), signe = champ(1, empreinte);
+    const signature = sign("sha256", Buffer.concat([Buffer.from("CRX3 SignedData\0"), sur4(signe.length), signe, archive]), cles.privateKey);
+    const entete = Buffer.concat([champ(2, Buffer.concat([champ(1, publique), champ(2, signature)])), champ(10000, signe)]);
+    if (abimer) archive[archive.length - 1] ^= 1;
+    fs.writeFileSync(path.join(ou, `${id}.crx`), Buffer.concat([Buffer.from("Cr24"), sur4(3), sur4(entete.length), entete, archive]));
+    fs.writeFileSync(path.join(ou, `${id}.xml`), `<gupdate><app appid="${id}" status="ok"><updatecheck status="ok" version="${version}"/></app></gupdate>`);
+  };
+  return { id, publier };
+};
+const demander = (id) => js(ui, `demanderExtension("${id}")`);
+const installer = async (id) => {
+  await demander(id);
+  await attendre("la proposition", () => js(ui, "!!extensions.proposee"));
+  await js(ui, `$("extension-proposee").querySelector(".principal").click()`);
+  await attendre("installée", () => js(ui, `extensions.liste.some((e) => e.source === "${id}" && e.id === "${id}")`));
+  await js(ui, `envoyer("epinglerExtension", { id: "${id}", oui: true })`);
+  await attendre("épinglée", () => js(ui, `!!document.querySelector('[data-extension="${id}"]')`));
+};
+const connexionSuite = {
+  async "une connexion reste, même si on ferme aussitôt"() {
+    await taper(`${site}/connecter/moi`);
+    await quand("connecté", (e) => e.actif === "connecté" && e.site);
+    await js(ui, `setTimeout(() => $("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    sortie = undefined;
+    lancer();
+    await demarrer();
+    await pause(1500);
+    await taper(`${site}/qui`);
+    await quand("toujours là", (e) => e.actif === "moi");
+  },
+  async "le menu des comptes lit la réponse de Google, même illisible"() {
+    const compte = (nom, adresse, valable, parti) => ["gaia.l.a", 1, nom, adresse, "", 1, 1, 0, null, valable, "1", null, null, null, parti];
+    const recevoir = async (texte) => { await js(ui, `afficherComptes(${JSON.stringify(texte)})`); return dansPanneau(`[...p.querySelectorAll(".un-compte, .vide-ici")].map((e) => e.innerText.replace(/\\s+/g, " ").trim())`); };
+    await clic("comptes");
+    await attendre("le menu", () => js(ui, `ouvert?.bouton?.id === "comptes"`));
+    await attendre("une réponse", () => js(ui, "!!comptes"));
+    assert.deepEqual(await js(ui, "comptes"), { liste: [] });
+    assert.deepEqual(await recevoir(JSON.stringify(["gaia.l.a.r", [compte("Zoé", "zoe@exemple.fr", 1, 0), compte("<b>Max", "max@exemple.fr", 0, 1)]])), ["G Google zoe@exemple.fr", "G Google max@exemple.fr · à reconnecter"]);
+    for (const texte of ["", "<html>", "[]", '["gaia.l.a.r",{}]']) assert.deepEqual(await recevoir(texte), ["Aucun compte pour le moment."]);
+    assert.deepEqual(await recevoir('["gaia.l.a.r",[]]'), ["Aucun compte pour le moment."]);
+    await js(ui, "fermerPanneau()");
+    await panneauFerme();
+  },
+};
+Object.assign(connexionSuite, {
+  async "le + demande quel service ajouter, et crée sa ligne"() {
+    const lignes = () => dansPanneau(`[...p.querySelectorAll(".un-compte")].map((e) => e.innerText.replace(/\\s+/g, " ").trim() + " " + e.querySelectorAll("button").length)`);
+    const menu = async () => { await pause(400); await clic("comptes"); await attendre("le menu", () => js(ui, "!!ouvert && !!ajoutes && !!comptes")); };
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    const voulus = [["Google", "accounts.google.com", "Drive"], ["Outlook", "outlook.live.com", "OneDrive"], ["Infomaniak", "mail.infomaniak.com", "kDrive"], ["Proton", "mail.proton.me", "Proton Drive"]];
+    for (const [n, [nom, hote, fichiers]] of voulus.entries()) {
+      await menu();
+      assert.equal((await lignes()).length, n);
+      await appuyer("Ajouter un compte");
+      if (!n) await capturePanneau("ajouter");
+      // Google reste proposé : on peut y avoir plusieurs comptes.
+      assert.deepEqual(await dansPanneau(`[...p.querySelectorAll(".un-service > span")].map((e) => e.textContent)`), voulus.map((v) => v[0]).filter((v, i) => !i || i >= n));
+      await dansPanneau(`[...p.querySelectorAll(".un-service")].find((e) => e.innerText.includes("${nom}")).click()`);
+      await quand(nom, (e) => e.adresse.startsWith(`https://${hote}/`) && e.actif === "Sans compte");
+    }
+    await menu();
+    assert.deepEqual(await lignes(), voulus.map(([nom, , f]) => `${nom[0]} ${nom} Mails, ${f} 4`), "tous pareils");
+    await capturePanneau("comptes");
+    await js(ui, "fermerPanneau()");
+  },
+  async "retirer un compte déconnecte de Google, et ne garde rien de lui"() {
+    const cookies = async () => { const p = (await pages()).find((p) => p.url.startsWith(site)); return (await cdp(p, "Network.getAllCookies")).cookies.map((c) => c.name).sort().join(); };
+    const menu = async () => { await pause(400); await clic("comptes"); await attendre("la réponse", () => js(ui, "!!ouvert && !!comptes"), 12000); };
+    const retirer = async () => { await outil("Retirer de cet espace : zoe@exemple.fr"); await appuyer("Retirer Google de cet espace"); await attendre("retiré", () => js(ui, "!!comptes && motComptes === T.retraitFait"), 15000); };
+    const outil = (nom) => dansPanneau(`p.querySelector('[aria-label="${nom}"]').click()`);
+    const entrer = async () => { await taper("https://mail.google.com/entrer"); await quand("entrée", (e) => e.actif === "entrée"); await taper("https://mail.google.com/boite"); await quand("la boîte", (e) => e.actif === "Boîte de Zoé" && e.site); };
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await entrer();
+    const boite = async () => (await pages()).find((p) => p.url.endsWith("/boite"));
+    await js(await boite(), `localStorage.setItem("mail", "secret")`);
+    await menu();
+    assert.deepEqual(await js(ui, "comptes.liste"), [{ nom: "Zoé", adresse: "zoe@exemple.fr", ouvert: true }]);
+    for (const [nom, adresse] of [["Mails", "mail.google.com/mail/"], ["Drive", "drive.google.com/"], ["Gérer", "myaccount.google.com/"]]) {
+      await outil(`${nom} : zoe@exemple.fr`);
+      await quand(nom, (e) => e.adresse === `https://${adresse}?authuser=zoe%40exemple.fr` && e.actif === "Boîte de Zoé");
+      await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+      await quand("la boîte", (e) => e.adresse.endsWith("/boite"));
+      await menu();
+    }
+    await outil("Retirer de cet espace : zoe@exemple.fr");
+    await capturePanneau("retrait");
+    assert.equal(await cookies(), "SID,compte,ici", "un seul clic ne fait rien");
+    await js(ui, "fermerPanneau()");
+    await panneauFerme();
+    await menu();
+    await retirer();
+    assert.deepEqual(await js(ui, "comptes"), { liste: [] }, "Google le confirme");
+    assert.equal(google.sorties, 1, "Google est prévenu");
+    assert.equal(await cookies(), "compte", "les autres sites restent connectés");
+    await quand("la boîte rechargée", (e) => e.actif === "Sans compte");
+    assert.equal(await js(await boite(), "localStorage.length"), 0);
+    await js(ui, "fermerPanneau()");
+    // Google injoignable : le compte part quand même de ce PC.
+    await entrer();
+    await menu();
+    google.serveur.close();
+    google.serveur.closeAllConnections();
+    await retirer();
+    assert.equal(await js(ui, "comptes.mot"), true);
+    assert.equal(await cookies(), "compte");
+    // Un autre service ne touche ni aux sites ni aux comptes voisins.
+    const poser = async (nom, domaine) => cdp((await pages()).find((p) => p.url.startsWith(site)), "Network.setCookie", { name: nom, value: "1", domain: domaine, path: "/", secure: true });
+    for (const [n, d] of [["p", ".proton.me"], ["v", "account.protonvpn.com"], ["k", ".infomaniak.com"], ["m", ".live.com"]]) await poser(n, d);
+    for (const [nom, reste] of [["Proton", "compte,k,m"], ["Infomaniak", "compte,m"], ["Outlook", "compte"]]) {
+      await outil(`Retirer de cet espace : ${nom}`);
+      await appuyer(`Retirer ${nom} de cet espace`);
+      await attendre("retiré", () => dansPanneau(`p.innerText.includes(T.retraitFait)`));
+      assert.equal(await cookies(), reste, nom);
+    }
+    await js(ui, "fermerPanneau()");
+  },
+  async "sur le disque, rien de lisible, et tout se relit"() {
+    const fichiers = [donnees, perso].flatMap((d) => fs.readdirSync(d).filter((n) => /\.jsonl?$/.test(n)).map((n) => path.relative(donnees, path.join(d, n))));
+    assert.ok([path.join("Profiles", "personnel", "historique.jsonl"), "session.json", "profil.json"].every((n) => fichiers.includes(n)), fichiers.join());
+    for (const n of fichiers) assert.equal(fs.readFileSync(path.join(donnees, n)).subarray(0, 8).toString(), "\0HIVORA1", n);
+    assert.equal(await js(ui, "profil.nom"), "Camille", "un fichier en clair d'avant est repris");
+    await js(ui, `$("menu").click()`);
+    await js(ui, `envoyer("volet", { nom: "historique" })`);
+    await attendre("l'historique", () => js(ui, `$("visites").innerText.includes("entrée")`));
+  },
+});
 const extensionsSuite = {
   async "une extension montre ce qu'elle demande avant d'être installée"() {
     const choisi = path.join(donnees, "a-choisir");
     await clic("m-extensions");
-    await attendre("le volet", () => js(ui, `volet === "extensions" && !$("bitwarden").hidden`));
+    await attendre("le volet", () => js(ui, `volet === "extensions"`));
     await clic("ajouter-extension");
     await attendre("un dossier sans extension", () => js(ui, `$("mot-extension").textContent === T.motsExtension.sansManifeste`));
     fs.mkdirSync(choisi);
     const manifeste = { manifest_version: 3, name: "Essai", version: "1", permissions: ["tabs", "scripting", "storage"], host_permissions: ["http://*/*"], content_scripts: [{ matches: ["http://*/*"], js: ["page.js"] }], background: { service_worker: "fond.js" }, action: { default_popup: "fenetre.html" } };
     fs.writeFileSync(path.join(choisi, "manifest.json"), JSON.stringify(manifeste));
     fs.writeFileSync(path.join(choisi, "page.js"), `document.documentElement.dataset.essai = "1";`);
-    fs.writeFileSync(path.join(choisi, "fond.js"), "");
+    fs.writeFileSync(path.join(choisi, "fond.js"), `chrome.runtime.onMessage.addListener((m, _, rendre) => { chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => rendre(t?.url)); return true; });`);
     fs.writeFileSync(path.join(choisi, "fenetre.html"), `<title>Fenêtre</title><h1>Extension</h1>`);
     await clic("ajouter-extension");
     await attendre("la proposition", () => js(ui, `!$("extension-proposee").hidden`));
@@ -1015,6 +1231,27 @@ const extensionsSuite = {
     await capture("extensions-cote");
     await disposer();
     await clic("volet-fermer");
+  },
+  async "le puzzle ouvre une extension, et l'épingle ou non"() {
+    const boutons = () => js(ui, `document.querySelectorAll("[data-extension]").length`);
+    const epingle = async (n) => { await dansPanneau(`p.querySelector(".une-extension .crayon").click()`); await attendre("l'épingle", async () => (await boutons()) === n); };
+    assert.equal(await boutons(), 0, "pas épinglée d'office");
+    await clic("b-extensions");
+    await attendre("le menu", () => js(ui, `ouvert?.bouton?.id === "b-extensions"`));
+    await pause(300);
+    await capture("puzzle");
+    await dansPanneau(`p.querySelector(".une-extension .rang").click()`);
+    await js(await fenetreExtension(), "setTimeout(() => close())");
+    await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
+    await pause(400);
+    await clic("b-extensions");
+    await attendre("le menu", () => js(ui, `ouvert?.bouton?.id === "b-extensions"`));
+    await epingle(1);
+    await epingle(0);
+    await epingle(1); // les essais suivants passent par son bouton
+    assert.equal(JSON.parse(fs.readFileSync(path.join(donnees, "extensions.json"))).extensions[0].epinglee, true);
+    await js(ui, "fermerPanneau()");
+    await panneauFerme();
   },
   async "elle agit sur les sites, jamais sur l'interface"() {
     await taper(`${site}/a`);
@@ -1047,6 +1284,11 @@ const extensionsSuite = {
       const place = (p) => js(p, "[screenX, screenY, screenX + innerWidth, screenY + innerHeight]"), [a, b] = [await place(f), await place(ui)];
       assert.ok(a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3] && a[3] - a[1] > 400, `${a} dans ${b}`);
     };
+    await dedans();
+    assert.equal(await js(f, `chrome.runtime.sendMessage("où")`), `${site}/b`, "son service de fond voit la même page");
+    const l = await js(f, "innerWidth");
+    await js(f, `document.body.style.width = "560px"`);
+    await attendre("élargie", async () => (await js(f, "innerWidth")) > l + 100);
     await dedans();
     await js(f, "setTimeout(() => close())");
     await fermee();
@@ -1103,17 +1345,14 @@ const extensionsSuite = {
     await attendre("supprimée", () => js(ui, "!extensions.liste.length"));
     await agit(false);
   },
-  async "Bitwarden se met à jour seul au démarrage suivant, sauf s'il demande plus de droits"() {
-    const ou = path.join(donnees, "publications"), fiche = path.join(donnees, "extensions.json");
-    const publier = (version, permissions, empreinte) => {
-      const d = path.join(ou, version), nom = `bit-dist-edge-${version}.zip`;
-      fs.mkdirSync(d, { recursive: true });
-      fs.writeFileSync(path.join(d, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Faux Bitwarden", version, permissions, action: { default_popup: "fenetre.html" } }));
-      fs.writeFileSync(path.join(d, "fenetre.html"), "<h1>Coffre</h1>");
-      execFileSync(path.join(process.env.SystemRoot, "System32", "tar.exe"), ["-a", "-cf", nom, "-C", version, "manifest.json", "fenetre.html"], { cwd: ou });
-      const digest = "sha256:" + (empreinte ?? createHash("sha256").update(fs.readFileSync(path.join(ou, nom))).digest("hex"));
-      fs.writeFileSync(path.join(ou, "releases.json"), JSON.stringify([{ tag_name: `browser-v${version}`, assets: [{ name: nom, digest, browser_download_url: `https://github.com/bitwarden/clients/${nom}` }] }]));
-    };
+  async "le store : paquet signé seulement, et sa page montre notre bouton"() {
+    const vues = await js(ui, `["detail/privacy-badger/pkehgijcmpdhfbdbbnkijodmdjhbjlgp?hl=fr", "detail/pkehgijcmpdhfbdbbnkijodmdjhbjlgp", "detail/x/pkeh", "search/pkehgijcmpdhfbdbbnkijodmdjhbjlgp", ""].map((a) => { afficherStore("https://chromewebstore.google.com/" + a); return $("ajouter-store").hidden; })`);
+    assert.deepEqual(vues, [false, false, true, true, true]);
+    assert.equal(await js(ui, `afficherStore("https://mechant.fr/chromewebstore.google.com/detail/pkehgijcmpdhfbdbbnkijodmdjhbjlgp"), $("ajouter-store").hidden`), true);
+  },
+  async "une extension du store se met à jour seule au démarrage suivant, sauf si elle demande plus de droits"() {
+    const { id, publier } = fausse("Faux Bitwarden");
+    const fiche = path.join(donnees, "extensions.json");
     const redemarrer = async () => {
       await js(ui, `setTimeout(() => $("quitter").click())`);
       await attendre("la sortie", () => sortie !== undefined);
@@ -1121,7 +1360,7 @@ const extensionsSuite = {
       fs.writeFileSync(fiche, JSON.stringify({ ...JSON.parse(fs.readFileSync(fiche, "utf8")), verifie: 0 }));
       lancer();
       await demarrer();
-      await attendre("sa liste", () => js(ui, "extensions.liste.length === 1"));
+      await attendre("sa liste", () => js(ui, "extensions.liste.length > 0"));
     };
     const enMarche = async (code = "chrome.runtime.getManifest().version") => {
       await pause(400);
@@ -1131,15 +1370,39 @@ const extensionsSuite = {
       await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
       return vu;
     };
-    publier("1", ["storage"], "00");
-    await clic("ajouter-bitwarden");
-    await attendre("fausse empreinte refusée", () => js(ui, "extensions.mot === 'empreinteFausse' && !extensions.proposee"));
+    publier("1", ["storage"], true);
+    await demander(id);
+    await attendre("fausse signature refusée", () => js(ui, "extensions.mot === 'empreinteFausse' && !extensions.proposee"));
     publier("1", ["storage"]);
-    await clic("ajouter-bitwarden");
-    await attendre("la proposition", () => js(ui, "!!extensions.proposee"));
-    await js(ui, `$("extension-proposee").querySelector(".principal").click()`);
-    await attendre("installé", () => js(ui, "extensions.liste.length === 1"));
+    await installer(id);
     assert.equal(await enMarche(`chrome.storage.local.set({ coffre: "plein" }).then(() => chrome.runtime.getManifest().version)`), "1");
+
+    // Le signal du bouton du store ne fait rien depuis un autre site.
+    await js(await vue("/b"), `void open("https://chromewebstore.google.com/hivora-ajouter")`);
+    await pause(500);
+    assert.deepEqual(await js(ui, `[!!extensionAttend, !!extensions.mot, dernier.onglets.some((o) => o.adresse.includes("chromewebstore"))]`), [false, false, false]);
+    // Sans le droit de voir les adresses, elle reçoit quand même la page affichée, pas une de nos vues cachées.
+    await pause(400);
+    await js(ui, `document.querySelector("[data-extension]").click()`);
+    const elle = await fenetreExtension(), large = await js(await vue("/b"), "innerWidth");
+    assert.deepEqual(await js(elle, `chrome.tabs.query({ active: true, currentWindow: true }).then((l) => l.map((t) => [t.url ?? null, Math.abs(t.width - ${large}) < 3]))`), [[null, true]]);
+    await js(elle, "setTimeout(() => close())");
+    await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
+    // Un site ouvert par son service de fond arrive dans un onglet.
+    await pause(400);
+    await js(ui, `document.querySelector("[data-extension]").click()`);
+    await js(await fenetreExtension(), `void chrome.runtime.sendMessage("${site}/b").catch(() => {})`); // elle se ferme : pas de réponse
+    await quand("son onglet", (e) => e.actif === "Page /b");
+    // Ses propres pages aussi, sans faire tomber le moteur ; un site, lui, ne peut pas les ouvrir.
+    await js(await vue("/b"), `void open("chrome-extension://${id}/fenetre.html")`);
+    await pause(800);
+    assert.ok(!(await pages()).some((p) => p.url.endsWith("/fenetre.html")), "un site n'ouvre pas une page d'extension");
+    await js(ui, `document.querySelector("[data-extension]").click()`);
+    await js(await fenetreExtension(), `void chrome.tabs.create({ url: "fenetre.html?reglages" })`);
+    const reglages = await quand("ses réglages dans un onglet", (e) => e.adresse.endsWith("fenetre.html?reglages"));
+    await pause(2500);
+    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await quand("un onglet de moins", (e) => e.onglets.length < reglages.onglets.length);
 
     publier("2", ["storage"]);
     await redemarrer();
@@ -1164,19 +1427,37 @@ const extensionsSuite = {
     await attendre("refusée", () => js(ui, "!extensions.proposee"));
     assert.equal(await enMarche(), "2");
     assert.ok(JSON.parse(fs.readFileSync(fiche, "utf8")).verifie > 0, "pas de nouvelle question avant demain");
+
+    // Deux extensions qui demandent plus de droits posent leur question l'une après l'autre.
+    const autre = fausse("Faux Dark Reader");
+    autre.publier("1", ["storage"]);
+    await installer(autre.id);
+    autre.publier("2", ["storage", "cookies"]);
+    await redemarrer();
+    await attendre("la première question", () => js(ui, "!!extensions.proposee"));
+    await pause(1500); // la seconde a eu le temps d'arriver
+    await clic("m-extensions");
+    const vues = [];
+    for (let n = 0; n < 2; n++) {
+      await attendre("une question", () => js(ui, `!!extensions.proposee && !${JSON.stringify(vues)}.includes(extensions.proposee.source)`));
+      vues.push(await js(ui, "extensions.proposee.source"));
+      await js(ui, `$("extension-proposee").querySelector(".choix-extension button").click()`);
+    }
+    assert.deepEqual(vues.sort(), [id, autre.id].sort());
+    await attendre("plus de question", () => js(ui, "!extensions.proposee"));
   },
 };
 const privee = {
   async "le menu range ses lignes en trois groupes"() {
     await clic("menu");
     await attendre("le menu", () => js(ui, `document.getElementById("volet-titre").textContent === T.menu`));
-    assert.equal(await js(ui, `[...document.querySelectorAll('[data-nom="menu"] > *')].map((e) => e.id.slice(2) || "|").join(" ")`), "nouveau prive | favoris historique telechargements | espaces extensions imprimer reglages quitter");
+    assert.equal(await js(ui, `[...document.querySelectorAll('[data-nom="menu"] > *')].map((e) => e.id.slice(2) || "|").join(" ")`), "nouveau prive | favoris historique telechargements | espaces extensions pdf imprimer reglages quitter");
     await pause(400);
     await capture("menu");
     await clic("volet-fermer");
   },
   async "une fenêtre privée ne partage rien et ne laisse rien sur le disque"() {
-    const normale = ui, lu = (nom) => { try { return fs.readFileSync(path.join(donnees, nom), "utf8"); } catch { return ""; } };
+    const normale = ui, lu = (nom) => { try { const ici = path.join(perso, nom); return fs.readFileSync(fs.existsSync(ici) ? ici : path.join(donnees, nom), "utf8"); } catch { return ""; } };
     await taper(`${site}/connecter/camille`);
     await quand("connecté", (e) => e.actif === "connecté");
     await js(ui, `envoyer("autoriser", { site: "${site}", droit: "micro", oui: true })`);
@@ -1245,7 +1526,7 @@ const privee = {
 };
 const favorisSuite = {
   async "l'import montre d'abord ce qu'il a trouvé, puis n'ajoute que ce qui manque"() {
-    const lu = () => { try { return JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8")); } catch { return { favoris: [], dossiers: [] }; } };
+    const lu = () => { try { return JSON.parse(fs.readFileSync(path.join(perso, "favoris.json"), "utf8")); } catch { return { favoris: [], dossiers: [] }; } };
     await clic("menu");
     await clic("m-favoris");
     await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.favorisCourt`));
@@ -1272,7 +1553,7 @@ const favorisSuite = {
     await capture("importes");
   },
   async "l'ordre des favoris se change à la souris et au clavier, dans le volet et dans le menu de l'espace"() {
-    const ordre = () => JSON.parse(fs.readFileSync(path.join(donnees, "favoris.json"), "utf8")).favoris.map((f) => f.adresse.at(-1) + (f.dossier ? "d" : "")).join(" ");
+    const ordre = () => JSON.parse(fs.readFileSync(path.join(perso, "favoris.json"), "utf8")).favoris.map((f) => f.adresse.at(-1) + (f.dossier ? "d" : "")).join(" ");
     const li = (n) => `[...document.querySelectorAll("#liste-favoris li")].find((l) => l.dataset.cle === "${site}/${n}")`;
     assert.equal(await ordre(), "1 2 3 4d 5d 6");
     await glisserDans(ui, li(3), li(1), async () => { assert.equal(await js(ui, `document.querySelectorAll("#liste-favoris .pose-avant").length`), 1); await capture("ordre"); });
@@ -1342,7 +1623,7 @@ const empreinte = {
     await clic("menu");
     await clic("m-reglages");
     await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.reglagesCourt`));
-    await js(ui, `document.querySelector('[data-regle="empreinte"]').scrollIntoView({ block: "center" })`);
+    await js(ui, `document.querySelector('[data-categorie="viePrivee"]').open = true; document.querySelector('[data-regle="empreinte"]').scrollIntoView({ block: "center" })`);
     await pause(400);
     await capture("empreinte");
     await clic("volet-fermer");
@@ -1585,7 +1866,7 @@ const groupes = {
     // Effacer l'historique les oublie aussi.
     await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
     await attendre("à rouvrir", () => js(ui, "dernier.aRouvrir === 1"));
-    await js(ui, `envoyer("effacerHistorique")`);
+    await js(ui, `envoyer("effacerHistorique", { de: 0, a: null })`);
     await attendre("oublié", () => js(ui, "dernier.aRouvrir === 0"));
     await js(ui, `envoyer("fermerOnglets", { ids: dernier.onglets.slice(1).map((o) => o.id) })`);
     await quand("il ne reste que /a", (e) => e.onglets.join() === "Page /a" && e.site);
@@ -1758,7 +2039,7 @@ const session = {
     await attendre("la sortie", () => sortie !== undefined);
     await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
     const avant = { ...chargements };
-    const visites = () => fs.readFileSync(path.join(donnees, "historique.jsonl"), "utf8").trim().split("\n").length;
+    const visites = () => fs.readFileSync(path.join(perso, "historique.jsonl"), "utf8").trim().split("\n").length;
     const nombre = visites();
     lancer();
     await demarrer();
@@ -1848,6 +2129,16 @@ const reglages = {
     await clic("menu");
     await clic("m-reglages");
     await attendre("le volet", () => js(ui, `document.getElementById("volet-titre").textContent === T.reglagesCourt && !document.getElementById("teintes").hidden`));
+    // Rangés par catégorie, une seule ouverte à la fois.
+    const ouvertes = () => js(ui, `[...document.querySelectorAll('[data-nom="reglages"] details[open]')].map((d) => d.dataset.categorie).join()`);
+    assert.equal(await ouvertes(), "");
+    assert.ok(await js(ui, `[...document.querySelectorAll('[data-nom="reglages"] details')].every((d) => d.querySelector("summary").innerText.trim().includes("\\n"))`), "un nom et ce qu'elle contient");
+    await capture("reglages-categories");
+    for (const c of ["apparence", "demarrageRecherche"]) {
+      await js(ui, `document.querySelector('[data-categorie="${c}"] summary').click()`);
+      await attendre(c, async () => (await ouvertes()) === c);
+      await capture(`reglages-${c}`);
+    }
     await js(ui, `moteur.value = "qwant"; moteur.dispatchEvent(new Event("change"))`);
     await regler("accueil", "true");
     const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8"));
@@ -1993,10 +2284,15 @@ const profil = {
     assert.equal(await js(ui, "Fond.images"), avant);
   },
 };
+// Par le clic droit sur l'onglet affiché : sa deuxième ligne, puis « séparer » dans une paire.
+const scinder = async () => {
+  const m = await js(ui, "choixOnglets([dernier.actif])");
+  await choisir(m, m.findIndex((c) => ["accoler", "separer"].includes(c.commande?.action)));
+};
 const scindee = {
-  async "le bouton coupe la page en deux et demande quoi mettre à côté"() {
+  async "le clic droit coupe la page en deux et demande quoi mettre à côté"() {
     // Depuis l'accueil : deux côtés à choisir, celui de gauche d'abord.
-    await clic("scinder");
+    await scinder();
     await attendre("deux choix", () => js(ui, `document.querySelectorAll(".choix").length === 2 && document.activeElement === document.querySelector(".pane .choix input") && document.activeElement.closest(".ici") !== null`));
     await capture("deux-choix");
     for (const [n, p] of ["/a", "/b"].entries()) {
@@ -2008,9 +2304,9 @@ const scindee = {
     await quand("/a seule", (e) => e.onglets.length === 1 && e.site);
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
-    await clic("scinder");
+    await scinder();
     await attendre("deux choix", () => js(ui, `document.querySelectorAll(".choix").length === 2`));
-    await clic("scinder");
+    await scinder();
     await quand("renoncer rend l'accueil", (e) => e.accueil && e.onglets.length === 2);
     await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
     await quand("un onglet", (e) => e.onglets.length === 1);
@@ -2041,16 +2337,16 @@ const scindee = {
     await attendre("séparés", () => js(ui, "!dernier.duo"));
     await cliquer(0);
     await quand("/a", (e) => e.actif === "Page /a");
-    await clic("scinder");
+    await scinder();
     await attendre("le choix", () => js(ui, `document.activeElement.matches(".pane.ici .choix input")`));
     assert.deepEqual(await js(ui, `[...document.querySelectorAll(".choix li button > span:last-child")].map((e) => e.textContent)`), ["Page /b", "Page /n"]);
     await moities("/a");
     await capture("choix");
     // Renoncer ne laisse pas d'onglet vide.
-    await clic("scinder");
+    await scinder();
     await quand("comme avant", (e) => e.onglets.length === 3 && e.actif === "Page /a");
     await place(await vue("/a"), RAIL, HAUT);
-    await clic("scinder");
+    await scinder();
     await attendre("le choix", () => js(ui, `!!document.querySelector(".choix")`));
     await js(ui, `[...document.querySelectorAll(".choix li button")].at(-1).click()`);
     await quand("la paire", (e) => e.onglets.join() === "Page /a,Page /n,Page /b" && e.actif === "Page /n");
@@ -2202,22 +2498,25 @@ const meteo = {
     fs.writeFileSync(path.join(donnees, "villes.json"), JSON.stringify({ results: ["Paris", "<b>Nice", "Rennes", "Saint-Remy-en-Bouzemont-Saint-Genest-et-Isson", "Chamonix", "Lille"].map((name, i) => ({ id: 100 + i, name, latitude: 48, longitude: 2, admin1: "Région", country: "France" })) }));
     assert.equal(await js(ui, `document.querySelectorAll(".ville").length`), 0);
     assert.equal(fs.existsSync(path.join(donnees, "meteo.json")), false, "rien tant qu'on n'a rien demandé");
+    assert.equal(await js(ui, `$("meteo").offsetHeight`), 0, "rien sur l'accueil");
     await capture("vide");
+    await js(ui, `document.querySelector("#coin .avatar").click()`);
+    await attendre("le volet du profil", () => js(ui, `volet === "profil" && $("ville").offsetHeight > 0`));
     for (let n = 1; n <= 6; n++) {
       repondre(n);
-      await clic("plus-ville");
-      assert.ok(await js(ui, `document.activeElement.matches(".bulle input")`), "le clavier est dans le champ");
-      await js(ui, `(() => { const c = document.querySelector(".bulle input"); c.value = "ville"; c.oninput(); })()`);
-      await attendre("les villes qui restent", async () => (await js(ui, `document.querySelectorAll(".bulle li").length`)) === 7 - n);
+      await js(ui, `(() => { const c = $("ville"); c.value = "ville"; c.oninput(); })()`);
+      await attendre("les villes qui restent", async () => (await js(ui, `document.querySelectorAll("#villes-trouvees li").length`)) === 7 - n);
       if (n === 2) await capture("ajout");
-      await js(ui, `document.querySelector(".bulle input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+      await js(ui, `$("ville").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
       await attendre("la carte", () => js(ui, `document.querySelectorAll(".ville:not(.muette)").length === ${n}`), 4000);
       if (n === 3) await capture("trois");
       // Une réponse fraîche n'est pas redemandée : la suivante doit l'être pour la ville neuve.
     }
     assert.deepEqual(await js(ui, `[...document.querySelectorAll(".ville strong")].map((e) => e.textContent)`), CIELS.map((c) => `${c[2]}°`));
     assert.equal(await js(ui, `document.querySelector(".ville:nth-child(2) > b").textContent`), "<b>Nice", "un nom reste du texte");
-    assert.equal(await js(ui, `!!document.getElementById("plus-ville")`), false, "six au plus");
+    assert.equal(await js(ui, `$("ajout-ville").hidden`), true, "six au plus");
+    await clic("volet-fermer");
+    await attendre("le volet rangé", () => js(ui, `$("volet").hidden`));
     const dessous = await js(ui, `document.getElementById("bilan").getBoundingClientRect().top - Math.max(...[...document.querySelectorAll(".ville")].map((e) => e.getBoundingClientRect().bottom))`);
     assert.ok(dessous >= 0, `les cartes ne couvrent pas le bas : ${dessous}`);
     await capture("six");
@@ -2263,8 +2562,7 @@ const meteo = {
   },
   async "les villes se retirent et se gardent, et une panne laisse l'ancienne météo"() {
     for (let n = 6; n > 2; n--) {
-      await js(ui, `document.querySelectorAll(".ville")[2].click()`);
-      await js(ui, `document.querySelector(".bulle footer > button").click()`);
+      await js(ui, `document.querySelectorAll("#villes button")[2].click()`);
       await attendre("retirée", () => js(ui, `document.querySelectorAll(".ville").length === ${n - 1}`));
     }
     assert.deepEqual(lireMeteo().villes.map((v) => v.id), [100, 101]);
@@ -2281,10 +2579,9 @@ const meteo = {
     await attendre("l'échec connu", () => js(ui, `meteo.echec && document.querySelectorAll(".ville:not(.muette)").length === 2`));
     repondre(2, 5);
     assert.equal(await js(ui, `document.querySelector(".ville strong").textContent`), "17°");
-    await clic("plus-ville");
     fs.rmSync(path.join(donnees, "villes.json"));
-    await js(ui, `(() => { const c = document.querySelector(".bulle input"); c.value = "ville"; c.oninput(); })()`);
-    await attendre("le service muet", () => js(ui, `document.querySelector(".bulle p").textContent === T.meteoMuette`));
+    await js(ui, `(() => { const c = $("ville"); c.value = "ville"; c.oninput(); })()`);
+    await attendre("le service muet", () => js(ui, `$("avis-ville").textContent === T.meteoMuette`));
     // Une ville retirée puis rien d'autre : la météo fraîche arrive à la demande suivante.
     await js(ui, `envoyer("ajouterVille", { id: 7, nom: "Oslo", region: "", latitude: 59.9, longitude: 10.7 })`);
     repondre(3, 5);
@@ -2325,8 +2622,124 @@ const alignes = async () => {
   return milieux[0] && js(ui, `document.querySelector(".etiquette").getBoundingClientRect().top`);
 };
 
+const editeur = (nom) => attendre(`l'éditeur sur ${nom}`, async () => {
+  const p = (await pages()).find((p) => p.url.startsWith("http://hivora-pdf.localhost/") && decodeURIComponent(decodeURIComponent(p.url)).endsWith(nom));
+  return p && (await js(p, `!!globalThis.PDFViewerApplication?.pdfDocument && !!document.querySelector(".textLayer span")`)) && p;
+}, 15000);
+const photo = async (page, nom) => captures && (fs.mkdirSync(captures, { recursive: true }), fs.writeFileSync(path.join(captures, `${nom}.png`), Buffer.from((await cdp(page, "Page.captureScreenshot")).data, "base64")));
+const presser = async (page, x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await cdp(page, "Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); };
+// À la souris : un clic par script laisse le clavier dans la zone de texte, et PDF.js y revient.
+const cliquerSur = async (page, id) => presser(page, ...(await js(page, `(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)));
+const pdfSuite = {
+  async "un PDF d'un site s'ouvre dans l'éditeur, avec la connexion du site"() {
+    await taper(`${site}/connecter/moi`);
+    await quand("connecté", (e) => e.actif === "connecté" && e.site);
+    await taper(`${site}/prive.pdf`);
+    const p = await editeur("prive.pdf");
+    assert.equal(await js(p, `document.querySelector(".textLayer").textContent`), "Bail de location");
+    assert.equal((await etat()).adresse, `${site}/prive.pdf`, "la barre garde l'adresse du PDF");
+    await photo(p, "pdf");
+    await clic("precedent");
+    await quand("la page d'avant", (e) => e.actif === "connecté");
+    await clic("suivant");
+    await editeur("prive.pdf");
+  },
+  async "écrire et signer ; la signature reste, chiffrée"() {
+    const p = await editeur("prive.pdf");
+    await attendre("les outils", () => js(p, `!document.getElementById("editorFreeTextButton").disabled`));
+    await cliquerSur(p, "editorFreeTextButton");
+    await attendre("le mode texte", () => js(p, `!!document.querySelector(".annotationEditorLayer.freetextEditing")`));
+    const [x, y] = await js(p, `(() => { const r = document.querySelector(".page").getBoundingClientRect(); return [r.x + r.width / 3, r.y + 200]; })()`);
+    await presser(p, x, y);
+    await attendre("la zone de texte", () => js(p, `!!document.querySelector(".freeTextEditor")`));
+    await cdp(p, "Input.insertText", { text: "Lu et approuvé" });
+    await cliquerSur(p, "editorSignatureButton");
+    await attendre("le menu des signatures", () => js(p, `!document.getElementById("editorSignatureParamsToolbar").classList.contains("hidden")`));
+    await cliquerSur(p, "editorSignatureAddSignature");
+    await attendre("la fenêtre", () => js(p, `document.getElementById("addSignatureDialog").open`));
+    await js(p, `document.getElementById("addSignatureTypeButton").click(); document.getElementById("addSignatureTypeInput").focus()`);
+    await cdp(p, "Input.insertText", { text: "Camille" });
+    await photo(p, "pdf-signature");
+    await attendre("le bouton", () => js(p, `!document.getElementById("addSignatureAddButton").disabled`));
+    await cliquerSur(p, "addSignatureAddButton");
+    await attendre("la signature posée", () => js(p, `!!document.querySelector(".signatureEditor")`));
+    const f = path.join(donnees, "signatures.json");
+    await attendre("le fichier", () => fs.existsSync(f));
+    assert.ok(fs.readFileSync(f).subarray(0, 8).equals(Buffer.from("\0HIVORA1")) && !fs.readFileSync(f).includes("Camille"), "chiffrée");
+    assert.equal(await js(p, `Object.keys(localStorage).includes("pdfjs.signature")`), false, "pas de copie en clair");
+    await photo(p, "pdf-signe");
+  },
+  async "fermer prévient, puis « Enregistrer » écrit un vrai PDF"() {
+    const p = await editeur("prive.pdf");
+    await pause(800);
+    await js(ui, `document.querySelector("#onglets li[data-id] .fermer").click()`);
+    await attendre("l'avis", () => js(p, `!document.getElementById("hivora-avis").hidden`));
+    await photo(p, "pdf-avis");
+    await presser(p, 30, 400); // on reprend le travail : l'avis reviendra
+    await attendre("l'avis parti", () => js(p, `document.getElementById("hivora-avis").hidden`));
+    await pause(300);
+    await js(ui, `document.querySelector("#onglets li[data-id] .fermer").click()`);
+    await attendre("l'avis, encore", () => js(p, `!document.getElementById("hivora-avis").hidden`));
+    await js(p, `document.querySelector("#hivora-avis button").click()`);
+    await clic("m-telechargements");
+    const ecrit = await attendre("le fichier", () => fs.existsSync(path.join(donnees, "prive.pdf")) && path.join(donnees, "prive.pdf"));
+    await pause(500);
+    const octets = fs.readFileSync(ecrit);
+    assert.ok(octets.length > PDF.length && octets.includes("/FreeText"), "le texte est dedans");
+    fs.copyFileSync(ecrit, path.join(donnees, "Mon bail.pdf"));
+    await clic("volet-fermer");
+  },
+  async "un PDF du PC s'ouvre par le menu, avec les ajouts et la signature gardée"() {
+    await clic("m-pdf");
+    const p = await editeur("Mon bail.pdf");
+    await attendre("les ajouts", () => js(p, `!!document.querySelector(".annotationLayer .freeTextAnnotation, .annotationLayer .stampAnnotation")`));
+    await cliquerSur(p, "editorSignatureButton");
+    await attendre("la signature gardée", () => js(p, `!!document.querySelector("#editorSignatureParamsToolbar .toolbarAddSignatureButtonContainer")`));
+    await photo(p, "pdf-gardee");
+  },
+  async "un PDF servi avec des interdictions s'ouvre aussi"() {
+    await clic("nouveau");
+    await taper(`${site}/ferme.pdf`);
+    await editeur("ferme.pdf");
+  },
+  async "un site ne lit ni un PDF ouvert ni les signatures"() {
+    const secret = (await editeur("Mon bail.pdf")).url.split("/")[3];
+    await clic("nouveau");
+    await taper(`${site}/a`);
+    const p = await vue("/a");
+    for (const adresse of ["web/hivora.js", "0123/web/hivora.js", `${secret}/web/hivora.js`, `${secret}/nom/a.pdf`]) {
+      assert.equal(await js(p, `fetch("http://hivora-pdf.localhost/${adresse}").then((r) => r.text(), () => "refusé")`), "refusé", adresse);
+    }
+    assert.equal(await js(p, `new Promise((r) => { const s = document.createElement("script"); s.src = "http://hivora-pdf.localhost/0123/web/hivora.js"; s.onload = () => r("lu"); s.onerror = () => r("refusé"); document.head.append(s); })`), "refusé");
+  },
+  async "« Ouvrir avec » de Windows, et quitter passe au second clic"() {
+    await js(ui, `setTimeout(() => $("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+    await attendre("le moteur arrêté", () => pages().then(() => false, () => true));
+    sortie = undefined;
+    lancer(path.join(donnees, "Mon bail.pdf"));
+    await demarrer();
+    const p = await editeur("Mon bail.pdf");
+    // Hivora déjà ouvert : une deuxième fenêtre le montre.
+    fs.copyFileSync(path.join(donnees, "Mon bail.pdf"), path.join(donnees, "Autre.pdf"));
+    const premier = programme;
+    lancer(path.join(donnees, "Autre.pdf"));
+    await editeur("Autre.pdf");
+    programme.kill();
+    await pause(500);
+    [programme, sortie] = [premier, undefined];
+    await js(p, `PDFViewerApplication.pdfDocument.annotationStorage.setValue("essai", { value: 1 })`);
+    await pause(900);
+    await js(ui, `$("quitter").click()`);
+    await attendre("l'avis", () => js(p, `!document.getElementById("hivora-avis").hidden`));
+    assert.equal(sortie, undefined);
+    await js(ui, `setTimeout(() => $("quitter").click())`);
+    await attendre("la sortie", () => sortie !== undefined);
+  },
+};
+
 let rates = 0;
-for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos, suggestions, droits, empreinte, donnees: donneesSites, favoris: favorisSuite, privee, extensions: extensionsSuite }[suite] })) {
+for (const [nom, essai] of Object.entries({ ...demarrage, ...{ navigation, veille, espaces, groupes, session, reglages, profil, scindee, meteo, repos, suggestions, droits, empreinte, donnees: donneesSites, favoris: favorisSuite, privee, extensions: extensionsSuite, connexion: connexionSuite, pdf: pdfSuite }[suite] })) {
   try { await essai(); console.log("ok   ", nom); }
   catch (e) { rates++; console.log("RATÉ ", nom, "\n      ", e.message); if (!ui) break; }
 }

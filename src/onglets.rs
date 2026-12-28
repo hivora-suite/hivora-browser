@@ -393,10 +393,10 @@ impl Onglets {
         }
     }
 
-    /// Avec l'historique d'un espace, ou l'espace lui-même.
-    pub fn oublier_les_fermes(&mut self, espace: &str) {
+    /// Avec l'historique d'un espace, ou l'espace lui-même. `reste` : les adresses à garder.
+    pub fn oublier_les_fermes(&mut self, espace: &str, reste: impl Fn(&str) -> bool) {
         for lot in &mut self.fermes {
-            lot.retain(|f| f.onglet.espace != espace);
+            lot.retain(|f| f.onglet.espace != espace || reste(&f.onglet.adresse));
         }
         self.fermes.retain(|lot| !lot.is_empty());
     }
@@ -1311,7 +1311,7 @@ mod tests {
         assert_eq!(o.a_rouvrir(), 0);
         o.changer_d_espace("");
         assert_eq!(o.a_rouvrir(), 1);
-        o.oublier_les_fermes("");
+        o.oublier_les_fermes("", |_| false);
         assert_eq!(o.a_rouvrir(), 0);
         o.rouvrir(80);
     }

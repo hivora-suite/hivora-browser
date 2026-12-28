@@ -23,21 +23,27 @@ use webview2_com::{
     FocusChangedEventHandler, GetCookiesCompletedHandler, GetFaviconCompletedHandler,
     GetNonDefaultPermissionSettingsCompletedHandler, HistoryChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     SetPermissionStateCompletedHandler, SourceChangedEventHandler, StateChangedEventHandler,
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
     take_pwstr,
 };
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LRESULT, LocalFree, RECT, WPARAM};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmFlush, DwmSetWindowAttribute,
 };
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::UI::CryptUIDlgViewContext;
 use windows::Win32::Security::Cryptography::{
-    BCRYPT_SHA256_ALG_HANDLE, BCryptHash, CERT_STORE_CERTIFICATE_CONTEXT,
-    CertCreateCertificateContext, CertFreeCertificateContext, X509_ASN_ENCODING,
+    BCRYPT_KEY_HANDLE, BCRYPT_PAD_PKCS1, BCRYPT_PKCS1_PADDING_INFO, BCRYPT_SHA256_ALG_HANDLE,
+    BCRYPT_SHA256_ALGORITHM, BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptDestroyKey, BCryptGenRandom,
+    BCryptHash, BCryptVerifySignature, CERT_PUBLIC_KEY_INFO, CERT_STORE_CERTIFICATE_CONTEXT,
+    CRYPT_IMPORT_PUBLIC_KEY_FLAGS, CRYPT_INTEGER_BLOB, CRYPT_STRING_BASE64,
+    CRYPTPROTECT_UI_FORBIDDEN, CertCreateCertificateContext, CertFreeCertificateContext,
+    CryptDecodeObjectEx, CryptImportPublicKeyInfoEx2, CryptProtectData, CryptStringToBinaryA,
+    CryptUnprotectData, X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
@@ -48,9 +54,11 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetFocus, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-    SIGDN_FILESYSPATH, SetWindowSubclass, ShellExecuteW,
+    DefSubclassProc, FILEOPENDIALOGOPTIONS, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+    FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH, SetWindowSubclass,
+    ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS,
@@ -68,6 +76,7 @@ use crate::Evenement;
 use crate::adresse;
 use crate::blocage::{Bloqueur, Page};
 use crate::commandes::{Raccourci, Volet};
+use crate::comptes::Service;
 use crate::droits::{Droit, Droits};
 use crate::espaces::PERSONNEL;
 use crate::extensions::{Pose, Voulu};
@@ -92,6 +101,80 @@ pub fn dossier_donnees() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("Hivora Browser")
+}
+
+/// Chiffré par Windows pour cette personne sur ce PC (DPAPI), comme le moteur chiffre ses cookies.
+pub fn chiffrer(octets: &[u8]) -> io::Result<Vec<u8>> {
+    let entree = blob(octets)?;
+    let mut sortie = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: Windows lit `octets` pendant l'appel, puis remplit `sortie`, que `prendre` libère.
+    unsafe {
+        CryptProtectData(
+            &entree,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut sortie,
+        )?;
+        Ok(prendre(sortie))
+    }
+}
+
+pub fn dechiffrer(octets: &[u8]) -> io::Result<Vec<u8>> {
+    let entree = blob(octets)?;
+    let mut sortie = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: comme `chiffrer`.
+    unsafe {
+        CryptUnprotectData(
+            &entree,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut sortie,
+        )?;
+        Ok(prendre(sortie))
+    }
+}
+
+fn blob(octets: &[u8]) -> io::Result<CRYPT_INTEGER_BLOB> {
+    Ok(CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(octets.len()).map_err(io::Error::other)?,
+        pbData: octets.as_ptr().cast_mut(),
+    })
+}
+
+/// SAFETY: `b` vient de Windows, et n'est libéré qu'ici.
+unsafe fn prendre(b: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+    if b.pbData.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: Windows a écrit `cbData` octets à cette adresse.
+    unsafe {
+        let octets = std::slice::from_raw_parts(b.pbData, b.cbData as usize).to_vec();
+        _ = LocalFree(Some(HLOCAL(b.pbData.cast())));
+        octets
+    }
+}
+
+/// Un autre programme ne peut pas régler le moteur par l'environnement, ni l'ouvrir au débogage.
+pub fn fermer_l_environnement() {
+    if cfg!(debug_assertions) {
+        return; // les essais pilotent le moteur ainsi
+    }
+    for (nom, _) in std::env::vars_os() {
+        if nom
+            .to_string_lossy()
+            .to_uppercase()
+            .starts_with("WEBVIEW2_")
+        {
+            // SAFETY: appelé au tout début, avant tout autre fil.
+            unsafe { std::env::remove_var(nom) }
+        }
+    }
 }
 
 /// Les navigateurs dont on sait lire les favoris, et où sont leurs profils.
@@ -364,27 +447,115 @@ fn activer_extension(e: ICoreWebView2BrowserExtension, oui: bool) -> Result<()> 
 
 /// Le choix d'un dossier, dans la fenêtre habituelle de Windows. Depuis un autre fil que celui de la fenêtre.
 pub fn choisir_dossier(proprietaire: isize) -> Option<PathBuf> {
+    choisir(proprietaire, "HIVORA_EXTENSION", FOS_PICKFOLDERS)
+}
+
+pub fn choisir_pdf(proprietaire: isize) -> Option<PathBuf> {
+    choisir(proprietaire, "HIVORA_PDF", FOS_FILEMUSTEXIST)
+}
+
+fn choisir(proprietaire: isize, essai: &str, options: FILEOPENDIALOGOPTIONS) -> Option<PathBuf> {
     // Les essais ne savent pas cliquer dans une fenêtre de Windows.
     if cfg!(debug_assertions)
-        && let Some(dossier) = std::env::var_os("HIVORA_EXTENSION")
+        && let Some(dossier) = std::env::var_os(essai)
     {
         return Some(dossier.into());
     }
     // SAFETY: COM est ouvert puis fermé sur ce fil, après la fin de `choix` ; `CoTaskMemFree` libère le texte.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-        let choisir = || -> Result<PathBuf> {
+        let demander = || -> Result<PathBuf> {
             let choix: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
-            choix.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            choix.SetOptions(options | FOS_FORCEFILESYSTEM)?;
+            if options != FOS_PICKFOLDERS {
+                choix.SetFileTypes(&[COMDLG_FILTERSPEC {
+                    pszName: w!("PDF"),
+                    pszSpec: w!("*.pdf"),
+                }])?;
+            }
             choix.Show(Some(HWND(proprietaire as _)))?;
             let chemin = choix.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
             let texte = chemin.to_string();
             CoTaskMemFree(Some(chemin.as_ptr().cast()));
             Ok(texte?.into())
         };
-        let choisi = choisir().ok(); // annulé, c'est aussi une erreur
+        let choisi = demander().ok(); // annulé, c'est aussi une erreur
         CoUninitialize();
         choisi
+    }
+}
+
+/// Des octets que personne ne peut deviner.
+pub fn hasard(octets: &mut [u8]) {
+    // SAFETY: Windows remplit `octets` pendant l'appel.
+    let etat = unsafe { BCryptGenRandom(None, octets, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    assert!(etat.is_ok(), "le hasard fait partie de Windows");
+}
+
+pub fn en_francais() -> bool {
+    // SAFETY: simple lecture ; les dix bits du bas sont la langue, 12 le français.
+    unsafe { GetUserDefaultUILanguage() & 0x3ff == 12 }
+}
+
+/// Si la page affichée est un PDF, son contenu, demandé par elle-même : le site y retrouve ses cookies.
+pub fn lire_pdf(vue: &WebView, rendre: impl Fn(Vec<u8>) + 'static) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Reponse {
+        result: Valeur,
+    }
+    #[derive(serde::Deserialize)]
+    struct Valeur {
+        value: String,
+    }
+    let script = r#"(async () => {
+        if (document.contentType !== "application/pdf") return "";
+        try {
+            const r = await fetch(location.href, { cache: "force-cache" }), b = await r.blob();
+            if (!r.ok || b.size > MAX || !(await b.slice(0, 1024).text()).includes("%PDF-")) return "";
+            return await new Promise((rendre) => { const f = new FileReader(); f.onload = () => rendre(f.result.split(",")[1]); f.onerror = () => rendre(""); f.readAsDataURL(b); });
+        } catch { return ""; }
+    })()"#
+        .replace("MAX", &crate::pdf::TAILLE_MAX.to_string());
+    let demande =
+        serde_json::json!({ "expression": script, "awaitPromise": true, "returnByValue": true });
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe {
+        vue.webview().CallDevToolsProtocolMethod(
+            w!("Runtime.evaluate"),
+            &HSTRING::from(demande.to_string()),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |etat, json| {
+                etat?;
+                let lue = serde_json::from_str::<Reponse>(&json);
+                if let Some(octets) = lue.ok().and_then(|r| de_base64(&r.result.value)) {
+                    rendre(octets);
+                }
+                Ok(())
+            })),
+        )
+    }
+}
+
+fn de_base64(texte: &str) -> Option<Vec<u8>> {
+    if texte.is_empty() {
+        return None; // Windows chercherait la fin du texte bien plus loin
+    }
+    let mut taille = 0;
+    // SAFETY: le premier appel donne la taille, le second remplit un tampon de cette taille.
+    unsafe {
+        let lire = |sortie, taille: &mut u32| {
+            CryptStringToBinaryA(
+                texte.as_bytes(),
+                CRYPT_STRING_BASE64,
+                sortie,
+                taille,
+                None,
+                None,
+            )
+        };
+        lire(None, &mut taille).ok()?;
+        let mut octets = vec![0; taille as usize];
+        lire(Some(octets.as_mut_ptr()), &mut taille).ok()?;
+        (!octets.is_empty()).then_some(octets)
     }
 }
 
@@ -396,15 +567,89 @@ pub fn sha256(octets: &[u8]) -> [u8; 32] {
     empreinte
 }
 
-/// Avec le `tar` de Windows, qui lit les `.zip` et refuse ce qui sortirait du dossier.
+/// Une signature RSA (PKCS#1, SHA-256) de ce message. `cle` : publique, en DER.
+pub fn signature_valide(cle: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    let mut taille = 0;
+    // SAFETY: sans tampon, l'appel ne donne que la taille.
+    let lue = unsafe {
+        CryptDecodeObjectEx(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            cle,
+            0,
+            None,
+            None,
+            &mut taille,
+        )
+    };
+    if lue.is_err() {
+        return false;
+    }
+    // Des `u64` pour l'alignement de la structure.
+    let mut tampon = vec![0u64; (taille as usize).div_ceil(8)];
+    let mut poignee = BCRYPT_KEY_HANDLE::default();
+    let genre = BCRYPT_PKCS1_PADDING_INFO {
+        pszAlgId: BCRYPT_SHA256_ALGORITHM,
+    };
+    // SAFETY: le tampon a la taille demandée et vit jusqu'à la fin ; la clé est libérée une seule fois.
+    unsafe {
+        let info = tampon.as_mut_ptr();
+        if CryptDecodeObjectEx(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            cle,
+            0,
+            None,
+            Some(info.cast()),
+            &mut taille,
+        )
+        .is_err()
+            || CryptImportPublicKeyInfoEx2(
+                X509_ASN_ENCODING,
+                info.cast::<CERT_PUBLIC_KEY_INFO>(),
+                CRYPT_IMPORT_PUBLIC_KEY_FLAGS(0),
+                None,
+                &mut poignee,
+            )
+            .is_err()
+        {
+            return false;
+        }
+        let etat = BCryptVerifySignature(
+            poignee,
+            Some((&raw const genre).cast()),
+            &sha256(message),
+            signature,
+            BCRYPT_PAD_PKCS1,
+        );
+        _ = BCryptDestroyKey(poignee);
+        etat.is_ok()
+    }
+}
+
+/// Avec le `tar` de Windows, qui lit les `.zip` et refuse ce qui sortirait du dossier. Il ne lit pas un nom écrit
+/// dans un autre alphabet que celui du PC : .NET, plus lent, prend alors le relais avec la même protection.
 pub fn extraire(archive: &Path, dossier: &Path) -> io::Result<()> {
     const SANS_FENETRE: u32 = 0x0800_0000;
     let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let etat = std::process::Command::new(Path::new(&windows).join(r"System32\tar.exe"))
+    let systeme = Path::new(&windows).join("System32");
+    let etat = std::process::Command::new(systeme.join("tar.exe"))
         .arg("-xf")
         .arg(archive)
         .arg("-C")
         .arg(dossier)
+        .creation_flags(SANS_FENETRE)
+        .status()?;
+    if etat.success() {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(dossier)?;
+    // Les chemins passent par l'environnement : rien à échapper dans la commande.
+    let etat = std::process::Command::new(systeme.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg("$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:HIVORA_ARCHIVE, $env:HIVORA_DOSSIER)")
+        .env("HIVORA_ARCHIVE", archive)
+        .env("HIVORA_DOSSIER", dossier)
         .creation_flags(SANS_FENETRE)
         .status()?;
     if etat.success() {
@@ -657,6 +902,37 @@ fn relancer_avec_resume(
         args.SetCancel(true)?;
         page.Navigate(&HSTRING::from(adresse))?;
         Ok(true)
+    }
+}
+
+/// Le moteur prévient n'importe quelle vue de l'espace quand une extension ouvre une de ses pages : ici, un onglet.
+/// Un site n'a pas le droit d'en ouvrir une. L'origine donnée est la page de cette vue, même si la demande vient
+/// du service de fond : sur un site, on ne peut pas les distinguer, donc on refuse.
+pub fn brancher_pages_d_extension(vue: &WebView, ouvrir: impl Fn(String) + 'static) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil ; `take_pwstr` libère les textes.
+    unsafe {
+        vue.webview().add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut url = PWSTR::null();
+                args.Uri(&mut url)?;
+                let url = take_pwstr(url);
+                if !url.starts_with("chrome-extension://") {
+                    return Ok(());
+                }
+                let cadre = args
+                    .cast::<ICoreWebView2NewWindowRequestedEventArgs3>()?
+                    .OriginalSourceFrameInfo()?;
+                let mut source = PWSTR::null();
+                cadre.Source(&mut source)?;
+                let source = take_pwstr(source);
+                if source.is_empty() || source.starts_with("chrome-extension://") {
+                    ouvrir(url);
+                }
+                Ok(())
+            })),
+            &mut Default::default(),
+        )
     }
 }
 
@@ -1455,6 +1731,54 @@ pub fn oublier_site(vue: &WebView, origine: &str) -> Result<()> {
     }
 }
 
+/// Tous les cookies de ce service dans le profil, et ce que ses sites y gardent. `fini` une fois tout parti.
+pub fn oublier_service(vue: &WebView, service: Service, fini: impl Fn() + 'static) -> Result<()> {
+    let page = vue.webview();
+    // SAFETY: la vue est vivante et appartient à ce fil ; `take_pwstr` libère les textes.
+    unsafe {
+        let gestion = page.cast::<ICoreWebView2_2>()?.CookieManager()?;
+        let g = gestion.clone();
+        let fini = Rc::new(fini);
+        // Sans adresse : ceux de tout le profil.
+        gestion.GetCookies(
+            w!(""),
+            &GetCookiesCompletedHandler::create(Box::new(move |_, liste| {
+                if let Some(liste) = liste {
+                    let mut nombre = 0;
+                    liste.Count(&mut nombre)?;
+                    for i in 0..nombre {
+                        let cookie = liste.GetValueAtIndex(i)?;
+                        let mut domaine = PWSTR::null();
+                        cookie.Domain(&mut domaine)?;
+                        if service.possede(&take_pwstr(domaine)) {
+                            g.DeleteCookie(&cookie)?;
+                        }
+                    }
+                }
+                let restent = Rc::new(Cell::new(service.origines().len()));
+                for origine in service.origines() {
+                    let demande = serde_json::json!({ "origin": origine, "storageTypes": "all" });
+                    let (restent, fini) = (restent.clone(), fini.clone());
+                    page.CallDevToolsProtocolMethod(
+                        w!("Storage.clearDataForOrigin"),
+                        &HSTRING::from(demande.to_string()),
+                        &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                            move |_, _| {
+                                restent.set(restent.get() - 1);
+                                if restent.get() == 0 {
+                                    fini();
+                                }
+                                Ok(())
+                            },
+                        )),
+                    )?;
+                }
+                Ok(())
+            })),
+        )
+    }
+}
+
 /// Cookies, connexions, données et cache de tous les sites du profil de cette vue.
 pub fn effacer_donnees(vue: &WebView, fini: impl FnOnce() + 'static) -> Result<()> {
     // SAFETY: la vue est vivante et appartient à ce fil.
@@ -1475,16 +1799,23 @@ pub fn effacer_donnees(vue: &WebView, fini: impl FnOnce() + 'static) -> Result<(
     }
 }
 
-/// L'historique que le moteur garde de son côté (liens déjà visités).
-pub fn effacer_historique(vue: &WebView, fini: impl FnOnce() + 'static) -> Result<()> {
+/// L'historique que le moteur garde de son côté (liens déjà visités), entre ces moments.
+pub fn effacer_historique(
+    vue: &WebView,
+    de: u64,
+    a: u64,
+    fini: impl FnOnce() + 'static,
+) -> Result<()> {
     // SAFETY: la vue est vivante et appartient à ce fil.
     unsafe {
         vue.webview()
             .cast::<ICoreWebView2_13>()?
             .Profile()?
             .cast::<ICoreWebView2Profile2>()?
-            .ClearBrowsingData(
+            .ClearBrowsingDataInTimeRange(
                 COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
+                de as f64,
+                a as f64,
                 &ClearBrowsingDataCompletedHandler::create(Box::new(|_| {
                     fini();
                     Ok(())
@@ -1725,6 +2056,12 @@ mod tests {
             raccourci(0x27, false, false, true),
             Some(Raccourci::Suivant)
         );
+    }
+
+    #[test]
+    fn le_base64_vide_ou_faux_ne_rend_rien() {
+        assert_eq!(de_base64("JVBERi0=").unwrap(), b"%PDF-");
+        assert_eq!([de_base64(""), de_base64("é*")], [None, None]);
     }
 
     #[test]

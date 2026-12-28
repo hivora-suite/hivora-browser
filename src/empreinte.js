@@ -8,6 +8,7 @@
   const parents = location.ancestorOrigins;
   let hote = "";
   try { hote = new URL(parents?.length ? parents[parents.length - 1] : location.href).hostname.replace(/^www\./, ""); } catch {}
+  if (hote === "hivora-pdf.localhost") return; // notre éditeur : ses images doivent rester exactes
   if (LIBRES.some((l) => hote === l || hote.endsWith(`.${l}`))) return;
 
   let graine = 2166136261;

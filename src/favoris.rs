@@ -275,7 +275,7 @@ impl Favoris {
 /// Un fichier abîmé est mis de côté, jamais effacé. Celui d'une version plus récente n'est pas touché.
 fn charger(dossier: &Path) -> io::Result<Contenu> {
     let chemin = dossier.join(FICHIER);
-    let texte = match fs::read(&chemin) {
+    let texte = match fichiers::lire(&chemin) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Contenu::default()),
         Err(e) => return Err(e),

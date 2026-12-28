@@ -180,7 +180,8 @@ mod tests {
 
     #[test]
     fn une_mauvaise_reponse_garde_la_bonne_liste() {
-        let d = std::env::temp_dir().join(format!("hivora-listes-{}", std::process::id()));
+        let racine = std::env::temp_dir().join(format!("hivora-listes-{}", std::process::id()));
+        let d = racine.join("filtres");
         assert!(preparer(&d).is_none());
         let bonne = |_: &str, etag: &str| {
             assert_eq!(etag, "");

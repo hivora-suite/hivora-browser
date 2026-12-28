@@ -1,0 +1,10 @@
+/* Par-dessus la feuille de PDF.js : nos couleurs (celles de `ui/style.css`), ce qui ne sert pas ici, et l'avis de fermeture. */
+:root {
+  --body-bg-color: light-dark(oklch(0.925 0.006 85), oklch(0.17 0.003 270)) !important;
+  --toolbar-bg-color: light-dark(oklch(0.978 0.004 85), oklch(0.24 0.004 270)) !important;
+  --doorhanger-bg-color: light-dark(oklch(0.978 0.004 85), oklch(0.245 0.004 270)) !important;
+}
+#secondaryOpenFile, #viewBookmark, #viewBookmarkSeparator { display: none !important; }
+#hivora-avis { position: fixed; z-index: 100000; left: 50%; bottom: 28px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); display: flex; align-items: center; gap: 16px; padding: 12px 12px 12px 20px; border: 1px solid light-dark(oklch(0.81 0.009 85), oklch(0.325 0.005 270)); border-radius: 16px; background: light-dark(oklch(0.978 0.004 85), oklch(0.245 0.004 270)); color: light-dark(oklch(0.2 0.012 60), oklch(0.95 0.003 270)); font: 14px system-ui; box-shadow: 0 12px 30px oklch(0 0 0 / 0.4); }
+#hivora-avis[hidden] { display: none; }
+#hivora-avis button { padding: 8px 16px; border: 0; border-radius: 10px; background: light-dark(oklch(0.72 0.15 70), oklch(0.8 0.16 76)); color: oklch(0.2 0.03 60); font: 600 14px system-ui; cursor: pointer; }

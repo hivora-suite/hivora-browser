@@ -11,7 +11,7 @@ use crate::espaces::Couleur;
 use crate::fichiers;
 
 const FICHIER: &str = "session.json";
-const VERROU: &str = "session.verrou";
+pub const VERROU: &str = "session.verrou";
 const VERSION: u32 = 1;
 /// Une coupure de courant perd au plus ça.
 const DELAI: Duration = Duration::from_secs(2);
@@ -119,7 +119,7 @@ fn prendre(dossier: &Path) -> io::Result<(File, Contenu)> {
     let verrou = File::create(dossier.join(VERROU))?;
     verrou.try_lock()?;
     let fichier = dossier.join(FICHIER);
-    let octets = match fs::read(&fichier) {
+    let octets = match fichiers::lire(&fichier) {
         Ok(o) => o,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((verrou, Contenu::default())),
         Err(e) => return Err(e),

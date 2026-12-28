@@ -1,7 +1,5 @@
 //! Protection contre l'empreinte (`empreinte.js`), au choix dans les réglages.
 
-use std::hash::{BuildHasher, Hasher, RandomState};
-
 use serde_json::json;
 
 const SCRIPT: &str = include_str!("empreinte.js");
@@ -11,11 +9,17 @@ pub struct Empreinte {
     secret: String,
 }
 
+/// Seize chiffres imprévisibles.
+pub fn hasard() -> String {
+    let mut octets = [0; 8];
+    crate::plateforme::hasard(&mut octets);
+    format!("{:016x}", u64::from_le_bytes(octets))
+}
+
 impl Empreinte {
     pub fn nouvelle() -> Self {
-        let hasard = || RandomState::new().build_hasher().finish();
         Self {
-            secret: format!("{:016x}{:016x}", hasard(), hasard()),
+            secret: format!("{}{}", hasard(), hasard()),
         }
     }
 

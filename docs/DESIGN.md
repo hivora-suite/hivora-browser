@@ -4,7 +4,7 @@ Validée sur `docs/maquettes/index.html`, puis `docs/maquettes/espaces.html` (es
 
 ## Règles
 
-- **Le chat, pas l'abeille** : logo de `hivora-hub/app/icon.svg`. Ni alvéole, ni hexagone. Pas de chat qui marche : essayé, puis retiré à la demande de l'utilisateur.
+- **La planète** : logo propre au navigateur (`ui/logo.svg`), sur le miel du Hub, qui garde son chat. Ni abeille, ni alvéole, ni hexagone. Après un changement, refaire `assets/hivora.ico` (16, 32, 48 et 256 px). Pas de chat qui marche : essayé, puis retiré à la demande de l'utilisateur.
 - Thème clair : jetons du Hub. Thème sombre : **propre au navigateur** (choix de l'utilisateur), Graphite d'origine ou Nuit bleue : une seule teinte partout, traits discrets. Le thème suit le système, sauf choix contraire.
 - **Peu de boutons** : le navigateur est pour tout le monde. Une action = un seul endroit visible ; le reste va dans le menu ou le clic droit. Retirer et supprimer n'apparaissent qu'au survol ou au clavier.
 - **L'espace se voit** : sa couleur (cinq, `--nav-*` du Hub) remplit le bloc en haut à gauche et teinte ce qui entoure le site (à peine en sombre).
@@ -31,8 +31,10 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 - Clic droit sur un onglet, ou sur plusieurs choisis avec Maj ou Ctrl : les fermer, ou fermer tous les autres de l'espace, ceux au repos compris. Le nombre est écrit. Ctrl+Maj+T, ou la dernière ligne du clic droit, rouvre ce qui a été fermé : d'un coup si c'était d'un seul geste.
 - Un favori glissé entre deux autres prend cette place : un trait miel la montre. Au clavier, Alt+↑ et Alt+↓ dans le volet.
 - Menu en trois groupes : ouvrir (onglet, fenêtre privée), retrouver (favoris, historique, téléchargements), le reste (espaces, imprimer, réglages, quitter).
-- Une extension montre ce qu'elle pourra faire avant d'être installée, le plus grave en rouge. Son bouton est dans la barre, à gauche des nôtres.
+- Une extension montre ce qu'elle pourra faire avant d'être installée, le plus grave en rouge. Notre bouton (pièce de puzzle) ouvre un menu : ouvrir une extension, l'épingler ou non, en ajouter, les gérer. Une extension épinglée a son bouton dans la barre, à gauche des nôtres. « Ajouter » ouvre le Chrome Web Store ; sur la page d'une extension, « Ajouter à Hivora » est dans la barre d'adresse, et le bouton de Google sur la page fait pareil (`src/store.js`). Gérer celles qui sont installées : menu, Extensions.
 - Une fenêtre privée a tout son cadre en violet et dit sur son accueil ce qui est oublié, et ce qui ne l'est pas.
+- Bouton des comptes dans la barre : vide au départ ; « Ajouter un compte » demande le service (Google, Outlook, Infomaniak, Proton), ouvre sa connexion et crée sa ligne. Toutes les lignes sont pareilles : mails, fichiers, gérer, retirer (second clic demandé). Google a une ligne par compte connecté, avec son adresse. Pas dans une fenêtre privée.
+- PDF : l'éditeur remplit l'onglet, avec nos couleurs sur la barre d'outils de PDF.js. « Ouvrir un PDF » est dans le menu ; un PDF téléchargé s'ouvre aussi dans l'éditeur. L'avis de fermeture propose « Enregistrer ».
 - Cadenas au début de l'adresse, rouge si la connexion n'est pas chiffrée : connexion, certificat, cookies. Effacer des données demande toujours un second clic.
 - Droits d'un site : bouton dans la barre d'adresse seulement si le site a demandé quelque chose ou a un droit ; fond miel s'il en a un. Aucune question ne s'ouvre toute seule. Les réglages listent les sites autorisés.
 - Pendant la frappe d'une adresse ou d'une recherche : six propositions au plus (favoris, onglets ouverts, historique de l'espace). La première ligne est ce que fait Entrée : toujours ce qui est tapé. Flèches ou clic pour le reste, Échap ferme.
@@ -43,6 +45,10 @@ Les tailles sont à la fois dans `ui/style.css` et `src/fenetre.rs`.
 ## Volets
 
 Menu, réglages, historique et téléchargements s'ouvrent dans un volet de 340 px **à côté** du site (un site est toujours dessiné par-dessus l'interface). Il glisse en 260 ms, à l'ouverture comme à la fermeture ; sur l'accueil, le fond ne bouge pas, seul le texte se décale. Échap ou le même bouton le ferme. Dans celui des favoris, un favori se range en le glissant sur un dossier, ou par son bouton « ⋯ » (aussi au clic droit). Fenêtre trop étroite : le volet prend la place du site.
+
+Historique, sur le modèle de Firefox : Aujourd'hui et Hier dépliés, puis 7 derniers jours, ce mois-ci et chaque mois, repliés avec leur nombre de pages. Une page y est une fois par période. La corbeille d'une période, ou « Effacer une période… » en bas, demande quoi effacer (1, 2 ou 4 heures, aujourd'hui, dates précises, tout) et dit combien de pages avant de confirmer. Pendant une recherche, tout est déplié et les corbeilles disparaissent.
+
+Réglages : quatre catégories repliées (Apparence, Démarrage et recherche, Vie privée, Vos données), chacune avec une ligne qui dit ce qu'elle contient. Une seule ouverte à la fois, son titre reste en haut. Un nouveau réglage va dans l'une d'elles.
 
 ## De l'accueil au site
 
@@ -64,9 +70,10 @@ L'étoile (ou Ctrl+D) ajoute la page tout de suite, puis ouvre son panneau : nom
 
 ## Météo
 
-Maquette : `docs/maquettes/meteo.html`. Une carte par ville sous la recherche, six au plus, à la couleur de son ciel (soleil, nuit, éclaircies, nuages, brouillard, pluie, neige, orage), en texte blanc de contraste AA. Un clic ouvre une bulle : huit heures, cinq jours, heure de mise à jour, source, « Retirer cette ville ». Sans ville : un seul petit bouton. Animations figées avec le réglage du profil ou celui du système. Une ancienne prévision reste affichée en cas de panne.
+Maquette : `docs/maquettes/meteo.html`. Une carte par ville sous la recherche, six au plus, à la couleur de son ciel (soleil, nuit, éclaircies, nuages, brouillard, pluie, neige, orage), en texte blanc de contraste AA. Un clic ouvre une bulle : huit heures, cinq jours, heure de mise à jour, source. Les villes se choisissent et se retirent dans le volet du profil (photo de l'accueil) ; sans ville, l'accueil ne montre rien. Animations figées avec le réglage du profil ou celui du système. Une ancienne prévision reste affichée en cas de panne.
 
 ## Vue scindée
 
+- Pas de bouton dans la barre : clic droit sur un onglet.
 - Les deux pages ont un contour de 2 px, miel pour l'active ; la poignée reste ainsi au milieu. Leurs onglets se touchent, séparés par un trait miel ; 4 px entre les autres onglets, 8 px autour d'une paire. Un onglet de dehors et un des deux, choisis ensemble, s'échangent au clic droit ; avec Maj, ce sont le premier et le dernier cliqués.
 - Séparation : souris, flèches du clavier, double-clic ou Entrée pour moitié-moitié ; jamais moins d'un quart.

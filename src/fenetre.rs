@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::process;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,10 +26,11 @@ use crate::adresse;
 use crate::bilan::Bilan;
 use crate::blocage::{self, Bloqueur, Page};
 use crate::commandes::{self, Commande, Raccourci, Volet};
+use crate::comptes::{self, Service};
 use crate::droits::{Droits, origine};
 use crate::empreinte::Empreinte;
 use crate::espaces::{Espaces, PERSONNEL};
-use crate::extensions::{self, Extension, Extensions, Source, Suite};
+use crate::extensions::{self, Extension, Extensions, Suite};
 use crate::favoris::{Favori, Favoris};
 use crate::fichiers;
 use crate::historique::{Historique, Visite};
@@ -36,6 +38,7 @@ use crate::import;
 use crate::listes;
 use crate::meteo::{self, Meteo};
 use crate::onglets::{Erreur, Id, Onglet, Onglets, Paire};
+use crate::pdf::{self, Pdfs};
 use crate::plateforme::{self, Fin, INTERFACE, PANNEAU, Signal};
 use crate::profil::Profil;
 use crate::reglages::Reglages;
@@ -53,6 +56,23 @@ const REPOS: f64 = 33.0;
 const RAIL: f64 = 60.0;
 const COLONNE: f64 = 232.0;
 const VOLET: f64 = 340.0;
+/// Ce qu'une extension ouvre va dans un onglet, ses propres pages comprises (réglages, coffre). Jamais dans une
+/// fenêtre du moteur : il plante si la vue qui l'a demandée se ferme aussitôt, ce que fait la petite fenêtre.
+fn fenetre_d_extension(url: String, canal: &EventLoopProxy<Evenement>) -> NewWindowResponse {
+    _ = canal.send_event(Evenement::LienExtension(url));
+    NewWindowResponse::Deny
+}
+
+const GOOGLE: &str = "https://accounts.google.com/";
+/// La demande que fait Chrome lui-même. Non documentée : l'interface accepte une réponse illisible.
+const DEMANDER_LES_COMPTES: &str = r#"fetch("/ListAccounts?gpsia=1&source=ChromiumBrowser&json=standard", { method: "POST", body: " " }).then((r) => r.ok ? r.text() : "").catch(() => "").then((t) => window.ipc.postMessage(t))"#;
+/// Prévient Google, pour que la session ne vaille plus nulle part. Sans réponse, on efface quand même.
+const QUITTER_GOOGLE: &str = r#"fetch("/Logout", { mode: "no-cors", signal: AbortSignal.timeout(5000) }).catch(() => {}).then(() => window.ipc.postMessage(""))"#;
+
+const STORE: &str = "https://chromewebstore.google.com/";
+/// Ce que `store.js` demande d'ouvrir pour prévenir. Rien ne s'ouvre, et d'un autre site rien ne se passe.
+const SIGNAL_STORE: &str = "https://chromewebstore.google.com/hivora-ajouter";
+
 /// La fenêtre d'une extension.
 const EXTENSION: (f64, f64) = (400.0, 600.0);
 /// Moins large que ça, le site laisse toute la place au volet.
@@ -148,9 +168,18 @@ pub struct Navigateur {
     certificat: Vec<u8>,
     /// Une vue sans page, le temps d'effacer les données d'un espace qui n'en a pas d'autre.
     menage: Option<WebView>,
+    /// Une vue vide et cachée par espace où une extension est active. Sans elle, le moteur arrête le profil
+    /// avec sa dernière page alors que l'extension y travaille, et plus aucune page ne s'y charge.
+    gardiennes: HashMap<String, WebView>,
+    /// Cachée, le temps de demander à Google les comptes connectés.
+    comptes: Option<WebView>,
+    /// Cette page doit d'abord déconnecter l'espace.
+    quitte_google: bool,
     extensions: Extensions,
     /// Prête, mais pas encore acceptée.
     proposee: Option<Extension>,
+    /// Les mises à jour qui poseront leur question ensuite.
+    a_proposer: Vec<Extension>,
     /// Les espaces dont les extensions sont comme il faut.
     accordes: HashSet<String>,
     /// La petite fenêtre des extensions, et celle qui l'occupe.
@@ -185,6 +214,7 @@ pub struct Navigateur {
     glissements: RefCell<HashMap<Id, Glissement>>,
     /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
     prevenue: bool,
+    pdfs: Pdfs,
     plein_ecran: bool,
     quitter: bool,
 }
@@ -252,6 +282,13 @@ impl Navigateur {
         } else {
             Session::ouvrir(plateforme::dossier_donnees())
         };
+        if session.tenue() {
+            let racine = plateforme::dossier_donnees();
+            let dossiers = espaces.liste().iter().map(|e| espaces.dossier(&e.id));
+            for d in dossiers.chain([racine]).filter(|d| d.is_dir()) {
+                signaler_echec(fichiers::proteger(&d));
+            }
+        }
         if !reglages.accueil {
             onglets.reprendre(contenu, |e| espaces.existe(e));
             onglets.reveiller(maintenant());
@@ -275,8 +312,12 @@ impl Navigateur {
             empreinte: Empreinte::nouvelle(),
             certificat: Vec::new(),
             menage: None,
+            gardiennes: HashMap::new(),
+            comptes: None,
+            quitte_google: false,
             extensions: Extensions::lire(plateforme::dossier_donnees()),
             proposee: None,
+            a_proposer: Vec::new(),
             accordes: HashSet::new(),
             fenetre_extension,
             ouverte: None,
@@ -300,6 +341,7 @@ impl Navigateur {
             posees: RefCell::default(),
             glissements: RefCell::default(),
             prevenue: false,
+            pdfs: Pdfs::nouveau(plateforme::dossier_donnees()),
             plein_ecran: false,
             quitter: false,
         };
@@ -322,6 +364,10 @@ impl Navigateur {
 
     /// Quitter coupe les téléchargements : la première demande les montre, la seconde quitte.
     pub fn demander_a_quitter(&mut self) {
+        let modifies = self.pdfs.modifies();
+        if let Some(id) = modifies.into_iter().find(|id| self.pdfs.a_prevenir(*id)) {
+            return self.prevenir_du_pdf(id);
+        }
         if self.telechargements.nombre_en_cours() == 0 || self.prevenue {
             self.quitter = true;
             return;
@@ -431,7 +477,8 @@ impl Navigateur {
             self.veilles.remove(&onglet);
             self.a_defiler.remove(&onglet);
         }
-        self.onglets.oublier_les_fermes(id);
+        vues.extend(self.gardiennes.remove(id));
+        self.onglets.oublier_les_fermes(id, |_| false);
         // Seule une vue du profil peut l'effacer.
         if vues.is_empty() {
             let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
@@ -451,6 +498,61 @@ impl Navigateur {
     }
 
     /// Une page compte une fois chargée, ou quand elle change d'adresse et de titre sans se recharger.
+    /// Ses modifications ne sont pas enregistrées : l'éditeur le dit, et la fermeture attend un second clic.
+    fn prevenir_du_pdf(&mut self, id: Id) {
+        if let Some(o) = self.onglets.trouver(id).map(|o| o.espace.clone())
+            && o != self.espaces.actif()
+        {
+            self.commander(Commande::ChangerEspace { id: o });
+        }
+        self.onglets.activer(id);
+        self.changer_d_onglet();
+        self.actualiser();
+        noter(
+            self.vues
+                .get(&id)
+                .map(|v| v.evaluate_script("hivoraPrevenir()")),
+        );
+    }
+
+    /// Un PDF du PC, dans un onglet neuf. Le reste est ignoré.
+    pub fn ouvrir_pdf(&mut self, chemin: &Path) {
+        let pdf = chemin
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        let entier = std::path::absolute(chemin)
+            .ok()
+            .filter(|c| pdf && c.is_file());
+        if let Some(url) = entier.and_then(|c| url::Url::from_file_path(c).ok()) {
+            let id = self.onglets.ouvrir(false);
+            self.aller(id, url.into());
+            self.changer_d_onglet();
+            self.actualiser();
+        }
+    }
+
+    /// L'afficheur du moteur ne sait pas modifier : l'éditeur prend sa place, dans le même onglet.
+    fn chercher_un_pdf(&mut self, id: Id) {
+        let Some(vue) = self.vues.get(&id) else {
+            return;
+        };
+        let url = vue.url().unwrap_or_default();
+        let vers = self.canal.clone();
+        let fichier = url::Url::parse(&url).ok().filter(|u| u.scheme() == "file");
+        if let Some(chemin) = fichier.and_then(|u| u.to_file_path().ok()) {
+            let petit = std::fs::metadata(&chemin).is_ok_and(|m| m.len() <= pdf::TAILLE_MAX as u64);
+            if let Some(octets) = petit.then(|| std::fs::read(chemin).ok()).flatten()
+                && octets.windows(5).take(1024).any(|o| o == b"%PDF-")
+            {
+                _ = vers.send_event(Evenement::Pdf(id, url, octets));
+            }
+        } else if adresse::est_web(&url) && self.pdfs.origine(&url).is_none() {
+            signaler_echec(plateforme::lire_pdf(vue, move |octets| {
+                _ = vers.send_event(Evenement::Pdf(id, url.clone(), octets))
+            }));
+        }
+    }
+
     fn noter_visite(&mut self, id: Id) {
         let Some(o) = self.onglets.trouver(id) else {
             return;
@@ -503,6 +605,7 @@ impl Navigateur {
                     }
                     Geste::Fermer { defilement } => {
                         self.vues.remove(&id);
+                        self.pdfs.oublier(id); // relu au retour
                         self.pages.remove(&id);
                         self.veilles.remove(&id);
                         self.a_defiler.insert(id, defilement);
@@ -608,10 +711,8 @@ impl Navigateur {
             Evenement::Extension(suite, seule) => return self.proposer(suite, seule),
             Evenement::VerifierExtensions => {
                 // Deux fenêtres ouvertes ne cherchent pas deux fois.
-                if self.session.tenue()
-                    && let Some(version) = self.extensions.a_verifier(maintenant())
-                {
-                    self.preparer_extension(Source::Bitwarden, version.into(), true);
+                if self.session.tenue() {
+                    self.preparer_extensions(self.extensions.a_verifier(maintenant()), true);
                 }
                 return;
             }
@@ -619,6 +720,12 @@ impl Navigateur {
                 // À l'ouverture, le clavier passe du cadre à la page : elle n'est pas quittée pour autant.
                 if !clavier || !plateforme::est_active(&self.fenetre_extension) {
                     self.fermer_extension();
+                }
+                return;
+            }
+            Evenement::LargeurExtension(voulue) => {
+                if self.ouverte.is_some() {
+                    self.elargir_extension(voulue);
                 }
                 return;
             }
@@ -693,6 +800,68 @@ impl Navigateur {
                     eprintln!("échec : filtres refusés");
                 }
             }
+            Evenement::Pdf(id, url, octets) => {
+                // L'onglet a pu partir ailleurs entre-temps.
+                if let Some(vue) = self.vues.get(&id)
+                    && vue.url().is_ok_and(|u| u == url)
+                {
+                    let editeur = self.pdfs.ouvrir(id, &url, octets);
+                    // `replace` : « Précédent » ne retombe pas sur l'afficheur, qui ramènerait ici.
+                    let script = format!("location.replace({})", json!(editeur));
+                    noter(Some(vue.evaluate_script(&script)));
+                }
+                return;
+            }
+            Evenement::PdfChoisi(chemin) => self.ouvrir_pdf(&chemin),
+            Evenement::ComptesPrets => {
+                let script = match self.quitte_google {
+                    true => QUITTER_GOOGLE,
+                    false => DEMANDER_LES_COMPTES,
+                };
+                noter(self.comptes.as_ref().map(|v| v.evaluate_script(script)));
+                return;
+            }
+            Evenement::Comptes(_) if self.quitte_google => {
+                self.quitte_google = false;
+                self.oublier_service(Service::Google);
+                return;
+            }
+            Evenement::Oublie(service) => {
+                for o in self.onglets.liste() {
+                    if crate::blocage::site(&o.adresse).is_some_and(|h| service.possede(&h)) {
+                        noter(self.vues.get(&o.id).map(WebView::reload));
+                    }
+                }
+                if service == Service::Google {
+                    self.chercher_les_comptes(); // Google confirme
+                } else {
+                    noter(Some(self.interface.evaluate_script("serviceRetire()")));
+                }
+                return;
+            }
+            Evenement::Comptes(reponse) => {
+                self.comptes = None;
+                let script = format!("afficherComptes({})", json!(reponse));
+                noter(Some(self.interface.evaluate_script(&script)));
+                return;
+            }
+            Evenement::AjouterDuStore(id) => {
+                if id == self.id_actif() {
+                    noter(Some(self.interface.evaluate_script("ajouterDuStore()")));
+                }
+                return;
+            }
+            Evenement::LienExtension(url) => {
+                let la_sienne = |e: &Extension| {
+                    let page = url.strip_prefix("chrome-extension://");
+                    e.actif && page.is_some_and(|p| p.split('/').next() == Some(&e.id))
+                };
+                if !adresse::est_web(&url) && !self.extensions.liste().iter().any(la_sienne) {
+                    return;
+                }
+                let id = self.onglets.ouvrir_depuis(self.id_actif());
+                self.aller(id, url);
+            }
             Evenement::Lien(origine, url) => {
                 let id = self.onglets.ouvrir_depuis(origine);
                 self.aller(id, url);
@@ -724,7 +893,9 @@ impl Navigateur {
                 self.onglets.ouvrir(true);
                 self.changer_d_onglet();
             }
+            Commande::Fermer { id } if self.pdfs.a_prevenir(id) => self.prevenir_du_pdf(id),
             Commande::Fermer { id } => {
+                self.pdfs.oublier(id);
                 self.onglets.fermer(id);
                 self.lacher_vue(id);
                 // Le dernier onglet quitte, mais pas en coupant un téléchargement sans le dire.
@@ -796,13 +967,15 @@ impl Navigateur {
                 self.ouvrir_volet(Some(nom).filter(|v| self.volet != Some(*v)))
             }
             Commande::FermerVolet => self.ouvrir_volet(None),
-            Commande::ChercherHistorique { texte } => match self.historique().chercher(&texte) {
-                Ok(liste) => noter(Some(
-                    self.interface
-                        .evaluate_script(&format!("afficherHistorique({})", json!(liste))),
-                )),
-                Err(e) => eprintln!("historique : {e}"),
-            },
+            Commande::ChercherHistorique { texte, debuts, max } => {
+                match self.historique().chercher(&texte, &debuts, max) {
+                    Ok(liste) => noter(Some(
+                        self.interface
+                            .evaluate_script(&format!("afficherHistorique({})", json!(liste))),
+                    )),
+                    Err(e) => eprintln!("historique : {e}"),
+                }
+            }
             Commande::RetirerVisite { adresse } => {
                 signaler_echec(self.historique().retirer(&adresse));
                 noter(Some(self.interface.evaluate_script("chercherVisites()")));
@@ -830,20 +1003,57 @@ impl Navigateur {
                         .evaluate_script(&format!("suggestions({reponse})")),
                 ));
             }
-            Commande::EffacerHistorique => {
-                signaler_echec(self.historique().effacer());
-                self.onglets.oublier_les_fermes(self.espaces.actif());
+            Commande::CompterHistorique { de, a } => {
+                let nombre = self.historique().compter(&(de..a.unwrap_or(u64::MAX)));
+                let script = format!("afficherCompte({})", nombre.unwrap_or_default());
+                noter(Some(self.interface.evaluate_script(&script)));
+            }
+            Commande::EffacerHistorique { de, a } => {
+                match self
+                    .historique()
+                    .effacer_entre(&(de..a.unwrap_or(u64::MAX)))
+                {
+                    // Un onglet fermé dont la page n'est plus dans l'historique la trahirait.
+                    Ok(reste) => self
+                        .onglets
+                        .oublier_les_fermes(self.espaces.actif(), |adresse| {
+                            reste.contains(adresse.split('#').next().unwrap_or_default())
+                        }),
+                    Err(e) => eprintln!("historique : {e}"),
+                }
                 // Le moteur garde le sien par profil : il faut une vue de cet espace.
                 let vers = self.canal.clone();
                 if let Some(vue) = self.vue_de_l_espace() {
-                    signaler_echec(plateforme::effacer_historique(vue, move || {
-                        _ = vers.send_event(Evenement::Efface(false))
-                    }));
+                    signaler_echec(plateforme::effacer_historique(
+                        vue,
+                        de,
+                        a.unwrap_or_else(|| maintenant() + 1),
+                        move || _ = vers.send_event(Evenement::Efface(false)),
+                    ));
                 }
                 noter(Some(self.interface.evaluate_script("chercherVisites()")));
             }
+            Commande::OuvrirProfil => {
+                let dossier = self.espaces.dossier(self.espaces.actif());
+                // Un espace où rien n'a encore été gardé n'a pas de dossier.
+                let ouvert = std::fs::create_dir_all(&dossier)
+                    .and_then(|()| plateforme::ouvrir_fichier(&dossier));
+                signaler_echec(ouvert);
+            }
+            Commande::ChoisirPdf => {
+                let (fenetre, vers) = (plateforme::numero(&self.fenetre), self.canal.clone());
+                std::thread::spawn(move || {
+                    if let Some(chemin) = plateforme::choisir_pdf(fenetre) {
+                        _ = vers.send_event(Evenement::PdfChoisi(chemin));
+                    }
+                });
+            }
             Commande::OuvrirFichier { id } => {
                 if let Some(t) = self.telechargements.trouver(id) {
+                    let pdf = t.chemin.extension();
+                    if pdf.is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+                        return self.ouvrir_pdf(&t.chemin);
+                    }
                     signaler_echec(plateforme::ouvrir_fichier(&t.chemin));
                 }
             }
@@ -1098,6 +1308,25 @@ impl Navigateur {
                 let ouverte = hivora.and_then(|h| process::Command::new(h).arg("--prive").spawn());
                 signaler_echec(ouverte.map(drop));
             }
+            // Un retrait en cours finit par donner la liste lui aussi.
+            Commande::ChercherComptes => {
+                self.montrer_les_services();
+                if !self.quitte_google {
+                    self.chercher_les_comptes();
+                }
+            }
+            Commande::AjouterCompte { service } => self.changer_les_services(service, true),
+            Commande::RetirerComptes {
+                service: Service::Google,
+            } => {
+                self.changer_les_services(Service::Google, false);
+                self.quitte_google = true;
+                self.chercher_les_comptes();
+            }
+            Commande::RetirerComptes { service } => {
+                self.changer_les_services(service, false);
+                self.oublier_service(service);
+            }
             Commande::Examiner => {
                 let id = self.id_actif();
                 self.certificat.clear();
@@ -1132,6 +1361,7 @@ impl Navigateur {
             | Commande::AccepterExtension
             | Commande::RefuserExtension
             | Commande::ActiverExtension { .. }
+            | Commande::EpinglerExtension { .. }
             | Commande::SupprimerExtension { .. }
             | Commande::OuvrirExtension { .. }
                 if fichiers::prive() => {}
@@ -1139,7 +1369,7 @@ impl Navigateur {
                 self.refuser_extension();
                 let deja = self.extensions.liste().iter().find(|e| e.source == source);
                 let version = deja.map(|e| e.version.clone()).unwrap_or_default();
-                self.preparer_extension(source, version, false);
+                self.preparer_extensions(vec![(source, version)], false);
             }
             Commande::AccepterExtension => {
                 if let Some(e) = self.proposee.take() {
@@ -1150,12 +1380,13 @@ impl Navigateur {
                         signaler_echec(self.extensions.activer(&id, false));
                         "refusee"
                     });
+                    self.proposer_la_suivante();
                     self.montrer_extensions(echec);
                 }
             }
             Commande::RefuserExtension => {
-                signaler_echec(self.extensions.noter_verification(maintenant())); // pas avant demain
                 self.refuser_extension();
+                self.proposer_la_suivante();
                 self.montrer_extensions(None);
             }
             Commande::ActiverExtension { id, oui } => {
@@ -1165,6 +1396,10 @@ impl Navigateur {
                     "refusee"
                 });
                 self.montrer_extensions(echec);
+            }
+            Commande::EpinglerExtension { id, oui } => {
+                signaler_echec(self.extensions.epingler(&id, oui));
+                self.montrer_extensions(None);
             }
             Commande::SupprimerExtension { id } => {
                 signaler_echec(self.extensions.supprimer(&id));
@@ -1285,7 +1520,7 @@ impl Navigateur {
             } => {
                 (o.retour, o.avance) = (retour, avance);
                 if adresse != "about:blank" {
-                    o.situer(adresse);
+                    o.situer(self.pdfs.origine(&adresse).unwrap_or(adresse));
                 }
             }
             Signal::Connexion(c) => {
@@ -1330,13 +1565,20 @@ impl Navigateur {
                 } else if let Some(quand) = self.attentes.get_mut(&id) {
                     *quand = (*quand).min(Instant::now() + ATTENTE_COURTE);
                 }
+                let au_store = o.adresse.starts_with(STORE) && !fichiers::prive();
                 match fin {
                     Fin::Affichee => {
+                        // Seulement ici : poser un script d'avance fait attendre l'ouverture de chaque onglet.
+                        if au_store {
+                            let script = include_str!("store.js").replace("SIGNAL", SIGNAL_STORE);
+                            noter(self.vues.get(&id).map(|v| v.evaluate_script(&script)));
+                        }
                         if let Some(y) = self.a_defiler.remove(&id) {
                             let script = format!("scrollTo(0, {y})");
                             noter(self.vues.get(&id).map(|v| v.evaluate_script(&script)));
                         }
-                        self.noter_visite(id)
+                        self.noter_visite(id);
+                        self.chercher_un_pdf(id);
                     }
                     Fin::Erreur(code) => {
                         o.erreur = Some(Erreur {
@@ -1484,6 +1726,7 @@ impl Navigateur {
             return Err("aucune vue".into());
         };
         let posees = plateforme::poser_extensions(vue, poses);
+        self.garder(&actif);
         self.menage = None;
         posees?;
         self.accordes.insert(actif.clone());
@@ -1518,46 +1761,133 @@ impl Navigateur {
                 Err(e) => eprintln!("extensions : {e}"),
             }
         }
+        self.garder(espace);
         self.accordes.insert(espace.into());
     }
 
-    fn preparer_extension(&self, source: Source, version: String, seule: bool) {
+    /// Une page vide de Google, dans le profil de l'espace : les cookies ne quittent pas le moteur.
+    fn changer_les_services(&self, service: Service, present: bool) {
+        let dossier = self.espaces.dossier(self.espaces.actif());
+        signaler_echec(comptes::changer(&dossier, service, present));
+        self.montrer_les_services();
+    }
+
+    fn montrer_les_services(&self) {
+        let liste = comptes::ajoutes(&self.espaces.dossier(self.espaces.actif()));
+        let script = format!("afficherServices({})", json!(liste));
+        noter(Some(self.interface.evaluate_script(&script)));
+    }
+
+    fn oublier_service(&mut self, service: Service) {
+        let vers = self.canal.clone();
+        if let Some(vue) = self.vue_de_l_espace() {
+            signaler_echec(plateforme::oublier_service(vue, service, move || {
+                _ = vers.send_event(Evenement::Oublie(service))
+            }));
+        }
+    }
+
+    fn chercher_les_comptes(&mut self) {
+        match self.page_de_google() {
+            Ok(vue) => self.comptes = Some(vue),
+            Err(e) => {
+                self.quitte_google = false;
+                eprintln!("comptes : {e}");
+            }
+        }
+    }
+
+    fn page_de_google(&mut self) -> Resultat<WebView> {
+        let (prete, reponse) = (self.canal.clone(), self.canal.clone());
+        let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
+        let vue = plateforme::dans_le_profil(vue, self.espaces.actif())
+            .with_visible(false)
+            .with_focused(false)
+            .with_url(format!("{GOOGLE}robots.txt"))
+            .with_navigation_handler(|url| url.starts_with(GOOGLE))
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_on_page_load_handler(move |etat, _| {
+                if matches!(etat, wry::PageLoadEvent::Finished) {
+                    _ = prete.send_event(Evenement::ComptesPrets);
+                }
+            })
+            .with_ipc_handler(move |m| {
+                _ = reponse.send_event(Evenement::Comptes(m.body().clone()));
+            })
+            .build_as_child(&self.fenetre)?;
+        Ok(vue)
+    }
+
+    fn garder(&mut self, espace: &str) {
+        let active = self.extensions.liste().iter().any(|e| e.actif);
+        if !active || self.gardiennes.contains_key(espace) {
+            return;
+        }
+        let lien = self.canal.clone();
+        let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
+        match plateforme::dans_le_profil(vue, espace)
+            // `extensions.js` la reconnaît à sa taille.
+            .with_bounds(wry::Rect {
+                position: tao::dpi::PhysicalPosition::new(0, 0).into(),
+                size: tao::dpi::PhysicalSize::new(1, 1).into(),
+            })
+            .with_visible(false)
+            .with_focused(false)
+            .with_new_window_req_handler(move |url, _| fenetre_d_extension(url, &lien))
+            .build_as_child(&self.fenetre)
+        {
+            Ok(vue) => _ = self.gardiennes.insert(espace.into(), vue),
+            Err(e) => eprintln!("extensions : {e}"),
+        }
+    }
+
+    /// `demandes` : des sources, et la version déjà installée ou rien. L'une après l'autre.
+    fn preparer_extensions(&self, demandes: Vec<(String, String)>, seule: bool) {
+        if demandes.is_empty() {
+            return;
+        }
         let fenetre = plateforme::numero(&self.fenetre);
         let vers = self.canal.clone();
         std::thread::spawn(move || {
-            let suite = extensions::preparer(
-                source,
-                &plateforme::dossier_donnees(),
-                &millisecondes().to_string(),
-                &version,
-                || plateforme::choisir_dossier(fenetre),
-            );
-            _ = vers.send_event(Evenement::Extension(suite, seule));
+            for (n, (source, version)) in demandes.iter().enumerate() {
+                let suite = extensions::preparer(
+                    source,
+                    &plateforme::dossier_donnees(),
+                    &format!("{}-{n}", millisecondes()),
+                    version,
+                    || plateforme::choisir_dossier(fenetre),
+                );
+                _ = vers.send_event(Evenement::Extension(suite, seule));
+            }
         });
     }
 
     /// `seule` : une mise à jour que personne n'a demandée. Sans nouveau droit, elle attend le prochain
-    /// démarrage : remplacer Bitwarden tout de suite refermerait le coffre. Sinon, la personne choisit.
+    /// démarrage : remplacer tout de suite un gestionnaire de mots de passe refermerait son coffre. Sinon, la personne choisit.
     fn proposer(&mut self, suite: Suite, seule: bool) {
         if seule {
+            // Hors ligne, par exemple : on réessaie dans une heure. Sinon, pas avant demain.
+            if !matches!(suite, Suite::Echec(_)) {
+                signaler_echec(self.extensions.noter_verification(maintenant()));
+            }
             match suite {
                 Suite::Prete(e) => {
+                    let mut attendent = self.proposee.iter().chain(&self.a_proposer);
+                    let attend = attendent.any(|p| p.id == e.id);
                     let version = self.extensions.trouver(&e.id).map(|e| &e.version);
                     // Supprimée, déjà mise à jour ou déjà proposée entre-temps.
-                    if version.is_none_or(|v| *v == e.version) || self.proposee.is_some() {
+                    if version.is_none_or(|v| *v == e.version) || attend {
                         return signaler_echec(self.extensions.oublier(&e));
                     }
                     if self.extensions.sans_nouveau_droit(&e) {
                         signaler_echec(self.extensions.installer(*e));
-                        signaler_echec(self.extensions.noter_verification(maintenant()));
                     } else {
-                        self.proposee = Some(*e);
+                        self.a_proposer.push(*e);
+                        self.proposer_la_suivante();
                     }
                     self.montrer_extensions(None);
                 }
-                Suite::AJour => signaler_echec(self.extensions.noter_verification(maintenant())),
-                // Hors ligne, par exemple : on réessaie dans une heure.
-                Suite::Annulee | Suite::Echec(_) => {}
+                Suite::AJour | Suite::Annulee | Suite::Echec(_) => {}
             }
             return;
         }
@@ -1577,6 +1907,18 @@ impl Navigateur {
     fn refuser_extension(&mut self) {
         if let Some(e) = self.proposee.take() {
             signaler_echec(self.extensions.oublier(&e));
+        }
+    }
+
+    fn proposer_la_suivante(&mut self) {
+        while self.proposee.is_none()
+            && let Some(e) = self.a_proposer.pop()
+        {
+            if self.extensions.trouver(&e.id).is_some() {
+                self.proposee = Some(e);
+            } else {
+                signaler_echec(self.extensions.oublier(&e)); // supprimée entre-temps
+            }
         }
     }
 
@@ -1613,21 +1955,23 @@ impl Navigateur {
         };
         let chez_elle = format!("chrome-extension://{}/", e.id);
         let adresse = format!("{chez_elle}{}", e.page);
-        let (espace, onglet) = (self.espaces.actif().to_string(), self.id_actif());
+        let espace = self.espaces.actif().to_string();
         let regardee = self.onglets.actif().filter(|o| o.montre_le_site());
         let script = extensions::script(regardee.map_or("", |o| &o.adresse));
-        let lien = self.canal.clone();
+        let (lien, mesure) = (self.canal.clone(), self.canal.clone());
         let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
         let vue = plateforme::dans_le_profil(vue, &espace)
             .with_focused(false)
             .with_devtools(cfg!(debug_assertions))
             .with_navigation_handler(move |url| url.starts_with(&chez_elle) || url == "about:blank")
-            .with_new_window_req_handler(move |url, _| {
-                if adresse::est_web(&url) {
-                    _ = lien.send_event(Evenement::Lien(onglet, url));
-                    _ = lien.send_event(Evenement::FermerExtension(false));
+            .with_ipc_handler(move |m| {
+                if let Ok(largeur) = m.body().parse() {
+                    _ = mesure.send_event(Evenement::LargeurExtension(largeur));
                 }
-                NewWindowResponse::Deny
+            })
+            .with_new_window_req_handler(move |url, _| {
+                _ = lien.send_event(Evenement::FermerExtension(false));
+                fenetre_d_extension(url, &lien)
             })
             .build(&self.fenetre_extension)?;
         self.accorder_l_espace(&espace, &vue);
@@ -1635,7 +1979,7 @@ impl Navigateur {
         plateforme::poser_script(&vue, "", &script)?;
         vue.load_url(&adresse)?;
 
-        // ponytail: la taille de Bitwarden pour toutes ; mesurer la page si une autre extension s'y voit mal.
+        // ponytail: la taille de Bitwarden pour toutes, élargie au besoin ; une plus petite garde du vide autour.
         let taille = self.taille();
         let largeur = EXTENSION.0.min(taille.width - 20.0);
         // Onglets sur le côté, le bouton est en bas de la fenêtre : elle s'ouvre alors au-dessus.
@@ -1661,7 +2005,24 @@ impl Navigateur {
         Ok(())
     }
 
-    /// Une vue de site : aucun canal vers nos commandes, aucun protocole à nous.
+    /// Son bord droit ne bouge pas, et elle reste dans la fenêtre. Chrome s'arrête aussi à 800.
+    fn elargir_extension(&mut self, voulue: f64) {
+        let max = 800.0_f64.min(self.taille().width - 20.0);
+        let [_, _, voulue, _] = self.en_pixels([0.0, 0.0, voulue.clamp(0.0, max), 0.0]);
+        let f = &self.fenetre_extension;
+        let (Ok(place), Ok(coin)) = (f.outer_position(), self.fenetre.inner_position()) else {
+            return;
+        };
+        let avant = f.inner_size();
+        let plus = voulue - avant.width as i32;
+        if plus > 0 {
+            let x = (place.x - plus).max(coin.x + 10);
+            f.set_outer_position(tao::dpi::PhysicalPosition::new(x, place.y));
+            f.set_inner_size(tao::dpi::PhysicalSize::new(voulue as u32, avant.height));
+        }
+    }
+
+    /// Une vue de site : aucun canal vers nos commandes ; le seul protocole à nous est celui des PDF (`pdf.rs`).
     fn ouvrir_vue(&mut self, id: Id, url: &str) -> Resultat<()> {
         let (titre, lien, moteur, touches) = (
             self.canal.clone(),
@@ -1670,8 +2031,10 @@ impl Navigateur {
             self.canal.clone(),
         );
         let espace = self.onglets.trouver(id).map(|o| o.espace.clone());
+        let pdfs = self.pdfs.clone();
         let vue = plateforme::regler(WebViewBuilder::new_with_web_context(&mut self.contexte));
         let vue = plateforme::dans_le_profil(vue, espace.as_deref().unwrap_or(PERSONNEL))
+            .with_custom_protocol(pdf::PROTOCOLE.into(), move |_, d| pdfs.servir(&d))
             .with_visible(false)
             .with_focused(false)
             .with_devtools(true)
@@ -1684,12 +2047,18 @@ impl Navigateur {
                 if details.size.is_some() && (adresse::est_web(&url) || url == "about:blank") {
                     return NewWindowResponse::Allow;
                 }
-                if adresse::est_web(&url) {
+                if url == SIGNAL_STORE {
+                    _ = lien.send_event(Evenement::AjouterDuStore(id));
+                } else if adresse::est_web(&url) {
                     let _ = lien.send_event(Evenement::Lien(id, url));
                 }
                 NewWindowResponse::Deny
             })
             .build_as_child(&self.fenetre)?;
+        let vers = self.canal.clone();
+        plateforme::brancher_pages_d_extension(&vue, move |url| {
+            _ = vers.send_event(Evenement::LienExtension(url))
+        })?;
         plateforme::brancher_onglet(&vue, move |s| {
             _ = moteur.send_event(Evenement::Moteur(id, s))
         })?;
@@ -1791,6 +2160,7 @@ impl Navigateur {
             "espaces": espaces,
             "prive": prive,
             "espace": self.espaces.actif(),
+            "dossier": self.espaces.dossier(self.espaces.actif()),
             "aRouvrir": self.onglets.a_rouvrir(),
             "volet": self.volet,
             "enCours": self.telechargements.nombre_en_cours(),
@@ -2090,6 +2460,7 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/" => fichier!("text/html; charset=utf-8", "index.html"),
         "/panneau" => fichier!("text/html; charset=utf-8", "panneau.html"),
         "/extensions.js" => fichier!("text/javascript; charset=utf-8", "extensions.js"),
+        "/comptes.js" => fichier!("text/javascript; charset=utf-8", "comptes.js"),
         "/suggestions.js" => {
             fichier!("text/javascript; charset=utf-8", "suggestions.js")
         }

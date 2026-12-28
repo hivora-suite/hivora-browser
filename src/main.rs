@@ -4,6 +4,7 @@ mod adresse;
 mod bilan;
 mod blocage;
 mod commandes;
+mod comptes;
 mod droits;
 mod empreinte;
 mod espaces;
@@ -16,6 +17,7 @@ mod import;
 mod listes;
 mod meteo;
 mod onglets;
+mod pdf;
 mod plateforme;
 mod profil;
 mod reglages;
@@ -24,10 +26,13 @@ mod suggestions;
 mod telechargements;
 mod veille;
 
+use std::path::PathBuf;
+
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 
 use commandes::{Commande, Raccourci};
+use comptes::Service;
 use fenetre::Navigateur;
 use meteo::{Prevision, Ville};
 use onglets::Id;
@@ -53,20 +58,40 @@ pub enum Evenement {
     Efface(bool),
     /// L'extension demandée est prête à être proposée, ou non. Vrai : personne ne l'a demandée.
     Extension(extensions::Suite, bool),
-    /// Le moment de chercher une nouvelle version de Bitwarden, si la dernière fois date.
+    /// La largeur que demande la page d'une extension, dans sa petite fenêtre.
+    LargeurExtension(f64),
+    /// La page qui demande les comptes est prête, puis la réponse de Google.
+    ComptesPrets,
+    Comptes(String),
+    /// Les cookies et données de ce service sont partis de l'espace.
+    Oublie(Service),
+    /// Le bouton d'installation du Chrome Web Store, dans cet onglet.
+    AjouterDuStore(Id),
+    /// Un site ou une de ses pages qu'une extension veut ouvrir.
+    LienExtension(String),
+    /// Le moment de chercher de nouvelles versions des extensions, si la dernière fois date.
     VerifierExtensions,
     /// La fenêtre de l'extension veut se fermer, ou (vrai) a perdu le clavier.
     FermerExtension(bool),
+    /// Le PDF affiché dans cet onglet, à cette adresse : l'éditeur prend la place.
+    Pdf(Id, String, Vec<u8>),
+    /// Un PDF du PC, choisi par la personne.
+    PdfChoisi(PathBuf),
     /// Les listes du bloqueur sont prêtes ou ont changé.
     Filtres(Vec<u8>),
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    plateforme::fermer_l_environnement();
     if std::env::args().any(|a| a == "--prive") {
         fichiers::passer_en_prive();
     }
     let boucle = EventLoopBuilder::<Evenement>::with_user_event().build();
     let mut navigateur = Navigateur::nouveau(&boucle)?;
+    // « Ouvrir avec » de Windows.
+    for chemin in std::env::args_os().skip(1).map(PathBuf::from) {
+        navigateur.ouvrir_pdf(&chemin);
+    }
 
     boucle.run(move |evenement, _, suite| {
         match evenement {

@@ -57,6 +57,9 @@ impl Bloqueur {
 
     /// `source` : le document qui demande `url`, la page elle-même ou un cadre.
     pub fn bloque(&self, page: &str, source: &str, url: &str, genre: &str) -> bool {
+        if pour_repondre(page, url) {
+            return false;
+        }
         let moteur = self.moteur.borrow();
         let Some(moteur) = moteur.as_ref().filter(|_| self.actif_sur(page)) else {
             return false;
@@ -86,6 +89,13 @@ impl Bloqueur {
         }
         css(moteur.hidden_class_id_selectors(classes, ids, &regles.exceptions))
     }
+}
+
+/// La page des cookies de Google refuse toute réponse, même « Tout refuser », si son journal est bloqué.
+fn pour_repondre(page: &str, url: &str) -> bool {
+    url.starts_with("https://play.google.com/log?")
+        && site(page)
+            .is_some_and(|s| s.starts_with("consent.google.") || s.starts_with("consent.youtube."))
 }
 
 /// Une règle par sélecteur : un sélecteur refusé n'annule pas les autres.
@@ -129,6 +139,18 @@ mod tests {
         assert!(non("https://static.journal.fr/pub.js"), "même site");
         assert!(b.bloque(PAGE, PAGE, "https://ailleurs.example/pub.js", "script"));
         assert!(non("pas une adresse"));
+    }
+
+    #[test]
+    fn la_page_des_cookies_de_google_accepte_une_reponse() {
+        let b = Bloqueur::default();
+        let regles = "||play.google.com/log\n||regie.example^\n";
+        assert!(b.charger(&Engine::new_with_list_text(regles).serialize()));
+        let journal = "https://play.google.com/log?format=json";
+        let google = "https://consent.google.com/c/o?continue=x";
+        assert!(!b.bloque(google, google, journal, "fetch"));
+        assert!(b.bloque(google, google, "https://regie.example/a.js", "script"));
+        assert!(b.bloque(PAGE, PAGE, journal, "fetch"));
     }
 
     #[test]

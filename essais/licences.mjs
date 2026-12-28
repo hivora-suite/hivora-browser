@@ -38,6 +38,7 @@ for (const p of paquets) {
   for (const f of fichiers) ajouter(qui, lire(path.join(dossier, f)));
 }
 ajouter("Microsoft WebView2 SDK", lire("assets/licences/webview2-sdk.txt"));
+for (const [nom, f] of [["PDF.js 6.5.438 (Apache-2.0)", "LICENSE"], ["PDF.js : cmaps", "web/cmaps/LICENSE"], ["PDF.js : couleurs", "web/iccs/LICENSE"], ["PDF.js : polices Foxit", "web/standard_fonts/LICENSE_FOXIT"], ["PDF.js : polices Liberation", "web/standard_fonts/LICENSE_LIBERATION"], ...["JBIG2", "OPENJPEG", "QCMS", "PDFJS_JBIG2", "PDFJS_OPENJPEG", "PDFJS_QCMS"].map((n) => [`PDF.js : ${n}`, `web/wasm/LICENSE_${n}`])]) ajouter(nom, lire(`assets/pdfjs/${f}`));
 ajouter("Outfit", lire("ui/polices/LICENSE-Outfit.txt"));
 ajouter("JetBrains Mono", lire("ui/polices/LICENSE-JetBrainsMono.txt"));
 

@@ -13,6 +13,7 @@
 <script src="meteo.js" defer></script>
 <script src="accueil.js" defer></script>
 <script src="extensions.js" defer></script>
+<script src="comptes.js" defer></script>
 </head>
 <body>
 <div id="bord"></div>
@@ -51,12 +52,13 @@
       <input id="adresse" autocomplete="off" autocapitalize="off" spellcheck="false" data-aide="adresse">
       <span id="lisible" aria-hidden="true"></span>
     </span>
+    <button type="button" id="ajouter-store" class="b" data-texte="ajouterHivora" hidden></button>
     <button type="button" id="droits" class="ic b" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"/></svg></button>
     <button type="button" id="bouclier" class="b" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path class="barre" d="M4 4l16 16"/></svg><span></span></button>
     <button type="button" id="etoile" class="ic b" aria-haspopup="menu" hidden><svg class="i g-etoile" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z"/></svg></button>
   </form>
 </div>
-<div class="z-outils" data-glisser><span id="boutons-extensions"></span><button id="scinder" class="ic b" data-aide="vueScindee"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM12 5v14"/></svg></button><button id="historique" class="ic b" data-volet="historique" data-aide="historique"><svg class="i g-historique" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.500-5.600L4.500 8.500M4.500 4v4.500H9M12 8v4.300l3 1.700"/></svg></button><button id="telechargements" class="ic b" data-volet="telechargements" data-aide="telechargements"><svg class="i g-telechargements" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></button><button id="menu" class="ic b" data-volet="menu" data-aide="menu"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button></div>
+<div class="z-outils" data-glisser><span id="boutons-extensions"></span><button id="comptes" class="ic b" aria-haspopup="dialog" aria-expanded="false" data-aide="comptes"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button><button id="b-extensions" class="ic b" aria-haspopup="dialog" aria-expanded="false" data-aide="extensionsCourt"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h3.500V7.500a2.500 2.500 0 0 1 5 0V9H17v3.500h1.500a2.500 2.500 0 0 1 0 5H17V21H5z"/></svg></button><button id="historique" class="ic b" data-volet="historique" data-aide="historique"><svg class="i g-historique" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.500-5.600L4.500 8.500M4.500 4v4.500H9M12 8v4.300l3 1.700"/></svg></button><button id="telechargements" class="ic b" data-volet="telechargements" data-aide="telechargements"><svg class="i g-telechargements" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></button><button id="menu" class="ic b" data-volet="menu" data-aide="menu"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button></div>
 <aside id="volet" hidden>
   <header><h2 id="volet-titre"></h2><button id="volet-fermer" class="fermer b" data-aide="fermerVolet">×</button></header>
   <section data-nom="menu">
@@ -69,11 +71,14 @@
     <hr>
     <button id="m-espaces" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z"/></svg><span data-texte="espacesCourt"></span></button>
     <button id="m-extensions" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h3.500V7.500a2.500 2.500 0 0 1 5 0V9H17v3.500h1.500a2.500 2.500 0 0 1 0 5H17V21H5z"/></svg><span data-texte="extensionsCourt"></span></button>
+    <button id="m-pdf" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h8l4 4V20.500H6zM14 3.500v4h4M9 16.500c2.500 0 2-4.500 3.300-4.500s-.3 3.500 2.700 3.500"/></svg><span data-texte="ouvrirPdf"></span></button>
     <button id="m-imprimer" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z"/></svg><span data-texte="imprimer"></span></button>
     <button id="m-reglages" class="b ligne"><svg class="i g-menu" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span data-texte="reglagesCourt"></span></button>
     <button id="m-quitter" class="b ligne"><svg class="i g-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v8M7 7a7 7 0 1 0 10 0"/></svg><span data-texte="quitterHivora"></span></button>
   </section>
   <section data-nom="reglages">
+    <details name="reglages" data-categorie="apparence">
+    <summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 8h6.900M12 12h8M12 16h6.900"/></svg><span><b data-texte="apparence"></b><small data-texte="apparenceNote"></small></span><svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
     <h3 data-texte="theme"></h3>
     <div class="duo" role="group" data-aide="theme"><button class="b" data-regle="theme" data-valeur="clair"><i class="v-clair"></i><span data-texte="clair"></span></button><button class="b" data-regle="theme" data-valeur="sombre"><i class="v-sombre"></i><span data-texte="sombre"></span></button><button class="b" data-regle="theme" data-valeur="auto"><i class="v-auto"></i><span data-texte="commePc"></span></button></div>
     <div id="teintes">
@@ -84,19 +89,33 @@
     <div class="duo" role="group" data-aide="onglets"><button class="b" data-regle="cote" data-valeur="false"><span data-texte="enHaut"></span></button><button class="b" data-regle="cote" data-valeur="true"><span data-texte="surLeCote"></span></button></div>
     <h3 data-texte="barreGauche"></h3>
     <div class="duo" role="group" data-aide="barreGauche"><button class="b" data-regle="rail" data-valeur="false" data-texte="masquee"></button><button class="b" data-regle="rail" data-valeur="true" data-texte="affichee"></button></div>
+    </details>
+    <details name="reglages" data-categorie="demarrageRecherche">
+    <summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.500 11a6.500 6.500 0 1 1-13 0 6.500 6.500 0 0 1 13 0zM16 16l4 4"/></svg><span><b data-texte="demarrageRecherche"></b><small data-texte="demarrageRechercheNote"></small></span><svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
     <h3 data-texte="demarrage"></h3>
     <div class="duo" role="group" data-aide="demarrage"><button class="b" data-regle="accueil" data-valeur="false"><span data-texte="mesOnglets"></span></button><button class="b" data-regle="accueil" data-valeur="true"><span data-texte="accueil"></span></button></div>
     <h3 data-texte="moteur"></h3>
     <div class="tri"><select id="moteur" class="champ" data-aide="moteur"><option value="duckDuckGo">DuckDuckGo</option><option value="brave">Brave Search</option><option value="google">Google</option><option value="bing">Bing</option><option value="qwant">Qwant</option><option value="ecosia">Ecosia</option></select></div>
+    </details>
+    <details name="reglages" data-categorie="viePrivee">
+    <summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500l7 2.500v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6z"/></svg><span><b data-texte="viePrivee"></b><small data-texte="viePriveeNote"></small></span><svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
     <h3 data-texte="empreinte"></h3>
     <p class="aide-reglage" data-texte="empreinteNote"></p>
     <div class="duo" role="group" data-aide="empreinte"><button class="b" data-regle="empreinte" data-valeur="false" data-texte="desactivee"></button><button class="b" data-regle="empreinte" data-valeur="true" data-texte="activee"></button></div>
     <h3 data-texte="droitsSites"></h3>
     <p class="aide-reglage" data-texte="droitsNote"></p>
     <ul id="sites-autorises"></ul>
+    </details>
+    <details name="reglages" data-categorie="vosDonnees">
+    <summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 7a2 2 0 0 1 2-2h4l2 2.500h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span><b data-texte="vosDonnees"></b><small data-texte="vosDonneesNote"></small></span><svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></summary>
     <h3 data-texte="donneesSites"></h3>
     <p class="aide-reglage" data-texte="donneesNote"></p>
     <div class="duo"><button id="effacer-donnees" class="b"></button></div>
+    <h3 data-texte="dossierProfil"></h3>
+    <p class="aide-reglage" data-texte="dossierNote"></p>
+    <p id="chemin-profil" class="aide-reglage"></p>
+    <div class="duo"><button id="ouvrir-profil" class="b" data-texte="ouvrirDossier"></button></div>
+    </details>
     <footer><button id="m-apropos" class="b" data-texte="apropos"></button></footer>
   </section>
   <section data-nom="apropos">
@@ -113,6 +132,9 @@
     <div class="carte-profil"><button type="button" class="b avatar choisir-photo" data-aide="choisirPhoto"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.500 20c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/></svg></button><div><label for="p-nom" data-texte="votreNom"></label><input id="p-nom" class="champ" maxlength="30" autocomplete="off" spellcheck="false"></div></div>
     <div class="photo"><button type="button" class="b choisir-photo" data-texte="choisirPhoto"></button><button type="button" class="b oter-photo" data-texte="oterPhoto" hidden></button></div>
     <div class="teintes" role="group" data-aide="couleur"></div>
+    <h3 data-texte="meteo"></h3>
+    <ul id="villes"></ul>
+    <div id="ajout-ville" class="ajout"><input id="ville" class="champ" maxlength="60" autocomplete="off" spellcheck="false" data-aide="ajouterVille" data-indice="ajouterVille"><ul id="villes-trouvees"></ul><p id="avis-ville" role="status"></p></div>
     <h3 data-texte="fondAccueil"></h3>
     <div id="fonds" role="group" data-aide="fondAccueil"></div>
     <h3 data-texte="changerFond"></h3>
@@ -122,7 +144,14 @@
   <section data-nom="historique">
     <div class="tri"><input id="chercher" class="champ" autocomplete="off" spellcheck="false" data-aide="chercher" data-indice="chercher"></div>
     <div id="visites" class="defile"></div>
-    <footer><button id="effacer" class="b"></button></footer>
+    <footer><button id="effacer" class="b" data-texte="effacerHisto"></button></footer>
+    <form id="effacement" hidden>
+      <h3 data-texte="periodeAEffacer"></h3>
+      <div id="periodes" role="group" data-aide="periodeAEffacer"></div>
+      <div id="precise"><label><span data-texte="du"></span><input id="efface-de" class="champ" type="datetime-local" required></label><label><span data-texte="au"></span><input id="efface-a" class="champ" type="datetime-local" required></label></div>
+      <p id="compte" role="status"></p>
+      <footer><button id="efface-non" class="b" type="button" data-texte="annuler"></button><button id="efface-oui" class="b sur" data-texte="effacerHistoOui"></button></footer>
+    </form>
   </section>
   <section data-nom="espaces">
     <h3 data-texte="cetEspace"></h3>
@@ -143,10 +172,10 @@
       <p id="mot-extension" role="status" hidden></p>
       <div id="extension-proposee" hidden></div>
       <ul id="liste-extensions"></ul>
-      <div id="bitwarden"><b>Bitwarden</b><p data-texte="bitwardenNote"></p><button id="ajouter-bitwarden" class="principal b" data-texte="ajouter"></button></div>
+      <p class="aide-reglage" data-texte="storeNote"></p>
       <p class="aide-reglage" data-texte="extensionsNote"></p>
     </div>
-    <footer><button id="ajouter-extension" class="b" data-texte="ajouterExtension"></button></footer>
+    <footer><button id="ouvrir-store" class="b">Chrome Web Store</button><button id="ajouter-extension" class="b" data-texte="ajouterExtension"></button></footer>
   </section>
   <section data-nom="telechargements">
     <p id="avis" role="alert" data-texte="avisQuitter" hidden></p>

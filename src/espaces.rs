@@ -1,19 +1,29 @@
 //! Les espaces, dans `espaces.json` : chacun a ses connexions, ses onglets, ses favoris et son historique.
 //! Réglages, bloqueur et téléchargements sont communs.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::fichiers;
+use crate::session::VERROU;
 
 const FICHIER: &str = "espaces.json";
-const DOSSIER: &str = "espaces";
+/// Un dossier par espace, à son `id`.
+const PROFILS: &str = "Profiles";
+/// Avant `Profiles` : Personnel avait ses fichiers à la racine, les autres un dossier ici.
+const AVANT: &str = "espaces";
+const FICHIERS_AVANT: [&str; 4] = [
+    "favoris.json",
+    "historique.jsonl",
+    "droits.json",
+    "comptes.json",
+];
 const VERSION: u32 = 1;
 const NOM_MAX: usize = 40;
-/// L'espace d'origine : il garde le profil et les fichiers d'avant les espaces. Il ne se supprime pas.
+/// L'espace d'origine : il garde le profil du moteur d'avant les espaces. Il ne se supprime pas.
 pub const PERSONNEL: &str = "personnel";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +71,11 @@ pub struct Espaces {
 
 impl Espaces {
     pub fn lire(racine: PathBuf) -> Self {
+        if !fichiers::prive()
+            && let Err(e) = migrer(&racine)
+        {
+            eprintln!("profils : {e}"); // les anciens dossiers servent encore
+        }
         let (liste, actif) = charger(&racine).unwrap_or_else(|e| {
             eprintln!("espaces : {e}");
             (retrouver(&racine), PERSONNEL.into())
@@ -86,10 +101,13 @@ impl Espaces {
 
     /// Où vont ses favoris et son historique.
     pub fn dossier(&self, id: &str) -> PathBuf {
-        if id == PERSONNEL {
+        let profils = self.racine.join(PROFILS);
+        if profils.is_dir() {
+            profils.join(id)
+        } else if id == PERSONNEL {
             self.racine.clone()
         } else {
-            self.racine.join(DOSSIER).join(id)
+            self.racine.join(AVANT).join(id)
         }
     }
 
@@ -160,6 +178,53 @@ impl Espaces {
     }
 }
 
+/// Range les fichiers d'avant dans `Profiles`. Tout est copié, le dossier prend son nom d'un coup, et seulement
+/// alors les anciens partent : une coupure ou une erreur ne perd rien.
+fn migrer(racine: &Path) -> io::Result<()> {
+    let profils = racine.join(PROFILS);
+    if profils.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(racine)?;
+    // Une autre fenêtre, peut-être d'une version d'avant, écrit encore aux anciennes places.
+    let verrou = File::create(racine.join(VERROU))?;
+    verrou.try_lock()?;
+    let neuf = racine.join("Profiles.nouveau");
+    if neuf.exists() {
+        fs::remove_dir_all(&neuf)?; // une copie coupée
+    }
+    let (avant, personnel) = (racine.join(AVANT), neuf.join(PERSONNEL));
+    fs::create_dir_all(&personnel)?;
+    if avant.is_dir() {
+        copier(&avant, &neuf)?;
+    }
+    let anciens = FICHIERS_AVANT.map(|n| (racine.join(n), personnel.join(n)));
+    for (de, vers) in anciens.iter().filter(|(de, _)| de.is_file()) {
+        copier(de, vers)?;
+    }
+    fs::rename(&neuf, &profils)?;
+    for (de, _) in anciens.iter().filter(|(de, _)| de.is_file()) {
+        fs::remove_file(de)?;
+    }
+    if avant.is_dir() {
+        fs::remove_dir_all(avant)?;
+    }
+    Ok(())
+}
+
+fn copier(de: &Path, vers: &Path) -> io::Result<()> {
+    if de.is_dir() {
+        fs::create_dir_all(vers)?;
+        for e in fs::read_dir(de)? {
+            let e = e?;
+            copier(&e.path(), &vers.join(e.file_name()))?;
+        }
+        return Ok(());
+    }
+    fs::copy(de, vers)?;
+    File::options().write(true).open(vers)?.sync_all() // sur le disque avant de retirer l'original
+}
+
 fn nettoyer(nom: &str) -> Option<String> {
     let nom: String = nom.trim().chars().take(NOM_MAX).collect();
     (!nom.is_empty()).then_some(nom)
@@ -195,7 +260,8 @@ fn colorer(liste: &mut [Espace]) {
 /// Sans fichier lisible : les deux espaces d'origine, et ceux qui ont un dossier.
 fn retrouver(racine: &Path) -> Vec<Espace> {
     let mut liste = vec![espace(PERSONNEL, ""), espace("travail", "")];
-    for dossier in fs::read_dir(racine.join(DOSSIER)).into_iter().flatten() {
+    let dossiers = [PROFILS, AVANT].map(|d| fs::read_dir(racine.join(d)));
+    for dossier in dossiers.into_iter().flatten().flatten() {
         let Ok(dossier) = dossier else { continue };
         let id = dossier.file_name().to_string_lossy().into_owned();
         if id_valide(&id) && liste.iter().all(|e| e.id != id) {
@@ -248,6 +314,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn les_fichiers_d_avant_vont_dans_profiles() {
+        let d = std::env::temp_dir().join(format!("hivora-profils-{}", std::process::id()));
+        let travail = d.join("espaces").join("travail");
+        fs::create_dir_all(&travail).unwrap();
+        fs::write(d.join("favoris.json"), "a").unwrap();
+        fs::write(d.join("reglages.json"), "commun").unwrap();
+        fs::write(travail.join("historique.jsonl"), "b").unwrap();
+        // Une copie coupée la fois d'avant.
+        fs::create_dir_all(d.join("Profiles.nouveau/personnel/favoris.json")).unwrap();
+
+        // Une fenêtre d'avant est ouverte : rien ne bouge, tout se lit.
+        let verrou = File::create(d.join(VERROU)).unwrap();
+        verrou.try_lock().unwrap();
+        let e = Espaces::lire(d.clone());
+        assert_eq!(
+            (e.dossier(PERSONNEL), e.dossier("travail")),
+            (d.clone(), travail.clone())
+        );
+        assert!(d.join("favoris.json").is_file());
+        drop(verrou);
+
+        for _ in 0..2 {
+            let e = Espaces::lire(d.clone());
+            let lu = |id: &str, n: &str| fs::read_to_string(e.dossier(id).join(n)).unwrap();
+            assert_eq!(lu(PERSONNEL, "favoris.json"), "a");
+            assert_eq!(lu("travail", "historique.jsonl"), "b");
+            assert!(e.dossier("travail").starts_with(d.join("Profiles")));
+        }
+        assert!(!travail.exists() && !d.join("favoris.json").exists());
+        assert!(!d.join("Profiles.nouveau").exists() && d.join("reglages.json").is_file());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn creer_renommer_supprimer_et_retrouver() {
         let d = std::env::temp_dir().join(format!("hivora-espaces-{}", std::process::id()));
         let ids = |e: &Espaces| -> Vec<String> { e.liste().iter().map(|e| e.id.clone()).collect() };
@@ -256,11 +356,7 @@ mod tests {
             (ids(&e), e.actif()),
             (vec!["personnel".into(), "travail".into()], PERSONNEL)
         );
-        assert_eq!(
-            e.dossier(PERSONNEL),
-            d,
-            "les données d'avant ne bougent pas"
-        );
+        assert_eq!(e.dossier(PERSONNEL), d.join("Profiles").join(PERSONNEL));
         assert_eq!(e.creer("  ", 1).unwrap(), None);
         let club = e.creer(" Club ", 2).unwrap().unwrap();
         e.activer(&club).unwrap();

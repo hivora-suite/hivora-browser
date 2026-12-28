@@ -158,17 +158,8 @@ function choixDuo(ids) {
   const [texte, id, avec] = b ? [T.scinderCesDeux, a, b] : a === actif ? [T.scinder, a, null] : [T.scinderAvec, actif, a];
   return [{ texte, ...(scindable && { commande: { action: "accoler", id, avec } }) }];
 }
-$("scinder").onclick = () => {
-  const id = dernier.actif, p = paireDe(id);
-  if (!p) envoyer("accoler", { id, avec: null });
-  else if (!onglet(p.gauche).adresse || !onglet(p.droite).adresse) envoyer("separer", { id }); // rien n'a été choisi
-  else menuSous($("scinder"), choixOnglets([id]));
-};
 const [paneGauche, paneDroite] = document.querySelectorAll(".pane");
-function afficherDuo({ duo, actif, attentes, scindable, volet }) {
-  const p = paireDe(actif);
-  $("scinder").setAttribute("aria-pressed", !!p);
-  $("scinder").disabled = !p && !scindable;
+function afficherDuo({ duo, actif, attentes, volet }) {
   $("duo").hidden = !duo;
   document.body.classList.toggle("deux", !!duo);
   if (!duo) return vider(paneGauche), vider(paneDroite);
@@ -545,6 +536,7 @@ function afficherAdresse(id, adresse) {
   if (!enCours) champ.value = adresse;
   montre = { id, adresse };
   $("danger").hidden = !adresse.startsWith("http:");
+  afficherStore(adresse);
   const lisible = $("lisible");
   lisible.replaceChildren();
   let url;
@@ -627,6 +619,7 @@ let sortie = 0;
 function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   $("telechargements").classList.toggle("actif", enCours > 0);
   $("m-imprimer").disabled = !o.adresse || !!o.erreur;
+  $("chemin-profil").textContent = dernier.dossier;
   $("avis").hidden = !prevenue || !enCours;
   if (nom === volet) return;
   const ouvert = !!volet, v = $("volet");
@@ -656,7 +649,8 @@ function afficherVolet({ volet: nom, enCours, prevenue }, o) {
   if (nom !== "favoris") aRenommer = null;
   if (nom === "historique") {
     $("chercher").value = "";
-    confirmation(false);
+    montrees = 100;
+    effacement(false);
     chercherVisites();
   }
   ({ menu: $("m-nouveau"), historique: $("chercher"), telechargements: $("volet-fermer"), espaces: $("volet-fermer"), favoris: $("volet-fermer"), extensions: $("volet-fermer"), reglages: $("volet-fermer"), apropos: $("volet-fermer"), profil: $("volet-fermer") })[nom].focus();
@@ -666,6 +660,7 @@ $("volet-fermer").onclick = () => envoyer("fermerVolet");
 $("volet").onkeydown = (e) => { if (e.key === "Escape") envoyer("fermerVolet"); };
 $("m-nouveau").onclick = () => { envoyer("fermerVolet"); envoyer("nouveau"); };
 $("m-espaces").onclick = () => envoyer("volet", { nom: "espaces" });
+$("m-pdf").onclick = () => { envoyer("fermerVolet"); envoyer("choisirPdf"); };
 $("m-prive").onclick = () => { envoyer("fermerVolet"); envoyer("fenetrePrivee"); };
 $("m-favoris").onclick = () => envoyer("volet", { nom: "favoris" });
 $("m-historique").onclick = () => envoyer("volet", { nom: "historique" });
@@ -780,49 +775,132 @@ $("nouvel-espace").onclick = () => envoyer("creerEspace", { nom: T.nouvelEspace 
 $("nom-espace").onsubmit = (e) => { e.preventDefault(); e.target.elements[0].blur(); };
 $("nom-espace").elements[0].onchange = (e) => envoyer("renommerEspace", { id: e.target.dataset.espace, nom: e.target.value });
 
+// ---- Historique, par périodes comme dans Firefox.
+const ouvertes = new Set(["aujourdhui", "hier"]); // ce que la personne a déplié
+let montrees = 100, periodes = [];
+const enSecondes = (date) => Math.floor(date / 1000);
+/** De la plus récente à la plus ancienne ; chacune finit où commence la précédente. */
+function lesPeriodes() {
+  const n = new Date(), a = n.getFullYear(), m = n.getMonth(), j = n.getDate();
+  const liste = [["aujourdhui", T.aujourdhui, new Date(a, m, j)], ["hier", T.hier, new Date(a, m, j - 1)], ["semaine", T.septJours, new Date(a, m, j - 7)]];
+  for (let i = 0; i < 4; i++) { // 90 jours gardés
+    const debut = new Date(a, m - i, 1), nom = debut.toLocaleDateString(LANGUE, { month: "long", year: "numeric" });
+    if (debut < liste.at(-1)[2]) liste.push([`mois-${i}`, i ? nom[0].toUpperCase() + nom.slice(1) : T.ceMois, debut]);
+  }
+  liste.push(["avant", T.avant, new Date(0)]);
+  return liste.map(([cle, nom, debut], i) => ({ cle, nom, de: enSecondes(debut), a: i ? enSecondes(liste[i - 1][2]) : null }));
+}
 function chercherVisites() {
-  envoyer("chercherHistorique", { texte: $("chercher").value });
+  periodes = lesPeriodes();
+  envoyer("chercherHistorique", { texte: $("chercher").value, debuts: periodes.map((p) => p.de), max: montrees });
+  if (!$("effacement").hidden) compter();
 }
-function confirmation(demandee) {
-  $("effacer").classList.toggle("sur", demandee);
-  $("effacer").textContent = demandee ? T.confirmer : T.effacer;
-}
-$("chercher").oninput = chercherVisites;
-$("effacer").onblur = () => confirmation(false);
-$("effacer").onclick = () => {
-  if (!$("effacer").classList.contains("sur")) return confirmation(true);
-  confirmation(false);
-  envoyer("effacerHistorique");
-  $("chercher").focus();
-};
+$("chercher").oninput = () => { montrees = 100; $("visites").scrollTop = 0; chercherVisites(); };
 
-function jour(date) {
-  const hier = new Date();
-  hier.setDate(hier.getDate() - 1);
-  if (date.toDateString() === new Date().toDateString()) return T.aujourdhui;
-  if (date.toDateString() === hier.toDateString()) return T.hier;
-  const texte = date.toLocaleDateString(LANGUE, { weekday: "long", day: "numeric", month: "long" });
-  return texte[0].toUpperCase() + texte.slice(1);
+function uneVisite(v, cle) {
+  const date = new Date(v.quand * 1000), page = element("button", "page b"), ligne = element("div", "element");
+  const heure = date.toLocaleTimeString(LANGUE, { hour: "2-digit", minute: "2-digit" });
+  const quand = ["aujourdhui", "hier"].includes(cle) ? heure : `${date.toLocaleDateString(LANGUE, { weekday: "short", day: "numeric" })}, ${heure}`;
+  page.title = `${v.titre}\n${v.adresse}`;
+  page.append(pastille({ adresse: v.adresse, icone: "" }), element("b", "", v.titre), element("small", "", hote(v)), element("small", "", quand));
+  auClic(page, v.adresse);
+  ligne.append(page, croix(v.titre, () => { envoyer("retirerVisite", { adresse: v.adresse }); $("chercher").focus(); }));
+  return ligne;
 }
-
-function afficherHistorique(visites) {
-  const liste = [];
-  let avant;
-  for (const v of visites) {
-    const date = new Date(v.quand * 1000);
-    if (jour(date) !== avant) liste.push(element("h3", "", avant = jour(date)));
-    const page = element("button", "page b");
-    page.title = `${v.titre}\n${v.adresse}`;
-    page.append(pastille({ adresse: v.adresse, icone: "" }), element("b", "", v.titre), element("small", "", hote(v)),
-      element("small", "", date.toLocaleTimeString(LANGUE, { hour: "2-digit", minute: "2-digit" })));
-    auClic(page, v.adresse);
-    const ligne = element("div", "element");
-    ligne.append(page, croix(v.titre, () => { envoyer("retirerVisite", { adresse: v.adresse }); $("chercher").focus(); }));
-    liste.push(ligne);
+function afficherHistorique(trouvees) {
+  if (trouvees.length !== periodes.length) return;
+  const cherche = !!$("chercher").value.trim(), liste = [], haut = $("visites").scrollTop;
+  const ici = document.activeElement?.closest("#visites .periode")?.dataset.cle;
+  const pleines = periodes.map((p, i) => ({ ...p, ...trouvees[i] })).filter((p) => p.nombre);
+  // Rien de récent : la première période s'ouvre quand même.
+  const seule = !pleines.some((p) => ["aujourdhui", "hier"].includes(p.cle)) && pleines[0]?.cle;
+  for (const p of pleines) {
+    const deplie = cherche || ouvertes.has(p.cle) !== (p.cle === seule);
+    const tete = element("h3", "periode"), nom = element("button", "b"), oter = element("button", "oter b");
+    tete.dataset.cle = p.cle;
+    nom.append(trace("suite"), element("span", "", p.nom), element("small", "", p.nombre.toLocaleString(LANGUE)));
+    nom.setAttribute("aria-expanded", deplie);
+    nom.disabled = cherche;
+    nom.onclick = () => { ouvertes.has(p.cle) ? ouvertes.delete(p.cle) : ouvertes.add(p.cle); afficherHistorique(trouvees); };
+    oter.append(trace("corbeille"));
+    oter.title = T.effacerPeriode(p.nom);
+    oter.setAttribute("aria-label", oter.title);
+    oter.onclick = () => ouvrirEffacement(p);
+    oter.hidden = cherche; // il effacerait plus que ce qu'on voit
+    tete.append(nom, oter);
+    liste.push(tete);
+    if (!deplie) continue;
+    liste.push(...p.visites.map((v) => uneVisite(v, p.cle)));
+    if (p.nombre > p.visites.length) {
+      const plus = element("button", "afficher-plus b", T.afficherPlus);
+      plus.onclick = () => { montrees += 200; chercherVisites(); };
+      liste.push(plus);
+    }
   }
   $("visites").replaceChildren(...(liste.length ? liste : [element("p", "rien", T.aucuneVisite)]));
-  $("effacer").hidden = !visites.length && !$("chercher").value;
+  $("visites").scrollTop = haut;
+  if (ici) $("visites").querySelector(`[data-cle="${ici}"] button`)?.focus({ preventScroll: true });
+  $("effacer").hidden = !pleines.length && !cherche;
 }
+
+// ---- Effacer une période : on choisit, on voit combien de pages, on confirme.
+let choisie = "1";
+const pourChamp = (secondes) => { const d = new Date(secondes * 1000); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+function aEffacer() {
+  const maintenant = enSecondes(Date.now());
+  if (choisie === "tout") return { de: 0, a: null };
+  if (choisie === "jour") return { de: lesPeriodes()[0].de, a: null };
+  if (choisie !== "precise") return { de: maintenant - choisie * 3600, a: null };
+  const [de, a] = ["efface-de", "efface-a"].map((id) => enSecondes(new Date($(id).value)));
+  return de >= 0 && a >= de ? { de, a: a + 60 } : null; // la dernière minute est comprise
+}
+function compter() {
+  const p = aEffacer();
+  p ? envoyer("compterHistorique", p) : afficherCompte(null);
+}
+function afficherCompte(nombre) {
+  $("compte").textContent = nombre === null ? T.periodeFausse : T.pagesAEffacer(nombre);
+  $("efface-oui").disabled = !nombre;
+}
+function choisirPeriode(cle) {
+  choisie = cle;
+  $("precise").hidden = cle !== "precise";
+  for (const b of $("periodes").children) b.setAttribute("aria-pressed", b.dataset.cle === cle);
+  compter();
+}
+$("periodes").append(...Object.entries(T.periodes).map(([cle, nom]) => {
+  const b = element("button", "b", nom);
+  b.type = "button";
+  b.dataset.cle = cle;
+  b.onclick = () => choisirPeriode(cle);
+  return b;
+}));
+/** Sans période : la dernière heure est proposée. */
+function ouvrirEffacement(p) {
+  const maintenant = enSecondes(Date.now());
+  $("efface-de").value = pourChamp(p ? p.de : maintenant - 3600);
+  $("efface-a").value = pourChamp(p?.a ? p.a - 60 : maintenant);
+  effacement(true);
+  choisirPeriode(p ? "precise" : "1");
+  (p ? $("efface-oui") : $("periodes").firstChild).focus();
+}
+function effacement(ouvert) {
+  $("effacement").hidden = !ouvert;
+  for (const e of [$("chercher").parentElement, $("visites"), $("effacer").parentElement]) e.hidden = ouvert;
+}
+$("effacer").onclick = () => ouvrirEffacement();
+$("efface-de").oninput = $("efface-a").oninput = compter;
+const quitterEffacement = () => { effacement(false); $("chercher").focus(); };
+$("efface-non").onclick = quitterEffacement;
+$("effacement").onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); quitterEffacement(); } };
+$("effacement").onsubmit = (e) => {
+  e.preventDefault();
+  const p = aEffacer();
+  if (!p) return;
+  effacement(false);
+  envoyer("effacerHistorique", p);
+  $("chercher").focus();
+};
 
 function taille(octets) {
   let n = Math.max(octets, 0), u = 0;
@@ -1121,6 +1199,7 @@ for (const [cle, nom, licence, adresse] of [
   ["tauri", "tao, wry", "MIT / Apache 2.0", "https://tauri.app/"],
   ["meteo", "Open-Meteo, GeoNames", "CC BY 4.0", "https://open-meteo.com/"],
   ["outfit", "Outfit", "OFL 1.1", "https://github.com/Outfitio/Outfit-Fonts"],
+  ["pdfjs", "PDF.js", "Apache 2.0", "https://mozilla.github.io/pdf.js/"],
   ["mono", "JetBrains Mono", "OFL 1.1", "https://github.com/JetBrains/JetBrainsMono"],
 ]) {
   const li = element("li", "element"), page = element("button", "page b");
@@ -1130,6 +1209,7 @@ for (const [cle, nom, licence, adresse] of [
   li.append(page);
   $("merci").append(li);
 }
+$("ouvrir-profil").onclick = () => envoyer("ouvrirProfil");
 $("m-apropos").onclick = () => envoyer("volet", { nom: "apropos" });
 $("licences").onclick = async () => {
   const texte = $("texte-licences"), ouvrir = texte.hidden;

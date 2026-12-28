@@ -16,20 +16,22 @@ use crate::plateforme;
 
 const FICHIER: &str = "extensions.json";
 const DOSSIER: &str = "extensions";
-const BITWARDEN: &str = "https://api.github.com/repos/bitwarden/clients/releases?per_page=30";
+const STORE: &str = "https://clients2.google.com/service/update2/crx";
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Source {
-    Bitwarden,
-    Dossier,
+/// La source d'une extension choisie sur le PC. Les autres viennent du Chrome Web Store.
+const DU_PC: &str = "dossier";
+
+/// L'identifiant d'une extension du store : 32 lettres de « a » à « p ».
+fn du_store(source: &str) -> bool {
+    source.len() == 32 && source.bytes().all(|c| (b'a'..=b'p').contains(&c))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Extension {
     /// Celui du moteur, tiré de la clé du manifeste.
     pub id: String,
-    pub source: Source,
+    /// `DU_PC` ou l'identifiant du store.
+    pub source: String,
     pub nom: String,
     pub version: String,
     /// En `data:`, ou vide.
@@ -42,6 +44,9 @@ pub struct Extension {
     /// Dans `extensions/`. Une mise à jour en prend un neuf : le moteur retire une extension dont les fichiers changent.
     dossier: String,
     pub actif: bool,
+    /// Son bouton est dans la barre.
+    #[serde(default)]
+    epinglee: bool,
     /// Le dossier installé dans chaque espace.
     poses: BTreeMap<String, String>,
 }
@@ -92,7 +97,7 @@ impl Extensions {
     pub fn lire(racine: PathBuf) -> Self {
         let mut contenu = Contenu::default();
         if !fichiers::prive() {
-            match fs::read(racine.join(FICHIER)) {
+            match fichiers::lire(&racine.join(FICHIER)) {
                 Ok(texte) => match serde_json::from_slice(&texte) {
                     Ok(lu) => {
                         contenu = lu;
@@ -123,6 +128,7 @@ impl Extensions {
         match c.extensions.iter_mut().find(|e| e.id == neuve.id) {
             Some(e) => {
                 neuve.poses = std::mem::take(&mut e.poses);
+                neuve.epinglee = e.epinglee;
                 *e = neuve;
             }
             None => c.extensions.push(neuve),
@@ -133,6 +139,13 @@ impl Extensions {
     pub fn activer(&mut self, id: &str, oui: bool) -> io::Result<()> {
         if let Some(e) = self.contenu.extensions.iter_mut().find(|e| e.id == id) {
             e.actif = oui;
+        }
+        self.ecrire()
+    }
+
+    pub fn epingler(&mut self, id: &str, oui: bool) -> io::Result<()> {
+        if let Some(e) = self.contenu.extensions.iter_mut().find(|e| e.id == id) {
+            e.epinglee = oui;
         }
         self.ecrire()
     }
@@ -177,12 +190,16 @@ impl Extensions {
         if change { self.ecrire() } else { Ok(()) }
     }
 
-    /// La version à remplacer, si la dernière recherche a plus d'un jour.
-    pub fn a_verifier(&self, maintenant: u64) -> Option<&str> {
-        let date = maintenant.saturating_sub(self.contenu.verifie) >= 24 * 3600;
-        let bitwarden = |e: &&Extension| e.source == Source::Bitwarden && e.actif;
-        let e = self.liste().iter().find(bitwarden)?;
-        date.then_some(&e.version)
+    /// Les sources et leurs versions à remplacer, si la dernière recherche a plus d'un jour.
+    pub fn a_verifier(&self, maintenant: u64) -> Vec<(String, String)> {
+        if maintenant.saturating_sub(self.contenu.verifie) < 24 * 3600 {
+            return Vec::new();
+        }
+        self.liste()
+            .iter()
+            .filter(|e| du_store(&e.source) && e.actif)
+            .map(|e| (e.source.clone(), e.version.clone()))
+            .collect()
     }
 
     pub fn noter_verification(&mut self, maintenant: u64) -> io::Result<()> {
@@ -242,7 +259,7 @@ fn menage(dossier: &Path, contenu: &Contenu) {
 /// Copie l'extension chez nous et lit ce qu'elle demande, sans l'installer. Lent : hors du fil de la fenêtre.
 /// `nom` : son dossier, encore inutilisé. `version` : celle déjà installée, ou vide.
 pub fn preparer(
-    source: Source,
+    source: &str,
     racine: &Path,
     nom: &str,
     version: &str,
@@ -251,12 +268,12 @@ pub fn preparer(
     let chez_nous = racine.join(DOSSIER);
     let dossier = chez_nous.join(nom);
     let resultat = match source {
-        Source::Bitwarden => match bitwarden(&dossier, version) {
-            Ok(true) => lire_manifeste(&dossier, source, b"hivora:bitwarden").map_err(illisible),
-            Ok(false) => return Suite::AJour,
+        _ if du_store(source) => match recevoir(source, &dossier, version) {
+            Ok(Some(cle)) => lire_manifeste(&dossier, source, &cle, true).map_err(illisible),
+            Ok(None) => return Suite::AJour,
             Err(echec) => Err(echec),
         },
-        Source::Dossier => {
+        DU_PC => {
             let Some(choisi) = choisir() else {
                 return Suite::Annulee;
             };
@@ -264,12 +281,13 @@ pub fn preparer(
             let cle = format!("hivora:{}", choisi.display());
             if choisi.join("manifest.json").is_file() {
                 copier(&choisi, &dossier)
-                    .and_then(|()| lire_manifeste(&dossier, source, cle.as_bytes()))
+                    .and_then(|()| lire_manifeste(&dossier, source, cle.as_bytes(), false))
                     .map_err(illisible)
             } else {
                 Err("sansManifeste")
             }
         }
+        _ => Err("reseau"),
     };
     match resultat {
         Ok(e) => Suite::Prete(Box::new(e)),
@@ -285,9 +303,9 @@ fn illisible(e: io::Error) -> &'static str {
     "illisible"
 }
 
-/// La dernière version officielle. Faux : c'est déjà celle-là.
-fn bitwarden(dossier: &Path, version: &str) -> Result<bool, &'static str> {
-    let recevoir = |url: &str| match demander(url) {
+/// Pose la dernière version officielle dans ce dossier et rend sa clé. Rien : c'est déjà celle-là.
+fn recevoir(source: &str, dossier: &Path, version: &str) -> Result<Option<Vec<u8>>, &'static str> {
+    let lire = |url: &str, nom: &str| match demander(url, nom) {
         Ok(Reponse::Nouvelle { texte, .. }) => Ok(texte),
         Ok(Reponse::Pareille) => Err("reseau"),
         Err(e) => {
@@ -295,36 +313,41 @@ fn bitwarden(dossier: &Path, version: &str) -> Result<bool, &'static str> {
             Err("reseau")
         }
     };
-    let (neuve, url, empreinte) = derniere(&recevoir(BITWARDEN)?).ok_or("reseau")?;
+    let url = |reponse: &str| {
+        let moteur = wry::webview_version().unwrap_or_default();
+        format!(
+            "{STORE}?response={reponse}&prodversion={moteur}&acceptformat=crx3&x=id%3D{source}%26uc"
+        )
+    };
+    let fiche = lire(&url("updatecheck"), &format!("{source}.xml"))?;
+    let fiche = String::from_utf8_lossy(&fiche);
+    let neuve = version_du_store(&fiche).ok_or("absente")?;
     if neuve == version {
-        return Ok(false);
+        return Ok(None);
     }
-    let archive = recevoir(&url)?;
-    if hexa(&plateforme::sha256(&archive)) != empreinte {
-        return Err("empreinteFausse");
-    }
+    let paquet = lire(&url("redirect"), &format!("{source}.crx"))?;
+    let (cle, archive) = ouvrir_crx(&paquet, source).ok_or("empreinteFausse")?;
     let provisoire = dossier.with_extension("zip");
     let extraire = || {
         fs::create_dir_all(dossier)?;
-        fs::write(&provisoire, &archive)?;
-        plateforme::extraire(&provisoire, dossier)
+        fs::write(&provisoire, archive)?;
+        plateforme::extraire(&provisoire, dossier)?;
+        // Les empreintes du store : le moteur refuse ce nom dans une extension posée par un dossier.
+        match fs::remove_dir_all(dossier.join("_metadata")) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     };
     let extraite = extraire();
     _ = fs::remove_file(&provisoire);
-    extraite.map(|()| true).map_err(illisible)
+    extraite.map(|()| Some(cle.to_vec())).map_err(illisible)
 }
 
-/// Les essais ne vont jamais sur Internet : ils lisent un dossier à la place.
-fn demander(url: &str) -> io::Result<Reponse> {
+/// Les essais ne vont jamais sur Internet : ils lisent `nom` dans un dossier à la place.
+fn demander(url: &str, nom: &str) -> io::Result<Reponse> {
     if cfg!(debug_assertions)
-        && let Some(dossier) = std::env::var_os("HIVORA_BITWARDEN")
+        && let Some(dossier) = std::env::var_os("HIVORA_STORE")
     {
-        let nom = url.rsplit('/').next().unwrap_or_default();
-        let nom = if url == BITWARDEN {
-            "releases.json"
-        } else {
-            nom
-        };
         return Ok(Reponse::Nouvelle {
             texte: fs::read(Path::new(&dossier).join(nom))?,
             etag: String::new(),
@@ -333,9 +356,81 @@ fn demander(url: &str) -> io::Result<Reponse> {
     plateforme::telecharger(url, "")
 }
 
+/// `<updatecheck … status="ok" version="1.2"/>`. Rien si le store ne la donne pas à ce moteur.
+fn version_du_store(fiche: &str) -> Option<&str> {
+    let reponse = fiche.split("<updatecheck").nth(1)?.split('>').next()?;
+    reponse.split(" version=\"").nth(1)?.split('"').next()
+}
+
+/// La clé et l'archive d'un paquet du store, s'il est bien signé par l'extension demandée.
+/// Format : developer.chrome.com, `crx3.proto`. L'identifiant est l'empreinte de la clé.
+fn ouvrir_crx<'a>(paquet: &'a [u8], id: &str) -> Option<(&'a [u8], &'a [u8])> {
+    let taille = |de: usize| {
+        let octets = paquet.get(de..de + 4)?.try_into().ok()?;
+        usize::try_from(u32::from_le_bytes(octets)).ok()
+    };
+    if paquet.get(..4)? != b"Cr24" || taille(4)? != 3 {
+        return None;
+    }
+    let (entete, archive) = paquet.get(12..)?.split_at_checked(taille(8)?)?;
+    let entete = champs(entete)?;
+    let signe = entete.iter().find(|(n, _)| *n == 10_000)?.1;
+    let mut message = b"CRX3 SignedData\0".to_vec();
+    message.extend(u32::try_from(signe.len()).ok()?.to_le_bytes());
+    message.extend(signe);
+    message.extend(archive);
+    entete
+        .iter()
+        .filter(|(n, _)| *n == 2)
+        .find_map(|(_, preuve)| {
+            let preuve = champs(preuve)?;
+            let lire = |n| preuve.iter().find(|(m, _)| *m == n).map(|(_, v)| *v);
+            let (cle, signature) = (lire(1)?, lire(2)?);
+            (identite(cle) == id && plateforme::signature_valide(cle, &message, signature))
+                .then_some((cle, archive))
+        })
+}
+
+/// Les champs d'un message « protobuf » qui ne contient que des suites d'octets.
+fn champs(mut octets: &[u8]) -> Option<Vec<(u64, &[u8])>> {
+    fn nombre(octets: &mut &[u8]) -> Option<u64> {
+        let mut n = 0;
+        for rang in 0..9 {
+            let (o, reste) = octets.split_first()?;
+            *octets = reste;
+            n |= u64::from(o & 0x7f) << (7 * rang);
+            if o & 0x80 == 0 {
+                return Some(n);
+            }
+        }
+        None
+    }
+    let mut lus = Vec::new();
+    while !octets.is_empty() {
+        let genre = nombre(&mut octets)?;
+        let taille = usize::try_from(nombre(&mut octets)?).ok()?;
+        let (valeur, reste) = octets.split_at_checked(taille)?;
+        if genre & 7 != 2 {
+            return None;
+        }
+        lus.push((genre >> 3, valeur));
+        octets = reste;
+    }
+    Some(lus)
+}
+
+/// Le moteur écrit les 16 premiers octets de l'empreinte avec les lettres de « a » à « p ».
+fn identite(cle: &[u8]) -> String {
+    hexa(&plateforme::sha256(cle)[..16])
+        .chars()
+        .filter_map(|c| c.to_digit(16))
+        .map(|n| char::from(b'a' + n as u8))
+        .collect()
+}
+
 /// Prévient peu après le démarrage, puis toutes les heures : le PC peut rester allumé.
 pub fn suivre(prevenir: impl Fn() + Send + 'static) {
-    let essai = cfg!(debug_assertions) && std::env::var_os("HIVORA_BITWARDEN").is_some();
+    let essai = cfg!(debug_assertions) && std::env::var_os("HIVORA_STORE").is_some();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(if essai { 1 } else { 30 }));
         loop {
@@ -343,23 +438,6 @@ pub fn suivre(prevenir: impl Fn() + Send + 'static) {
             std::thread::sleep(Duration::from_secs(3600));
         }
     });
-}
-
-/// Version, adresse et empreinte SHA-256 de l'archive pour Edge, dont Hivora a le moteur.
-fn derniere(publications: &[u8]) -> Option<(String, String, String)> {
-    let publications: Value = serde_json::from_slice(publications).ok()?;
-    publications.as_array()?.iter().find_map(|p| {
-        let version = p["tag_name"].as_str()?.strip_prefix("browser-v")?;
-        if p["draft"] == true || p["prerelease"] == true {
-            return None;
-        }
-        let nom = format!("bit-dist-edge-{version}.zip");
-        let archive = p["assets"].as_array()?.iter().find(|a| a["name"] == nom)?;
-        let empreinte = archive["digest"].as_str()?.strip_prefix("sha256:")?;
-        let url = archive["browser_download_url"].as_str()?;
-        url.starts_with("https://github.com/bitwarden/clients/")
-            .then(|| (version.into(), url.into(), empreinte.to_lowercase()))
-    })
 }
 
 fn hexa(octets: &[u8]) -> String {
@@ -383,29 +461,31 @@ fn copier(de: &Path, vers: &Path) -> io::Result<()> {
 
 /// Sans clé dans son manifeste, l'identité d'une extension change avec son dossier, et ses données
 /// (le coffre, la connexion) seraient perdues à chaque mise à jour : `cle` lui en donne une fixe.
-fn lire_manifeste(dossier: &Path, source: Source, cle: &[u8]) -> io::Result<Extension> {
+/// `imposer` : même si elle en a une, pour garder l'identité qu'elle a dans le store.
+fn lire_manifeste(
+    dossier: &Path,
+    source: &str,
+    cle: &[u8],
+    imposer: bool,
+) -> io::Result<Extension> {
     let chemin = dossier.join("manifest.json");
     let texte = fs::read_to_string(&chemin)?;
     let mut m: Value = serde_json::from_str(texte.trim_start_matches('\u{feff}'))?;
     if !m.is_object() {
         return Err(io::Error::other("manifeste inattendu"));
     }
-    if m["key"].as_str().is_none() {
+    if imposer || m["key"].as_str().is_none() {
         m["key"] = BASE64_STANDARD.encode(cle).into();
-        fs::write(&chemin, serde_json::to_vec_pretty(&m)?)?;
     }
+    doubler_le_fond(dossier, &mut m)?;
+    fs::write(&chemin, serde_json::to_vec_pretty(&m)?)?;
     let brute: String = m["key"]
         .as_str()
         .unwrap_or_default()
         .split_whitespace()
         .collect();
     let cle = BASE64_STANDARD.decode(brute).map_err(io::Error::other)?;
-    // Le moteur écrit les 16 premiers octets de l'empreinte avec les lettres de « a » à « p ».
-    let id = hexa(&plateforme::sha256(&cle)[..16])
-        .chars()
-        .filter_map(|c| c.to_digit(16))
-        .map(|n| char::from(b'a' + n as u8))
-        .collect();
+    let id = identite(&cle);
     let textes = |nom: &str| -> Vec<String> {
         let liste = m[nom].as_array().into_iter().flatten();
         liste.filter_map(|v| v.as_str().map(Into::into)).collect()
@@ -429,7 +509,7 @@ fn lire_manifeste(dossier: &Path, source: Source, cle: &[u8]) -> io::Result<Exte
     let nom = nommer(dossier, &m).chars().take(60).collect();
     Ok(Extension {
         id,
-        source,
+        source: source.into(),
         nom,
         version: m["version"].as_str().unwrap_or_default().into(),
         icone: icone(dossier, &m["icons"]).unwrap_or_default(),
@@ -446,8 +526,43 @@ fn lire_manifeste(dossier: &Path, source: Source, cle: &[u8]) -> io::Result<Exte
             .to_string_lossy()
             .into(),
         actif: true,
+        epinglee: false,
         poses: BTreeMap::new(),
     })
+}
+
+/// Fait passer `extensions.js` avant son service de fond. À côté de lui : ses chemins relatifs restent justes.
+fn doubler_le_fond(dossier: &Path, m: &mut Value) -> io::Result<()> {
+    const NOTRE: &str = "hivora-fond.js";
+    let fond = &mut m["background"];
+    let Some(sien) = fond["service_worker"].as_str().map(String::from) else {
+        return Ok(());
+    };
+    let (ou, nom) = sien.rsplit_once('/').unwrap_or(("", &sien));
+    let module = fond["type"] == "module";
+    let suite = Value::from(format!("./{nom}"));
+    let suite = if module {
+        // Les imports passent avant le reste d'un module : le nôtre a donc son propre fichier.
+        format!("import \"./hivora-outils.js\";\nimport {suite};\n")
+    } else {
+        format!("{}\nimportScripts({suite});\n", script(""))
+    };
+    // Un chemin qui sort de l'extension n'est pas à nous : le moteur le refusera.
+    let place = dossier.join(ou.trim_start_matches('/')).canonicalize()?;
+    if nom == NOTRE || !place.starts_with(dossier.canonicalize()?) {
+        return Ok(());
+    }
+    if module {
+        fs::write(place.join("hivora-outils.js"), script(""))?;
+    }
+    fs::write(place.join(NOTRE), suite)?;
+    let ou = if ou.is_empty() {
+        String::new()
+    } else {
+        format!("{ou}/")
+    };
+    fond["service_worker"] = format!("{ou}{NOTRE}").into();
+    Ok(())
 }
 
 /// `__MSG_cle__` renvoie à un fichier par langue.
@@ -501,6 +616,7 @@ fn icone(dossier: &Path, icones: &Value) -> Option<String> {
 
 /// Dans la fenêtre d'une extension, « l'onglet affiché » serait elle-même : chaque vue a sa propre fenêtre
 /// pour le moteur. Ce script lui donne la page que la personne regarde, et ouvre ses liens dans un onglet.
+/// Il passe aussi avant son service de fond, sans `page`.
 pub fn script(page: &str) -> String {
     include_str!("extensions.js").replace("'ICI'", &Value::from(page).to_string())
 }
@@ -529,7 +645,7 @@ mod tests {
         "icons":{"16":"../secret.png","48":"../secret.png"}}"#;
 
     fn depuis(d: &Path, nom: &str, choisi: &Path) -> Extension {
-        match preparer(Source::Dossier, d, nom, "", || Some(choisi.into())) {
+        match preparer(DU_PC, d, nom, "", || Some(choisi.into())) {
             Suite::Prete(e) => *e,
             autre => panic!("{autre:?}"),
         }
@@ -582,11 +698,14 @@ mod tests {
         assert!(!la("1") && la("2"));
 
         // Une mise à jour sans personne pour l'accepter.
-        assert_eq!(e.a_verifier(u64::MAX), None, "Bitwarden seulement");
-        e.contenu.extensions[0].source = Source::Bitwarden;
+        assert!(e.a_verifier(u64::MAX).is_empty(), "le store seulement");
+        e.contenu.extensions[0].source = "b".repeat(32);
         e.noter_verification(1000).unwrap();
-        assert_eq!(e.a_verifier(1000 + 86_399), None);
-        assert_eq!(e.a_verifier(1000 + 86_400), Some("1.2"));
+        assert!(e.a_verifier(1000 + 86_399).is_empty());
+        assert_eq!(
+            e.a_verifier(1000 + 86_400),
+            [("b".repeat(32), "1.2".into())]
+        );
         let mut neuve = un.clone();
         assert!(e.sans_nouveau_droit(&neuve));
         neuve.droits.push("history".into());
@@ -612,38 +731,39 @@ mod tests {
     #[test]
     fn un_dossier_sans_manifeste_est_refuse() {
         let d = Ici::nouveau("refus");
-        let suite = preparer(Source::Dossier, &d.0, "1", "", || Some(d.0.clone()));
+        let suite = preparer(DU_PC, &d.0, "1", "", || Some(d.0.clone()));
         assert!(matches!(suite, Suite::Echec("sansManifeste")));
         assert!(!d.0.join(DOSSIER).exists());
     }
 
     #[test]
-    fn la_derniere_version_de_bitwarden_vient_avec_son_empreinte() {
-        let p = |tag: &str, plus: &str| {
-            format!(
-                r#"{{"tag_name":"{tag}","assets":[{{"name":"bit-dist-edge-2.zip","digest":"sha256:AB","browser_download_url":"https://github.com/bitwarden/clients/x.zip"}}]{plus}}}"#
-            )
-        };
-        let lire = |liste: &[String]| derniere(format!("[{}]", liste.join(",")).as_bytes());
-        let bonne = lire(&[
-            p("desktop-v9", ""),
-            p("browser-v3", ""),
-            p("browser-v2", r#","prerelease":true"#),
-            p("browser-v2", ""),
-        ]);
+    fn un_paquet_du_store_doit_etre_signe_par_la_bonne_extension() {
+        assert!(du_store("pkehgijcmpdhfbdbbnkijodmdjhbjlgp"));
+        assert!(!du_store("../../../../../../../../../../../x") && !du_store(DU_PC));
+        let fiche = r#"<app appid="a" status="ok"><updatecheck codebase="u" status="ok" version="1.2"/></app>"#;
+        assert_eq!(version_du_store(fiche), Some("1.2"));
         assert_eq!(
-            bonne.unwrap(),
-            (
-                "2".into(),
-                "https://github.com/bitwarden/clients/x.zip".into(),
-                "ab".into()
-            )
+            version_du_store(r#"<updatecheck status="noupdate"/>"#),
+            None
         );
-        assert!(lire(&[p("browser-v2", "").replace("\"digest\"", "\"rien\"")]).is_none());
-        assert!(
-            lire(&[p("browser-v2", "").replace("github.com/bitwarden", "github.com/autre")])
-                .is_none()
-        );
+        // Un vrai paquet signé passe par `essais/navigation.mjs` ; ici, ce qui est abîmé ne plante pas.
+        let id = "a".repeat(32);
+        for paquet in [
+            &b""[..],
+            b"Cr24",
+            b"Cr24\x03\0\0\0\xff\xff\xff\xff",
+            b"Cr24\x03\0\0\0\x02\0\0\0\x12\x7f",
+            b"Cr24\x03\0\0\0\x03\0\0\0\xff\xff\xffzip",
+        ] {
+            assert!(ouvrir_crx(paquet, &id).is_none());
+        }
         assert_eq!(hexa(&plateforme::sha256(b"abc"))[..16], *"ba7816bf8f01cfea");
+        assert!(!plateforme::signature_valide(
+            b"cle",
+            b"message",
+            b"signature"
+        ));
+        let suite = preparer("inconnue", Path::new("rien"), "1", "", || panic!("choix"));
+        assert!(matches!(suite, Suite::Echec("reseau")));
     }
 }

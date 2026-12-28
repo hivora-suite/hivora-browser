@@ -5,6 +5,8 @@ const TRACES = {
   coche: "M5 12.500l4.500 4.500L19 7.500", dossier: IMAGE_DOSSIER, plus: "M12 5v14M5 12h14", etoile: "M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1.100 5.900-5.300-2.900-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z",
   corbeille: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12", retour: "M15 6l-6 6 6 6", suite: "M9 6l6 6-6 6", eclair: "M13 3L5 13.500h6L11 21l8-10.500h-6z", reglage: "M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4", crayon: "M5 19l1-4L16 5l3 3L9 18z", liste: "M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01",
   cadenas: "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3", alerte: "M12 4l9 16H3zM12 10v4.500M12 17.300v.2", diplome: "M5 4h14v12H5zM8 8h8M8 11.500h5M14 16v5l2-1.500 2 1.500v-5",
+  lettre: "M4 6h16v12H4zM4 7l8 6 8-6",
+  epingle: "M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6",
   duo: "M4 6h16v12H4zM12 6v12", loupe: "M17.500 11a6.500 6.500 0 1 1-13 0 6.500 6.500 0 0 1 13 0zM16 16l4 4", lune: "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z", groupe: "M4 9h16v9H4zM4 9l1.500-3h5L12 9", croix: "M6.500 6.500l11 11M17.500 6.500l-11 11",
 };
 function trace(nom, classe = "") {

@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::adresse::Moteur;
+use crate::comptes::Service;
 use crate::droits::Droit;
 use crate::espaces::Couleur;
-use crate::extensions::Source;
 use crate::meteo::Ville;
 use crate::onglets::Id;
 use crate::profil::Changement;
@@ -176,11 +176,26 @@ pub enum Commande {
     FermerVolet,
     ChercherHistorique {
         texte: String,
+        /// Les périodes à montrer, par leur début, de la plus récente à la plus ancienne.
+        debuts: Vec<u64>,
+        max: usize,
     },
     RetirerVisite {
         adresse: String,
     },
-    EffacerHistorique,
+    /// En secondes depuis 1970. Sans fin : jusqu'à maintenant.
+    CompterHistorique {
+        de: u64,
+        a: Option<u64>,
+    },
+    EffacerHistorique {
+        de: u64,
+        a: Option<u64>,
+    },
+    /// Montrer dans Windows les fichiers de l'espace affiché.
+    OuvrirProfil,
+    /// Choisir un PDF du PC.
+    ChoisirPdf,
     OuvrirFichier {
         id: u64,
     },
@@ -215,13 +230,17 @@ pub enum Commande {
     /// Coupe ou remet le bloqueur sur le site affiché.
     BasculerBlocage,
     FenetrePrivee,
-    /// Prépare l'extension et montre ce qu'elle demande, sans l'installer.
+    /// Prépare l'extension et montre ce qu'elle demande, sans l'installer. `source` : celle d'`Extension`.
     ProposerExtension {
-        source: Source,
+        source: String,
     },
     AccepterExtension,
     RefuserExtension,
     ActiverExtension {
+        id: String,
+        oui: bool,
+    },
+    EpinglerExtension {
         id: String,
         oui: bool,
     },
@@ -234,6 +253,15 @@ pub enum Commande {
         droite: f64,
         haut: f64,
         bas: f64,
+    },
+    /// Les comptes Google de l'espace affiché.
+    ChercherComptes,
+    AjouterCompte {
+        service: Service,
+    },
+    /// Déconnecte l'espace de ce service et efface ce qu'il en garde.
+    RetirerComptes {
+        service: Service,
     },
     /// La connexion, le certificat et les cookies du site affiché.
     Examiner,
