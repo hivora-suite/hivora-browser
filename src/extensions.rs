@@ -16,6 +16,8 @@ use crate::plateforme;
 
 const FICHIER: &str = "extensions.json";
 const DOSSIER: &str = "extensions";
+/// Le service de fond qui passe avant celui de l'extension.
+const NOTRE: &str = "hivora-fond.js";
 const STORE: &str = "https://clients2.google.com/service/update2/crx";
 
 /// La source d'une extension choisie sur le PC. Les autres viennent du Chrome Web Store.
@@ -109,7 +111,27 @@ impl Extensions {
                 Err(e) => eprintln!("extensions : {e}"),
             }
         }
-        Self { racine, contenu }
+        let mut lues = Self { racine, contenu };
+        lues.rafraichir();
+        lues
+    }
+
+    /// Notre script, recopié dans chaque extension, date de son installation. S'il a changé, l'extension
+    /// prend un dossier neuf, comme pour une mise à jour : ses données restent.
+    fn rafraichir(&mut self) {
+        let chez_nous = self.racine.join(DOSSIER);
+        let mut change = false;
+        for e in &mut self.contenu.extensions {
+            let neuf = format!("{}o", e.dossier);
+            match rafraichir(&chez_nous.join(&e.dossier), &chez_nous.join(&neuf)) {
+                Ok(true) => (e.dossier, change) = (neuf, true),
+                Ok(false) => {}
+                Err(erreur) => eprintln!("extensions : {} : {erreur}", e.nom),
+            }
+        }
+        if change && let Err(e) = self.ecrire() {
+            eprintln!("extensions : {e}");
+        }
     }
 
     pub fn liste(&self) -> &[Extension] {
@@ -533,7 +555,6 @@ fn lire_manifeste(
 
 /// Fait passer `extensions.js` avant son service de fond. À côté de lui : ses chemins relatifs restent justes.
 fn doubler_le_fond(dossier: &Path, m: &mut Value) -> io::Result<()> {
-    const NOTRE: &str = "hivora-fond.js";
     let fond = &mut m["background"];
     let Some(sien) = fond["service_worker"].as_str().map(String::from) else {
         return Ok(());
@@ -563,6 +584,34 @@ fn doubler_le_fond(dossier: &Path, m: &mut Value) -> io::Result<()> {
     };
     fond["service_worker"] = format!("{ou}{NOTRE}").into();
     Ok(())
+}
+
+/// Copie `de` dans `vers` avec notre script d'aujourd'hui. Faux s'il l'a déjà, ou n'en a pas besoin.
+fn rafraichir(de: &Path, vers: &Path) -> io::Result<bool> {
+    let m: Value = serde_json::from_slice(&fs::read(de.join("manifest.json"))?)?;
+    let Some(fond) = m["background"]["service_worker"].as_str() else {
+        return Ok(false);
+    };
+    let Some(ou) = fond.strip_suffix(NOTRE) else {
+        return Ok(false);
+    };
+    let ou = ou.trim_start_matches('/');
+    let outils = Path::new(ou).join("hivora-outils.js");
+    let (fichier, neuf) = if de.join(&outils).is_file() {
+        (outils, script(""))
+    } else {
+        let fichier = Path::new(ou).join(NOTRE);
+        let ancien = fs::read_to_string(de.join(&fichier))?;
+        let suite = ancien.rfind("\nimportScripts(").map(|i| &ancien[i..]);
+        let suite = suite.ok_or_else(|| io::Error::other("script inattendu"))?;
+        (fichier, script("") + suite)
+    };
+    if fs::read_to_string(de.join(&fichier))? == neuf {
+        return Ok(false);
+    }
+    copier(de, vers)?;
+    fs::write(vers.join(fichier), neuf)?;
+    Ok(true)
 }
 
 /// `__MSG_cle__` renvoie à un fichier par langue.
@@ -648,6 +697,36 @@ mod tests {
         match preparer(DU_PC, d, nom, "", || Some(choisi.into())) {
             Suite::Prete(e) => *e,
             autre => panic!("{autre:?}"),
+        }
+    }
+
+    #[test]
+    fn une_extension_deja_la_recoit_le_script_du_jour() {
+        let ici = Ici::nouveau("script");
+        for (nom, type_, fichier) in [
+            ("simple", "", NOTRE),
+            ("module", r#","type":"module""#, "hivora-outils.js"),
+        ] {
+            let (de, vers) = (ici.0.join(nom), ici.0.join(format!("{nom}o")));
+            fs::create_dir_all(de.join("fond")).unwrap();
+            fs::write(de.join("fond/a.js"), "1").unwrap();
+            let m = format!(r#"{{"background":{{"service_worker":"fond/a.js"{type_}}}}}"#);
+            let mut m: Value = serde_json::from_str(&m).unwrap();
+            doubler_le_fond(&de, &mut m).unwrap();
+            fs::write(de.join("manifest.json"), m.to_string()).unwrap();
+            assert!(!rafraichir(&de, &vers).unwrap(), "déjà à jour");
+            let bon = fs::read_to_string(de.join("fond").join(fichier)).unwrap();
+            fs::write(
+                de.join("fond").join(fichier),
+                bon.replace(&script(""), "ancien"),
+            )
+            .unwrap();
+            assert!(rafraichir(&de, &vers).unwrap());
+            assert_eq!(
+                fs::read_to_string(vers.join("fond").join(fichier)).unwrap(),
+                bon
+            );
+            assert!(vers.join("fond/a.js").is_file());
         }
     }
 

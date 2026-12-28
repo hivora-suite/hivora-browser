@@ -189,6 +189,8 @@ pub struct Navigateur {
     /// La petite fenêtre des extensions, et celle qui l'occupe.
     fenetre_extension: Window,
     ouverte: Option<(String, WebView)>,
+    /// Son bouton : bord droit, haut et bas.
+    ancre: [f64; 3],
     /// Le clic qui la ferme arrive aussi à son bouton.
     fermee: Option<(String, Instant)>,
     /// Le script posé dans chaque vue, et de quoi l'enlever.
@@ -328,6 +330,7 @@ impl Navigateur {
             accordes: HashSet::new(),
             fenetre_extension,
             ouverte: None,
+            ancre: [0.0; 3],
             fermee: None,
             scripts: HashMap::new(),
             cadres: HashMap::new(),
@@ -737,9 +740,9 @@ impl Navigateur {
                 }
                 return;
             }
-            Evenement::LargeurExtension(voulue) => {
+            Evenement::TailleExtension(l, h) => {
                 if self.ouverte.is_some() {
-                    self.elargir_extension(voulue);
+                    signaler_echec(self.placer_extension(l, h));
                 }
                 return;
             }
@@ -2077,8 +2080,9 @@ impl Navigateur {
             .with_devtools(cfg!(debug_assertions))
             .with_navigation_handler(move |url| url.starts_with(&chez_elle) || url == "about:blank")
             .with_ipc_handler(move |m| {
-                if let Ok(largeur) = m.body().parse() {
-                    _ = mesure.send_event(Evenement::LargeurExtension(largeur));
+                let mut nombres = m.body().split(' ').map(str::parse);
+                if let (Some(Ok(l)), Some(Ok(h))) = (nombres.next(), nombres.next()) {
+                    _ = mesure.send_event(Evenement::TailleExtension(l, h));
                 }
             })
             .with_new_window_req_handler(move |url, _| {
@@ -2091,12 +2095,26 @@ impl Navigateur {
         plateforme::poser_script(&vue, "", &script)?;
         vue.load_url(&adresse)?;
 
-        // ponytail: la taille de Bitwarden pour toutes, élargie au besoin ; une plus petite garde du vide autour.
-        let taille = self.taille();
-        let largeur = EXTENSION.0.min(taille.width - 20.0);
+        // En attendant de connaître la sienne.
+        self.ancre = [droite, haut, bas];
+        self.placer_extension(EXTENSION.0, EXTENSION.1)?;
+        self.fenetre_extension.set_visible(true);
+        noter(Some(vue.focus()));
+        let vers = self.canal.clone();
+        plateforme::brancher_fermeture(&vue, move |clavier| {
+            _ = vers.send_event(Evenement::FermerExtension(clavier))
+        })?;
+        self.ouverte = Some((id.into(), vue));
+        Ok(())
+    }
+
+    /// Contre son bouton, et toute dans la fenêtre. Chrome s'arrête aussi à 800 sur 600.
+    fn placer_extension(&self, l: f64, h: f64) -> Resultat<()> {
+        let ([droite, haut, bas], taille) = (self.ancre, self.taille());
+        let largeur = l.clamp(50.0, 800.0).min(taille.width - 20.0);
         // Onglets sur le côté, le bouton est en bas de la fenêtre : elle s'ouvre alors au-dessus.
         let (dessus, dessous) = (haut - 17.0, taille.height - bas - 17.0);
-        let hauteur = EXTENSION.1.min(dessus.max(dessous));
+        let hauteur = h.clamp(50.0, 600.0).min(dessus.max(dessous));
         let y = if dessous >= dessus {
             bas + 7.0
         } else {
@@ -2107,31 +2125,7 @@ impl Navigateur {
         let f = &self.fenetre_extension;
         f.set_outer_position(tao::dpi::PhysicalPosition::new(coin.x + x, coin.y + y));
         f.set_inner_size(tao::dpi::PhysicalSize::new(l, h));
-        f.set_visible(true);
-        noter(Some(vue.focus()));
-        let vers = self.canal.clone();
-        plateforme::brancher_fermeture(&vue, move |clavier| {
-            _ = vers.send_event(Evenement::FermerExtension(clavier))
-        })?;
-        self.ouverte = Some((id.into(), vue));
         Ok(())
-    }
-
-    /// Son bord droit ne bouge pas, et elle reste dans la fenêtre. Chrome s'arrête aussi à 800.
-    fn elargir_extension(&mut self, voulue: f64) {
-        let max = 800.0_f64.min(self.taille().width - 20.0);
-        let [_, _, voulue, _] = self.en_pixels([0.0, 0.0, voulue.clamp(0.0, max), 0.0]);
-        let f = &self.fenetre_extension;
-        let (Ok(place), Ok(coin)) = (f.outer_position(), self.fenetre.inner_position()) else {
-            return;
-        };
-        let avant = f.inner_size();
-        let plus = voulue - avant.width as i32;
-        if plus > 0 {
-            let x = (place.x - plus).max(coin.x + 10);
-            f.set_outer_position(tao::dpi::PhysicalPosition::new(x, place.y));
-            f.set_inner_size(tao::dpi::PhysicalSize::new(voulue as u32, avant.height));
-        }
     }
 
     /// Une vue de site : aucun canal vers nos commandes ; le seul protocole à nous est celui des PDF (`pdf.rs`).

@@ -16,16 +16,39 @@
     });
     return rappel ? void reponse.then(rappel) : reponse;
   };
-  // Le moteur ne rend pas l'onglet créé, et des extensions s'en servent aussitôt.
+  // Le moteur ne rend pas l'onglet créé, et des extensions attendent ensuite sa réponse : on le cherche.
+  const creer = async (demande) => {
+    const avant = new Set((await query({})).map((t) => t.id)), voulue = new URL(demande.url, location.origin).href;
+    create(demande, () => void globalThis.chrome.runtime.lastError);
+    let neufs = [];
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      neufs = (await query({})).filter((t) => t.width !== 1 && !avant.has(t.id));
+      // Sans droit sur les onglets, elle ne voit pas leur adresse.
+      const lui = neufs.find((t) => [t.url, t.pendingUrl].includes(voulue) || (!t.url && !t.pendingUrl));
+      if (lui) return lui;
+    }
+    return neufs[0] ?? { id: -1, url: demande.url };
+  };
   tabs.create = (demande, rappel) => {
-    if (fond) create(demande, () => void globalThis.chrome.runtime.lastError);
-    else open(new URL(demande.url, location.origin));
-    const onglet = { id: -1, url: demande.url };
-    return rappel ? void rappel(onglet) : Promise.resolve(onglet);
+    if (!fond) open(new URL(demande.url, location.origin));
+    const onglet = fond ? creer(demande) : Promise.resolve({ id: -1, url: demande.url });
+    return rappel ? void onglet.then(rappel) : onglet;
   };
   if (fond) return;
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); });
-  // Une page plus large que sa fenêtre la fait élargir.
-  const mesurer = () => { const l = document.documentElement.scrollWidth; if (l > innerWidth) window.ipc?.postMessage(String(l)); };
-  addEventListener("load", () => { new ResizeObserver(mesurer).observe(document.body); mesurer(); });
+  // Sa fenêtre prend la taille de la page. Juste après, elle ne peut que grandir : une page qui se règle sur
+  // sa fenêtre la ferait rétrécir sans fin.
+  let connue = "";
+  const connaitre = () => { connue = `${innerWidth} ${innerHeight}`; };
+  addEventListener("resize", () => requestAnimationFrame(() => setTimeout(connaitre))); // une fois la page réglée dessus
+  const mesurer = () => {
+    const b = document.body, page = document.documentElement, s = getComputedStyle(b), fenetre = `${innerWidth} ${innerHeight}`;
+    const dedans = document.compatMode === "CSS1Compat" ? [b.scrollWidth, b.scrollHeight] : [0, 0]; // sinon, c'est la fenêtre
+    const marges = (...cotes) => cotes.reduce((n, c) => n + parseFloat(s[`margin${c}`]), 0);
+    let l = Math.ceil(Math.max(b.offsetWidth, dedans[0]) + marges("Left", "Right")), h = Math.ceil(Math.max(b.offsetHeight, dedans[1]) + marges("Top", "Bottom"));
+    if (connue !== fenetre || l < 50 || h < 50) [l, h] = [page.scrollWidth, page.scrollHeight]; // jamais moins que la fenêtre
+    if (`${l} ${h}` !== fenetre) window.ipc?.postMessage(`${l} ${h}`);
+  };
+  addEventListener("load", () => { connaitre(); new ResizeObserver(mesurer).observe(document.body); });
 })();

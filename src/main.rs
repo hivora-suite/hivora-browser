@@ -61,7 +61,7 @@ pub enum Evenement {
     /// L'extension demandée est prête à être proposée, ou non. Vrai : personne ne l'a demandée.
     Extension(extensions::Suite, bool),
     /// La largeur que demande la page d'une extension, dans sa petite fenêtre.
-    LargeurExtension(f64),
+    TailleExtension(f64, f64),
     /// La page qui demande les comptes est prête, puis la réponse de Google.
     ComptesPrets,
     Comptes(String),

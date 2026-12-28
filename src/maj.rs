@@ -12,7 +12,8 @@ use crate::plateforme;
 const FICHIER: &str = "maj.json";
 /// La dernière publiée : ni les brouillons, ni les versions d'essai.
 const DERNIERE: &str = "https://api.github.com/repos/hivora-suite/hivora-browser/releases/latest";
-const HEURE: u64 = 3600;
+const MINUTE: u64 = 60;
+const HEURE: u64 = 60 * MINUTE;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,9 +60,9 @@ impl Maj {
         }
     }
 
-    /// Vrai s'il faut demander à GitHub : toutes les six heures, et une fois par heure au plus si la personne le demande.
+    /// Vrai s'il faut demander à GitHub : toutes les six heures, et une fois par minute au plus si la personne le demande.
     pub fn commencer(&mut self, demandee: bool, maintenant: u64) -> bool {
-        let delai = if demandee { HEURE } else { 6 * HEURE };
+        let delai = if demandee { MINUTE } else { 6 * HEURE };
         // `abs_diff` : une horloge remise à l'heure ne bloque pas la recherche.
         if self.etape == Etape::Cherche || maintenant.abs_diff(self.contenu.verifie) < delai {
             return false;
@@ -156,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn une_demande_par_heure_au_plus() {
+    fn une_demande_par_minute_au_plus() {
         let d = std::env::temp_dir().join(format!("hivora-maj-{}", std::process::id()));
         let mut m = Maj::lire(d.clone());
         let t = 1_800_000_000;
@@ -165,9 +166,9 @@ mod tests {
         m.finir(None, t).unwrap();
         assert!(m.commencer(true, t), "un échec se réessaie");
         m.finir(Some("999.0.0".into()), t).unwrap();
-        assert!(!m.commencer(true, t + HEURE - 1));
+        assert!(!m.commencer(true, t + MINUTE - 1));
         assert!(!m.commencer(false, t + HEURE));
-        assert!(m.commencer(true, t + HEURE));
+        assert!(m.commencer(true, t + MINUTE));
         m.finir(None, t).unwrap();
         assert_eq!(m.montrer().version, Some("999.0.0"));
 

@@ -1170,7 +1170,7 @@ const fausse = (name) => {
     fs.writeFileSync(path.join(d, "_metadata", "verified_contents.json"), "[]"); // comme dans le store
     fs.writeFileSync(path.join(d, "manifest.json"), JSON.stringify({ manifest_version: 3, name, version, permissions, action: { default_popup: "fenetre.html" }, background: { service_worker: "fond.js" } }));
     fs.writeFileSync(path.join(d, "fenetre.html"), "<h1>Coffre</h1>");
-    fs.writeFileSync(path.join(d, "fond.js"), `chrome.runtime.onMessage.addListener((url) => { chrome.tabs.create({ url }); });`);
+    fs.writeFileSync(path.join(d, "fond.js"), `chrome.runtime.onMessage.addListener((url) => { chrome.tabs.create({ url }).then((o) => chrome.storage.local.set({ rendu: o.id })); });`);
     execFileSync(path.join(process.env.SystemRoot, "System32", "tar.exe"), ["-a", "-cf", zip, "-C", id + version, "manifest.json", "fenetre.html", "fond.js", "_metadata"], { cwd: ou });
     const archive = fs.readFileSync(path.join(ou, zip)), signe = champ(1, empreinte);
     const signature = sign("sha256", Buffer.concat([Buffer.from("CRX3 SignedData\0"), sur4(signe.length), signe, archive]), cles.privateKey);
@@ -1344,7 +1344,7 @@ const extensionsSuite = {
     await pause(300);
     await capture("puzzle");
     await dansPanneau(`p.querySelector(".une-extension .rang").click()`);
-    await js(await fenetreExtension(), "setTimeout(() => close())");
+    await js(await fenetreExtension(), "setTimeout(() => close(), 60)");
     await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
     await pause(400);
     await clic("b-extensions");
@@ -1385,20 +1385,28 @@ const extensionsSuite = {
     // Toute dans la fenêtre d'Hivora, que son bouton soit en haut ou en bas.
     const dedans = async () => {
       const place = (p) => js(p, "[screenX, screenY, screenX + innerWidth, screenY + innerHeight]"), [a, b] = [await place(f), await place(ui)];
-      assert.ok(a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3] && a[3] - a[1] > 400, `${a} dans ${b}`);
+      assert.ok(a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3], `${a} dans ${b}`);
     };
     await dedans();
     assert.equal(await js(f, `chrome.runtime.sendMessage("où")`), `${site}/b`, "son service de fond voit la même page");
-    const l = await js(f, "innerWidth");
-    await js(f, `document.body.style.width = "560px"`);
-    await attendre("élargie", async () => (await js(f, "innerWidth")) > l + 100);
+    // Sa fenêtre suit la taille de la page, dans les deux sens.
+    const mesure = (l, h) => attendre(`${l} sur ${h}`, async () => String(await js(f, "[innerWidth, innerHeight]")) === `${l},${h}`);
+    await js(f, `Object.assign(document.body.style, { margin: 0, width: "560px", height: "500px" })`);
+    await mesure(560, 500);
     await dedans();
-    await js(f, "setTimeout(() => close())");
+    await js(f, `Object.assign(document.body.style, { width: "350px", height: "300px" })`);
+    await mesure(350, 300);
+    await dedans();
+    await js(f, `document.body.style.height = "calc(100vh - 10px)"`);
+    await pause(500);
+    assert.ok((await js(f, "innerHeight")) >= 280, "pas de rétrécissement sans fin");
+    await dedans();
+    await js(f, "setTimeout(() => close(), 60)");
     await fermee();
     await disposer();
     f = await ouvrir();
     await dedans();
-    await js(f, "setTimeout(() => close())");
+    await js(f, "setTimeout(() => close(), 60)");
     await fermee();
     await disposer();
   },
@@ -1416,7 +1424,7 @@ const extensionsSuite = {
       await js(ui, `document.querySelector("[data-extension]").click()`);
       const f = await fenetreExtension();
       const vu = await js(f, `chrome.storage.local.get("coffre").then((r) => (r.coffre ?? "vide") + chrome.runtime.getManifest().version)`);
-      await js(f, "setTimeout(() => close())");
+      await js(f, "setTimeout(() => close(), 60)");
       await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
       return vu;
     };
@@ -1469,7 +1477,7 @@ const extensionsSuite = {
       await pause(400);
       await js(ui, `document.querySelector("[data-extension]").click()`);
       const f = await fenetreExtension(), vu = await js(f, code);
-      await js(f, "setTimeout(() => close())");
+      await js(f, "setTimeout(() => close(), 60)");
       await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
       return vu;
     };
@@ -1489,13 +1497,21 @@ const extensionsSuite = {
     await js(ui, `document.querySelector("[data-extension]").click()`);
     const elle = await fenetreExtension(), large = await js(await vue("/b"), "innerWidth");
     assert.deepEqual(await js(elle, `chrome.tabs.query({ active: true, currentWindow: true }).then((l) => l.map((t) => [t.url ?? null, Math.abs(t.width - ${large}) < 3]))`), [[null, true]]);
-    await js(elle, "setTimeout(() => close())");
+    await js(elle, "setTimeout(() => close(), 60)");
     await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
     // Un site ouvert par son service de fond arrive dans un onglet.
     await pause(400);
     await js(ui, `document.querySelector("[data-extension]").click()`);
     await js(await fenetreExtension(), `void chrome.runtime.sendMessage("${site}/b").catch(() => {})`); // elle se ferme : pas de réponse
     await quand("son onglet", (e) => e.actif === "Page /b");
+    // Elle reçoit le vrai onglet : Dashlane, par exemple, attend sa réponse.
+    await pause(400);
+    await js(ui, `document.querySelector("[data-extension]").click()`);
+    const rendu = await fenetreExtension();
+    await attendre("le vrai onglet", () => js(rendu, `Promise.all([chrome.storage.local.get("rendu"), chrome.tabs.query({ active: true, currentWindow: true })]).then(([r, [t]]) => r.rendu > 0 && r.rendu === t.id)`));
+    await js(rendu, "setTimeout(() => close(), 60)");
+    await attendre("fermée", async () => !(await pages()).some((p) => p.url.endsWith("/fenetre.html")));
+    await pause(400);
     // Ses propres pages aussi, sans faire tomber le moteur ; un site, lui, ne peut pas les ouvrir.
     await js(await vue("/b"), `void open("chrome-extension://${id}/fenetre.html")`);
     await pause(800);
@@ -2242,7 +2258,7 @@ const reglages = {
       await attendre(c, async () => (await ouvertes()) === c);
       await capture(`reglages-${c}`);
     }
-    // Les mises à jour : GitHub muet, puis une nouvelle version, puis pas de deuxième demande dans l'heure.
+    // Les mises à jour : GitHub muet, puis une nouvelle version, puis pas de deuxième demande dans la minute.
     const github = path.join(donnees, "maj-github.json"), etatMaj = () => js(ui, `document.getElementById("maj-etat").textContent`);
     const majVue = () => js(ui, `[menu, document.getElementById("m-reglages"), document.getElementById("maj-resume")].every((e) => e.classList.contains("neuf")) && !document.getElementById("maj-voir").hidden`);
     await js(ui, `document.querySelector('[data-categorie="misesAJour"] summary').click()`);
@@ -2257,7 +2273,7 @@ const reglages = {
     fs.writeFileSync(github, JSON.stringify({ tag_name: "v99.2.0" }));
     await clic("maj-chercher");
     await new Promise((r) => setTimeout(r, 500));
-    assert.match(await etatMaj(), /99\.1\.0/, "une demande par heure au plus");
+    assert.match(await etatMaj(), /99\.1\.0/, "une demande par minute au plus");
     await regler("manuel", "true");
     await js(ui, `moteur.value = "qwant"; moteur.dispatchEvent(new Event("change"))`);
     await regler("accueil", "true");
