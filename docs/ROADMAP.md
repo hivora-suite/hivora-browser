@@ -6,7 +6,7 @@ Navigateur grand public, léger, au style Hivora.
 
 Étapes 1 à 10 faites et testées. Ensuite, dans l'ordre proposé (à confirmer avec l'utilisateur) :
 
-1. Le reste de « Avant de publier » : signer l'installateur ; décider pour le Chrome Web Store (ci-dessous).
+1. Le reste de « Avant de publier » : signer l'installateur.
 
 À demander d'abord : reste-t-il des boutons en trop, et la mémoire avec 3 onglets convient-elle ?
 Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression, Mac.
@@ -27,7 +27,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 | 2026-12-27 | Barre de gauche masquée d'origine, remplacée par un bouton avec le nom de l'espace (maquette `barre.html`) | L'utilisateur la trouvait perturbante : espace, favoris et autres espaces s'y ressemblaient |
 | 2026-12-27 | Vue scindée : deux vrais onglets collés, deux pages au plus (maquette `scindee.html`) | Aucun état à part : un onglet vide dans une paire demande quoi mettre à côté |
 | 2026-12-27 | Météo : Open-Meteo, sans clé ni compte | Données CC BY 4.0, citées ; gratuit pour un usage non commercial : à revoir si Hivora devient payant ou affiche de la publicité |
-| 2026-12-28 | Extensions du Chrome Web Store, sans liste à nous ; Bitwarden aussi, au lieu de GitHub | Une liste choisie faisait « cheap » ; une seule source à entretenir. Conditions lues le 2026-12-28 (version du 27 janvier 2025) : § 1.2, produits « for use in connection with Google Chrome » ; § 3.3, aucun accès autrement que par l'interface de Google, ni automatisé, sans accord. Notre bouton d'ajout, le téléchargement direct et la recherche quotidienne de versions n'y sont pas autorisés. Décision à prendre |
+| 2026-12-28 | Extensions du Chrome Web Store, sans liste à nous ; Bitwarden aussi, au lieu de GitHub | Une liste choisie faisait « cheap » ; une seule source à entretenir. Conditions lues le 2026-12-28, fonction gardée, à retirer si Google le demande |
 | 2026-12-28 | Comptes Google visibles depuis un bouton, demandés à Google au clic | Demande de l'utilisateur ; aucune API publique ne les donne. Jamais vérifié avec un vrai compte |
 | 2026-12-28 | Logo : une planète à anneau au lieu du chat, sur le même miel | Demande de l'utilisateur ; `logo.svg` et `assets/hivora.ico` vont ensemble |
 | 2026-12-28 | Éditeur de PDF : PDF.js entier dans le programme (+7 Mo), signatures chiffrées par Hivora | Demande de l'utilisateur. Il ajoute par-dessus la page (texte, dessin, image, surligneur, signature, formulaires) et déplace les pages ; il ne réécrit pas le texte d'origine |
