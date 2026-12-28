@@ -6,7 +6,7 @@ Navigateur grand public, léger, au style Hivora.
 
 Étapes 1 à 10 faites et testées. Ensuite, dans l'ordre proposé (à confirmer avec l'utilisateur) :
 
-1. Le reste de « Avant de publier » : installateur signé, mises à jour.
+1. Le reste de « Avant de publier » : signer l'installateur, mises à jour automatiques.
 
 À demander d'abord : reste-t-il des boutons en trop, et la mémoire avec 3 onglets convient-elle ?
 Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression, Mac.
@@ -59,7 +59,7 @@ Jamais vérifié : vrais comptes (Gmail) dans deux espaces, Netflix, impression,
 15. [x] Cadenas : connexion, certificat, cookies ; données effacées par site ou pour tout l'espace. Pas encore : liste des cookies un par un, effacement à la fermeture
 16. [x] Navigation privée : fenêtre à part (Ctrl+Maj+N), rien sur le disque
 17. [x] Extensions : Chrome Web Store, ou un dossier du PC. Le puzzle ouvre un menu pour les ouvrir et les épingler. Pas encore : menus du clic droit et panneaux latéraux des extensions
-18. [ ] Avant de publier : installateur signé, mises à jour. Fait : page « À propos » avec toutes les licences. À décider : la licence d'Hivora Browser lui-même
+18. [ ] Avant de publier : signer l'installateur, mises à jour automatiques. Fait : installateur Hivora (installe, met à jour, retire ; données gardées sauf demande), release préparée par étiquette, page « À propos » avec toutes les licences. Licence d'Hivora Browser : AGPL-3.0
 
 ### Étape 1 en détail
 

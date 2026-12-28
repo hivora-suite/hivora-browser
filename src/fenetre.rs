@@ -2446,7 +2446,7 @@ fn noter(resultat: Option<wry::Result<()>>) {
     signaler_echec(resultat.unwrap_or(Ok(())));
 }
 
-fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+pub fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     macro_rules! fichier {
         ($genre:literal, $chemin:literal) => {
             (
@@ -2472,6 +2472,9 @@ fn servir(demande: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/accueil.js" => fichier!("text/javascript; charset=utf-8", "accueil.js"),
         "/app.js" => fichier!("text/javascript; charset=utf-8", "app.js"),
         "/licences.txt" => fichier!("text/plain; charset=utf-8", "licences.txt"),
+        "/installateur" => fichier!("text/html; charset=utf-8", "installateur.html"),
+        "/installateur.js" => fichier!("text/javascript; charset=utf-8", "installateur.js"),
+        "/installateur.css" => fichier!("text/css; charset=utf-8", "installateur.css"),
         "/logo.svg" => fichier!("image/svg+xml", "logo.svg"),
         "/outfit.woff2" => fichier!("font/woff2", "polices/outfit-latin-wght-normal.woff2"),
         "/mono.woff2" => fichier!(

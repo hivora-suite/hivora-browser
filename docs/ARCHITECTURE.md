@@ -20,6 +20,7 @@ Rust garde tout l'état. La barre envoie des actions et affiche l'état reçu.
 |---|---|---|
 | `src/main.rs` | Démarrage, boucle d'événements | 1 |
 | `src/fenetre.rs` | Fenêtre, position des vues, création et fermeture des onglets | 1 |
+| `src/installation.rs`, `ui/installateur.*` | Le programme est son propre installateur : nommé « …Setup… » il s'installe, met à jour, et `--desinstaller` le retire ; `/S` sans fenêtre | 18 |
 | `src/onglets.rs` | Liste des onglets et onglet actif ; logique pure, testée | 1 |
 | `src/adresse.rs` | Texte saisi → adresse ou recherche ; logique pure, testée | 1 |
 | `src/commandes.rs` | Actions acceptées de la barre | 1 |
@@ -80,6 +81,7 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - `cargo test -- --ignored` : le vrai téléchargement des listes et le vrai service météo.
 
 - `cargo test` : logique et règles de sécurité.
+- `outils/release.ps1 -Sortie <dossier>` fabrique l'installateur (tout compris, sans « Visual C++ Redistributable ») ; `node essais/installation.mjs <exe de débogage>` l'essaie dans un dossier et une clé de registre à part (`HIVORA_INSTALLATION`, débogage seulement)
 - `cargo build`, puis `node essais/navigation.mjs <hivora-browser.exe> [captures]` : le vrai navigateur, sur des pages locales (Node 22 ou plus, environ 40 s). Ajouter `veille`, `espaces`, `groupes`, `session`, `reglages`, `profil`, `scindee`, `meteo`, `repos`, `suggestions`, `droits`, `empreinte`, `donnees`, `favoris`, `privee`, `extensions`, `connexion` ou `pdf` en dernier pour les autres suites ; les sept peuvent tourner ensemble. Aucune ne doit s'entendre : le son est coupé, sauf dans `veille`, qui joue 10 Hz très faible (muet, le moteur ne verrait plus le son).
 
 ## Données

@@ -29,7 +29,10 @@ use webview2_com::{
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
     take_pwstr,
 };
-use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LRESULT, LocalFree, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, RECT,
+    WIN32_ERROR, WPARAM,
+};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmFlush, DwmSetWindowAttribute,
@@ -47,7 +50,11 @@ use windows::Win32::Security::Cryptography::{
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    CoUninitialize, IStream,
+    CoUninitialize, IPersistFile, IStream,
+};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -56,15 +63,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, FILEOPENDIALOGOPTIONS, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-    FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH, SetWindowSubclass,
-    ShellExecuteW,
+    DefSubclassProc, FILEOPENDIALOGOPTIONS, FOLDERID_Desktop, FOLDERID_Programs,
+    FOLDERID_UserProgramFiles, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
+    FileOpenDialog, IFileOpenDialog, IShellLinkW, KF_FLAG_CREATE, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    SHChangeNotify, SHGetKnownFolderPath, SIGDN_FILESYSPATH, SetWindowSubclass, ShellExecuteW,
+    ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOP, IsZoomed, NCCALCSIZE_PARAMS,
-    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, WM_NCCALCSIZE, WS_THICKFRAME,
+    GWL_STYLE, GetWindowLongW, HWND_BOTTOM, HWND_TOP, IDYES, IsZoomed, MB_ICONINFORMATION,
+    MB_YESNO, MessageBoxW, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
+    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 use wry::{
@@ -482,6 +492,155 @@ fn choisir(proprietaire: isize, essai: &str, options: FILEOPENDIALOGOPTIONS) -> 
         let choisi = demander().ok(); // annulé, c'est aussi une erreur
         CoUninitialize();
         choisi
+    }
+}
+
+/// Sans WebView2, rien ne s'affiche : un message de Windows, et le téléchargement officiel si la personne veut.
+pub fn proposer_le_moteur() {
+    let texte = if en_francais() {
+        w!(
+            "Hivora a besoin de WebView2, un composant gratuit de Microsoft qui manque à ce PC.\n\nLe télécharger chez Microsoft ? Installez-le, puis relancez Hivora."
+        )
+    } else {
+        w!(
+            "Hivora needs WebView2, a free Microsoft component missing from this PC.\n\nDownload it from Microsoft? Install it, then start Hivora again."
+        )
+    };
+    // SAFETY: les textes sont fixes.
+    let oui = unsafe {
+        MessageBoxW(
+            None,
+            texte,
+            w!("Hivora Browser"),
+            MB_YESNO | MB_ICONINFORMATION,
+        )
+    };
+    if oui == IDYES {
+        _ = ouvrir_fichier(Path::new(
+            "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+        ));
+    }
+}
+
+/// Les programmes de la personne, son menu Démarrer et son bureau (il peut être dans OneDrive).
+pub fn dossiers_d_installation() -> io::Result<[PathBuf; 3]> {
+    let trouver = |id| {
+        // SAFETY: Windows rend un texte à nous, libéré après lecture.
+        unsafe {
+            let texte = SHGetKnownFolderPath(id, KF_FLAG_CREATE, None)?;
+            let chemin = texte.to_string();
+            CoTaskMemFree(Some(texte.as_ptr().cast()));
+            io::Result::Ok(PathBuf::from(chemin.map_err(io::Error::other)?))
+        }
+    };
+    Ok([
+        trouver(&FOLDERID_UserProgramFiles)?,
+        trouver(&FOLDERID_Programs)?,
+        trouver(&FOLDERID_Desktop)?,
+    ])
+}
+
+pub fn creer_raccourci(raccourci: &Path, programme: &Path) -> io::Result<()> {
+    // SAFETY: COM est ouvert sur ce fil avant l'objet et fermé après lui ; les textes vivent pendant les appels.
+    unsafe {
+        let ouvert = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let creer = || -> Result<()> {
+            let lien: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_ALL)?;
+            lien.SetPath(&HSTRING::from(programme))?;
+            if let Some(dossier) = programme.parent() {
+                lien.SetWorkingDirectory(&HSTRING::from(dossier))?;
+            }
+            lien.cast::<IPersistFile>()?
+                .Save(&HSTRING::from(raccourci), true)
+        };
+        let fait = creer();
+        if ouvert {
+            CoUninitialize();
+        }
+        Ok(fait?)
+    }
+}
+
+/// Icônes et associations ont changé.
+pub fn prevenir_l_explorateur() {
+    // SAFETY: cet avis ne porte aucune donnée.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) }
+}
+
+/// Une clé sous `HKEY_CURRENT_USER`. Ce qui n'existe pas est déjà retiré.
+pub struct Registre(pub String);
+
+impl Registre {
+    fn mettre(&self, nom: &str, genre: REG_VALUE_TYPE, octets: &[u8]) -> io::Result<()> {
+        // SAFETY: Windows copie `octets`, dont la taille est donnée.
+        let etat = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(&self.0),
+                &HSTRING::from(nom),
+                genre.0,
+                Some(octets.as_ptr().cast()),
+                octets.len() as u32,
+            )
+        };
+        Ok(etat.ok()?)
+    }
+
+    /// Sans nom : la valeur par défaut.
+    pub fn ecrire(&self, nom: &str, texte: &str) -> io::Result<()> {
+        let lettres = texte.encode_utf16().chain([0]);
+        let octets: Vec<u8> = lettres.flat_map(u16::to_le_bytes).collect();
+        self.mettre(nom, REG_SZ, &octets)
+    }
+
+    pub fn ecrire_nombre(&self, nom: &str, nombre: u32) -> io::Result<()> {
+        self.mettre(nom, REG_DWORD, &nombre.to_le_bytes())
+    }
+
+    pub fn lire(&self, nom: &str) -> Option<String> {
+        let mut lettres = [0u16; 1024];
+        let mut taille = size_of_val(&lettres) as u32;
+        // SAFETY: Windows écrit au plus `taille` octets et finit le texte par un zéro.
+        let etat = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(&self.0),
+                &HSTRING::from(nom),
+                RRF_RT_REG_SZ,
+                None,
+                Some(lettres.as_mut_ptr().cast()),
+                Some(&mut taille),
+            )
+        };
+        etat.ok().ok()?;
+        let fin = lettres.iter().position(|l| *l == 0)?;
+        Some(String::from_utf16_lossy(&lettres[..fin]))
+    }
+
+    /// Une seule valeur.
+    pub fn retirer(&self, nom: &str) -> io::Result<()> {
+        // SAFETY: les textes vivent pendant l'appel.
+        absent_ou(unsafe {
+            RegDeleteKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(&self.0),
+                &HSTRING::from(nom),
+            )
+        })
+    }
+
+    /// La clé et tout ce qu'elle contient.
+    pub fn supprimer(&self) -> io::Result<()> {
+        assert!(self.0.matches('\\').count() >= 1, "jamais une racine");
+        // SAFETY: le texte vit pendant l'appel.
+        absent_ou(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.0)) })
+    }
+}
+
+fn absent_ou(etat: WIN32_ERROR) -> io::Result<()> {
+    match etat {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
+        e => Ok(e.ok()?),
     }
 }
 

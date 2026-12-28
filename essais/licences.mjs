@@ -44,7 +44,7 @@ ajouter("JetBrains Mono", lire("ui/polices/LICENSE-JetBrainsMono.txt"));
 
 const trait = "=".repeat(60);
 const sortie = [
-  "Hivora Browser contient ces logiciels libres. / Hivora Browser includes this open source software.",
+  "Hivora Browser est un logiciel libre, sans garantie, sous licence AGPL-3.0. / Hivora Browser is free software, without warranty, under the AGPL-3.0 license.\nhttps://github.com/hivora-suite/hivora-browser\n\nHivora Browser contient ces logiciels libres. / Hivora Browser includes this open source software.",
   paquets.map((p) => `- ${p.name} ${p.version} (${p.license})${p.repository ? `\n  ${p.repository}` : ""}`).join("\n"),
   "Bibliothèque standard de Rust / Rust standard library (MIT OR Apache-2.0)\n  https://github.com/rust-lang/rust",
   ...[...textes.values()].map(({ texte, qui }) => `${trait}\n${qui.join(", ")}\n${trait}\n\n${texte}`),

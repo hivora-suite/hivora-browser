@@ -34,6 +34,7 @@ fn main() {
         .set_icon("assets/hivora.ico")
         .set("ProductName", "Hivora Browser")
         .set("FileDescription", "Hivora Browser")
+        .set("CompanyName", "Hivora")
         .compile()
         .expect("l'icône doit pouvoir être ajoutée au programme (SDK Windows)");
 }

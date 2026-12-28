@@ -14,6 +14,7 @@ mod fenetre;
 mod fichiers;
 mod historique;
 mod import;
+mod installation;
 mod listes;
 mod meteo;
 mod onglets;
@@ -83,6 +84,14 @@ pub enum Evenement {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     plateforme::fermer_l_environnement();
+    let mode = installation::demande();
+    if wry::webview_version().is_err() {
+        plateforme::proposer_le_moteur();
+        return Ok(());
+    }
+    if let Some(mode) = mode {
+        return installation::lancer(mode);
+    }
     if std::env::args().any(|a| a == "--prive") {
         fichiers::passer_en_prive();
     }

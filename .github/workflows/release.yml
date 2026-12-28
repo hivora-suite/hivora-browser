@@ -1,0 +1,27 @@
+# Une étiquette v* fabrique l'installateur et prépare une release en brouillon ; la publier reste un geste humain.
+name: Installateur
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: ./outils/release.ps1 -Sortie sortie
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hivora-browser-windows
+          path: sortie/*
+          if-no-files-found: error
+      - if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f "sortie/Hivora-Browser-${GITHUB_REF_NAME#v}-Setup.exe" # l'étiquette et Cargo.toml disent pareil
+          gh release create "$GITHUB_REF_NAME" sortie/* --draft --title "Hivora Browser $GITHUB_REF_NAME" --notes-file "docs/notes/$GITHUB_REF_NAME.md"

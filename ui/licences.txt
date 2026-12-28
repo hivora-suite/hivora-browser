@@ -1,3 +1,6 @@
+Hivora Browser est un logiciel libre, sans garantie, sous licence AGPL-3.0. / Hivora Browser is free software, without warranty, under the AGPL-3.0 license.
+https://github.com/hivora-suite/hivora-browser
+
 Hivora Browser contient ces logiciels libres. / Hivora Browser includes this open source software.
 
 - adblock 0.14.0 (MPL-2.0)
