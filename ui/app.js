@@ -560,6 +560,7 @@ function afficher(etat) {
   cote = etat.reglages.cote;
   document.body.classList.toggle("sans-rail", !etat.reglages.rail);
   afficherReglages(etat.reglages);
+  afficherMaj(etat.maj, etat.version);
   const accueil = o.adresse === "" && !etat.duo;
   document.body.classList.toggle("cote", cote);
   document.body.classList.toggle("site", !!o.adresse && !o.erreur);
@@ -1189,6 +1190,19 @@ for (const b of document.querySelectorAll("[data-regle]")) {
   const { regle, valeur } = b.dataset;
   b.onclick = () => envoyer("regler", { [regle]: { true: true, false: false }[valeur] ?? valeur });
 }
+function afficherMaj({ verifie, version, etape }, ici) {
+  const quand = new Date(verifie * 1000).toLocaleString(LANGUE, { dateStyle: "short", timeStyle: "short" });
+  const texte = etape === "cherche" ? T.majEnCours : etape === "echec" ? T.majEchec : version ? T.majDispoLong(version, ici) : verifie ? T.majAJour(ici, quand) : T.majJamais;
+  if ($("maj-etat").textContent !== texte) $("maj-etat").textContent = texte;
+  $("maj-resume").textContent = version ? T.majDispo(version) : T.version(ici);
+  $("maj-chercher").disabled = etape === "cherche";
+  $("maj-voir").hidden = !version;
+  $("maj-voir").onclick = () => envoyer("ouvrirACote", { adresse: `https://github.com/hivora-suite/hivora-browser/releases/tag/v${version}` });
+  // Un point mène jusqu'à elle.
+  for (const e of [$("menu"), $("m-reglages"), $("maj-resume")]) e.classList.toggle("neuf", !!version);
+  $("menu").setAttribute("aria-label", version ? `${T.menu}, ${T.majDispo(version)}` : T.menu);
+}
+$("maj-chercher").onclick = () => envoyer("chercherMaj");
 $("moteur").onchange = (e) => envoyer("regler", { moteur: e.target.value });
 $("theme").onclick = () => envoyer("regler", { theme: matchMedia("(prefers-color-scheme: dark)").matches ? "clair" : "sombre" });
 // ---- À propos.

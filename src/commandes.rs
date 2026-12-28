@@ -194,6 +194,8 @@ pub enum Commande {
     },
     /// Montrer dans Windows les fichiers de l'espace affiché.
     OuvrirProfil,
+    /// Une nouvelle version d'Hivora ?
+    ChercherMaj,
     /// Choisir un PDF du PC.
     ChoisirPdf,
     OuvrirFichier {
@@ -294,6 +296,7 @@ pub enum Commande {
         theme: Option<Theme>,
         sombre: Option<Sombre>,
         accueil: Option<bool>,
+        manuel: Option<bool>,
         moteur: Option<Moteur>,
         empreinte: Option<bool>,
     },

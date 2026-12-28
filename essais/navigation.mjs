@@ -99,7 +99,7 @@ function lancer(...args) {
   sortie = undefined;
   programme = spawn(exe, args, {
   stdio: "inherit",
-  env: { ...process.env, ...(!["connexion", "pdf"].includes(suite) && { HIVORA_CLAIR: "1" }), HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_IMPORT: path.join(donnees, "autres"), HIVORA_EXTENSION: path.join(donnees, "a-choisir"), HIVORA_STORE: path.join(donnees, "store"), HIVORA_PDF: path.join(donnees, "Mon bail.pdf"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${["donnees", "connexion"].includes(suite) ? "--ignore-certificate-errors " : ""}${google.port ? `--host-resolver-rules="${["google.com", "live.com", "infomaniak.com", "proton.me"].map((d) => `MAP *.${d}:443 127.0.0.1:${google.port}`).join(",")}" ` : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
+  env: { ...process.env, ...(!["connexion", "pdf"].includes(suite) && { HIVORA_CLAIR: "1" }), HIVORA_DONNEES: donnees, HIVORA_METEO: donnees, HIVORA_MAJ: path.join(donnees, "maj-github.json"), HIVORA_IMPORT: path.join(donnees, "autres"), HIVORA_EXTENSION: path.join(donnees, "a-choisir"), HIVORA_STORE: path.join(donnees, "store"), HIVORA_PDF: path.join(donnees, "Mon bail.pdf"), ...(suite === "veille" && { HIVORA_VEILLE: "1500,4000" }), ...(suite === "repos" && { HIVORA_REPOS: "3" }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${suite === "veille" ? "" : "--mute-audio "}${["donnees", "connexion"].includes(suite) ? "--ignore-certificate-errors " : ""}${google.port ? `--host-resolver-rules="${["google.com", "live.com", "infomaniak.com", "proton.me"].map((d) => `MAP *.${d}:443 127.0.0.1:${google.port}`).join(",")}" ` : ""}${suite === "droits" ? "--use-fake-device-for-media-stream " : ""}--remote-debugging-port=${debogage}` },
 });
   programme.on("exit", (code) => { sortie = code; });
 }
@@ -2139,6 +2139,23 @@ const reglages = {
       await attendre(c, async () => (await ouvertes()) === c);
       await capture(`reglages-${c}`);
     }
+    // Les mises à jour : GitHub muet, puis une nouvelle version, puis pas de deuxième demande dans l'heure.
+    const github = path.join(donnees, "maj-github.json"), etatMaj = () => js(ui, `document.getElementById("maj-etat").textContent`);
+    const majVue = () => js(ui, `[menu, document.getElementById("m-reglages"), document.getElementById("maj-resume")].every((e) => e.classList.contains("neuf")) && !document.getElementById("maj-voir").hidden`);
+    await js(ui, `document.querySelector('[data-categorie="misesAJour"] summary').click()`);
+    await clic("maj-chercher");
+    await attendre("l'échec dit", async () => /répondu|answer/.test(await etatMaj()));
+    assert.equal(await majVue(), false);
+    fs.writeFileSync(github, JSON.stringify({ tag_name: "v99.1.0" }));
+    await clic("maj-chercher");
+    await attendre("la version", async () => /99\.1\.0/.test(await etatMaj()));
+    assert.equal(await majVue(), true);
+    await capture("reglages-misesAJour");
+    fs.writeFileSync(github, JSON.stringify({ tag_name: "v99.2.0" }));
+    await clic("maj-chercher");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.match(await etatMaj(), /99\.1\.0/, "une demande par heure au plus");
+    await regler("manuel", "true");
     await js(ui, `moteur.value = "qwant"; moteur.dispatchEvent(new Event("change"))`);
     await regler("accueil", "true");
     const lu = () => JSON.parse(fs.readFileSync(path.join(donnees, "reglages.json"), "utf8"));

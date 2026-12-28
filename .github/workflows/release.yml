@@ -1,4 +1,4 @@
-# Une étiquette v* fabrique l'installateur et prépare une release en brouillon ; la publier reste un geste humain.
+# Une étiquette v* fabrique l'installateur et publie la release, si les tests passent.
 name: Installateur
 on:
   workflow_dispatch:
@@ -24,4 +24,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test -f "sortie/Hivora-Browser-${GITHUB_REF_NAME#v}-Setup.exe" # l'étiquette et Cargo.toml disent pareil
-          gh release create "$GITHUB_REF_NAME" sortie/* --draft --title "Hivora Browser $GITHUB_REF_NAME" --notes-file "docs/notes/$GITHUB_REF_NAME.md"
+          gh release create "$GITHUB_REF_NAME" sortie/* --title "Hivora Browser $GITHUB_REF_NAME" --notes-file "docs/notes/$GITHUB_REF_NAME.md"

@@ -16,6 +16,7 @@ mod historique;
 mod import;
 mod installation;
 mod listes;
+mod maj;
 mod meteo;
 mod onglets;
 mod pdf;
@@ -70,8 +71,10 @@ pub enum Evenement {
     AjouterDuStore(Id),
     /// Un site ou une de ses pages qu'une extension veut ouvrir.
     LienExtension(String),
-    /// Le moment de chercher de nouvelles versions des extensions, si la dernière fois date.
-    VerifierExtensions,
+    /// Le moment de chercher de nouvelles versions, d'Hivora et des extensions, si la dernière fois date.
+    Verifier,
+    /// La dernière version d'Hivora ; rien si GitHub n'a pas répondu.
+    Maj(Option<String>),
     /// La fenêtre de l'extension veut se fermer, ou (vrai) a perdu le clavier.
     FermerExtension(bool),
     /// Le PDF affiché dans cet onglet, à cette adresse : l'éditeur prend la place.

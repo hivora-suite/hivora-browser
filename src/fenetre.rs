@@ -36,6 +36,7 @@ use crate::fichiers;
 use crate::historique::{Historique, Visite};
 use crate::import;
 use crate::listes;
+use crate::maj::{self, Maj};
 use crate::meteo::{self, Meteo};
 use crate::onglets::{Erreur, Id, Onglet, Onglets, Paire};
 use crate::pdf::{self, Pdfs};
@@ -214,6 +215,7 @@ pub struct Navigateur {
     glissements: RefCell<HashMap<Id, Glissement>>,
     /// La personne a vu qu'un téléchargement est en cours et veut quitter quand même.
     prevenue: bool,
+    maj: Maj,
     pdfs: Pdfs,
     plein_ecran: bool,
     quitter: bool,
@@ -266,7 +268,7 @@ impl Navigateur {
         let vers = canal.clone();
         if !fichiers::prive() {
             let vers = canal.clone();
-            extensions::suivre(move || _ = vers.send_event(Evenement::VerifierExtensions));
+            extensions::suivre(move || _ = vers.send_event(Evenement::Verifier));
         }
         listes::suivre(!pret, move |m| _ = vers.send_event(Evenement::Filtres(m)));
 
@@ -341,6 +343,7 @@ impl Navigateur {
             posees: RefCell::default(),
             glissements: RefCell::default(),
             prevenue: false,
+            maj: Maj::lire(plateforme::dossier_donnees()),
             pdfs: Pdfs::nouveau(plateforme::dossier_donnees()),
             plein_ecran: false,
             quitter: false,
@@ -709,13 +712,17 @@ impl Navigateur {
         match evenement {
             Evenement::Image => return self.glisser(),
             Evenement::Extension(suite, seule) => return self.proposer(suite, seule),
-            Evenement::VerifierExtensions => {
+            Evenement::Verifier => {
                 // Deux fenêtres ouvertes ne cherchent pas deux fois.
                 if self.session.tenue() {
                     self.preparer_extensions(self.extensions.a_verifier(maintenant()), true);
+                    if !self.reglages.manuel {
+                        self.chercher_maj(false);
+                    }
                 }
                 return;
             }
+            Evenement::Maj(version) => signaler_echec(self.maj.finir(version, maintenant())),
             Evenement::FermerExtension(clavier) => {
                 // À l'ouverture, le clavier passe du cadre à la page : elle n'est pas quittée pour autant.
                 if !clavier || !plateforme::est_active(&self.fenetre_extension) {
@@ -1033,6 +1040,7 @@ impl Navigateur {
                 }
                 noter(Some(self.interface.evaluate_script("chercherVisites()")));
             }
+            Commande::ChercherMaj => self.chercher_maj(true),
             Commande::OuvrirProfil => {
                 let dossier = self.espaces.dossier(self.espaces.actif());
                 // Un espace où rien n'a encore été gardé n'a pas de dossier.
@@ -1459,6 +1467,7 @@ impl Navigateur {
                 theme,
                 sombre,
                 accueil,
+                manuel,
                 moteur,
                 empreinte,
             } => {
@@ -1469,6 +1478,7 @@ impl Navigateur {
                     r.theme = theme.unwrap_or(r.theme);
                     r.sombre = sombre.unwrap_or(r.sombre);
                     r.accueil = accueil.unwrap_or(r.accueil);
+                    r.manuel = manuel.unwrap_or(r.manuel);
                     r.moteur = moteur.unwrap_or(r.moteur);
                     r.empreinte = empreinte.unwrap_or(r.empreinte);
                 }));
@@ -2156,6 +2166,7 @@ impl Navigateur {
             "attentes": self.attentes.keys().collect::<Vec<_>>(),
             "attend": actif.montre_le_site() && self.attentes.contains_key(&actif.id),
             "reglages": self.reglages,
+            "maj": self.maj.montrer(),
             "groupes": self.onglets.groupes(),
             "espaces": espaces,
             "prive": prive,
@@ -2186,6 +2197,15 @@ impl Navigateur {
     fn montrer_meteo(&self) {
         let script = format!("afficherMeteo({})", self.meteo.montrer());
         noter(Some(self.interface.evaluate_script(&script)));
+    }
+
+    fn chercher_maj(&mut self, demandee: bool) {
+        if self.maj.commencer(demandee, maintenant()) {
+            let canal = self.canal.clone();
+            std::thread::spawn(move || {
+                _ = canal.send_event(Evenement::Maj(connu(maj::chercher())))
+            });
+        }
     }
 
     fn demander_la_meteo(&mut self) {

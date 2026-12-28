@@ -21,7 +21,7 @@ node essais/installation.mjs <hivora-browser.exe de débogage>
 .\outils\release.ps1 -Sortie C:\sortie     # l'installateur et sa somme de contrôle
 ```
 
-Une étiquette `vX.Y.Z` prépare la release en brouillon sur GitHub, avec les notes de `docs/notes/vX.Y.Z.md`.
+Une étiquette `vX.Y.Z` publie la release sur GitHub, avec les notes de `docs/notes/vX.Y.Z.md`.
 
 ## En savoir plus
 

@@ -271,6 +271,7 @@ input::placeholder { color: var(--doux); opacity: 1; }
 .joue#bouclier .i { animation: eclore 0.55s var(--ressort); }
 #cadenas { flex: none; width: 28px; height: 28px; margin: 0 -4px 0 3px; color: var(--doux); } #cadenas .i { width: 16px; height: 16px; } #cadenas.non { color: var(--danger); } #cadenas.non .anse { transform: translateY(-2.500px); }
 #chemin-profil { color: var(--texte); user-select: text; overflow-wrap: anywhere; }
+#menu.neuf::before { content: ""; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--miel); } #m-reglages.neuf::before { content: ""; order: 9; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--miel); } summary small.neuf { color: var(--c-miel); font-weight: 600; }
 #effacer-donnees.sur { border-color: var(--danger); color: var(--danger); }
 #droits { width: 28px; height: 28px; margin-right: 3px; } #droits .i { width: 17px; height: 17px; }
 #droits.refus { color: var(--doux); } #droits.accord { background: color-mix(in oklch, var(--miel), transparent 78%); }
