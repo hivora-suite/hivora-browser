@@ -27,6 +27,10 @@ pub enum Signal {
         avance: bool,
     },
     PleinEcran(bool),
+    /// La page joue du son, ou n'en joue plus.
+    Son(bool),
+    /// Ses vidéos et ses sons sont arrêtés, ou repris, à notre demande.
+    Pause(bool),
     /// L'icône du site, en PNG refait par le moteur. Vide : pas d'icône.
     Icone(Vec<u8>),
     /// Le compte de blocages de la page a changé.

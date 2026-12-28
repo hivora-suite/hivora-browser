@@ -20,8 +20,9 @@ use webview2_com::{
     ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler,
     DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
-    FocusChangedEventHandler, GetCookiesCompletedHandler, GetFaviconCompletedHandler,
-    GetNonDefaultPermissionSettingsCompletedHandler, HistoryChangedEventHandler,
+    FocusChangedEventHandler, FrameCreatedEventHandler, GetCookiesCompletedHandler,
+    GetFaviconCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
+    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
@@ -1438,6 +1439,81 @@ pub fn delais_de_veille() -> Delais {
     delais
 }
 
+/// Les cadres d'une page : une vidéo intégrée est souvent dans celui d'un autre site.
+#[derive(Default)]
+pub struct Cadres(RefCell<Vec<ICoreWebView2Frame>>);
+
+/// Dit quand la page joue du son, et suit ses cadres.
+pub fn brancher_son(vue: &WebView, envoyer: impl Fn(Signal) + 'static) -> Result<Rc<Cadres>> {
+    let (page, jeton) = (vue.webview(), &mut Default::default());
+    let cadres = Rc::new(Cadres::default());
+    // SAFETY: la vue est vivante et appartient à ce fil ; les arguments sont valides pendant chaque appel.
+    unsafe {
+        page.cast::<ICoreWebView2_8>()?
+            .add_IsDocumentPlayingAudioChanged(
+                &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |page, _| {
+                    let Some(page) = page else { return Ok(()) };
+                    let mut son = BOOL::default();
+                    page.cast::<ICoreWebView2_8>()?
+                        .IsDocumentPlayingAudio(&mut son)?;
+                    envoyer(Signal::Son(son.as_bool()));
+                    Ok(())
+                })),
+                jeton,
+            )?;
+        // ponytail: les cadres directs de la page ; ceux d'un cadre demanderaient ICoreWebView2Frame7.
+        let c = cadres.clone();
+        page.cast::<ICoreWebView2_4>()?.add_FrameCreated(
+            &FrameCreatedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut liste = c.0.borrow_mut();
+                liste.retain(|f| {
+                    let mut fini = BOOL::default();
+                    f.IsDestroyed(&mut fini).is_ok() && !fini.as_bool()
+                });
+                liste.push(args.Frame()?);
+                Ok(())
+            })),
+            jeton,
+        )?;
+    }
+    Ok(cadres)
+}
+
+pub fn couper_son(vue: &WebView, oui: bool) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe { vue.webview().cast::<ICoreWebView2_8>()?.SetIsMuted(oui) }
+}
+
+/// Arrête ce qui joue, ou reprend seulement ce qu'on avait arrêté. Prévient si quelque chose a changé.
+pub fn mettre_en_pause(
+    vue: &WebView,
+    cadres: &Cadres,
+    oui: bool,
+    envoyer: impl Fn(Signal) + Clone + 'static,
+) -> Result<()> {
+    let script =
+        HSTRING::from(include_str!("../pause.js").replacen("%PAUSE%", &oui.to_string(), 1));
+    let fini = || {
+        let envoyer = envoyer.clone();
+        ExecuteScriptCompletedHandler::create(Box::new(move |_, reponse| {
+            if reponse == "true" {
+                envoyer(Signal::Pause(oui));
+            }
+            Ok(())
+        }))
+    };
+    // SAFETY: la vue et ses cadres appartiennent à ce fil ; un cadre disparu rend une erreur.
+    unsafe {
+        for cadre in cadres.0.borrow().iter() {
+            _ = cadre
+                .cast::<ICoreWebView2Frame2>()
+                .and_then(|c| c.ExecuteScript(&script, &fini()));
+        }
+        vue.webview().ExecuteScript(&script, &fini())
+    }
+}
+
 /// La page continue de vivre ; le moteur vide ses caches et rend la mémoire dont elle ne se sert pas.
 pub fn alleger(vue: &WebView, oui: bool) -> Result<()> {
     let niveau = if oui {
@@ -1488,6 +1564,12 @@ pub fn figer(vue: &WebView, envoyer: impl Fn(Signal) + Clone + 'static) -> Resul
             })),
         )
     }
+}
+
+/// Une page figée revit sans être montrée.
+pub fn degeler(vue: &WebView) -> Result<()> {
+    // SAFETY: la vue est vivante et appartient à ce fil.
+    unsafe { vue.webview().cast::<ICoreWebView2_3>()?.Resume() }
 }
 
 /// Les téléchargements en cours, pour pouvoir les annuler.

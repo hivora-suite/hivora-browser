@@ -49,8 +49,8 @@ pub enum Evenement {
     Titre(Id, String),
     /// L'onglet, le numéro du téléchargement, où il en est.
     Telechargement(Id, u64, Suivi),
-    /// Un lien de cet onglet en demande un nouveau.
-    Lien(Id, String),
+    /// Un lien de cet onglet en demande un nouveau. Vrai : sans quitter celui-ci.
+    Lien(Id, String, bool),
     /// L'écran vient d'être redessiné, pendant un glissement.
     Image,
     /// Les villes trouvées pour ce texte ; rien si le service n'a pas répondu.

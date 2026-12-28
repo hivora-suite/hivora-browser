@@ -31,6 +31,9 @@ pub struct Onglet {
     /// Icône du site (`data:`) ; l'interface la reçoit à part.
     #[serde(skip)]
     pub icone: String,
+    /// L'onglet d'où il a été ouvert derrière.
+    #[serde(skip)]
+    pub venu_de: Option<Id>,
     /// Dernière adresse mise dans l'historique.
     #[serde(skip)]
     pub notee: String,
@@ -44,6 +47,12 @@ pub struct Onglet {
     pub vu: u64,
     /// Sur la ligne de repos. Il garde sa place dans la liste et dans son groupe.
     pub repos: bool,
+    /// Joue du son, même coupé.
+    pub son: bool,
+    /// Son coupé par la personne. Reste d'une page à l'autre.
+    pub muet: bool,
+    /// Vidéos et sons arrêtés depuis l'onglet, prêts à reprendre.
+    pub pause: bool,
     pub charge: bool,
     pub retour: bool,
     pub avance: bool,
@@ -107,6 +116,18 @@ impl Paire {
     }
 }
 
+/// Un onglet qui garde son côté : celui qu'on regarde s'affiche de l'autre.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Fixe {
+    pub id: Id,
+    pub gauche: bool,
+    #[serde(skip)]
+    part: f64,
+    /// Le dernier regardé de l'autre côté. Il a pu être fermé depuis.
+    #[serde(skip)]
+    autre: Option<Id>,
+}
+
 /// Aucun des deux côtés ne devient inutilisable.
 const PART_MIN: f64 = 0.25;
 
@@ -130,6 +151,8 @@ pub struct Onglets {
     groupes: Vec<Groupe>,
     /// De tous les espaces.
     paires: Vec<Paire>,
+    /// Un par espace au plus.
+    fixes: HashMap<String, Fixe>,
     dernier_groupe: u32,
     /// L'espace affiché. Sauf précision, tout ce qui suit ne concerne que lui.
     espace: String,
@@ -165,6 +188,11 @@ impl Onglets {
                 .iter()
                 .find(|p| p.gauche == o.id)
                 .map(|p| p.part),
+            fixe: self
+                .fixes
+                .get(&o.espace)
+                .filter(|f| f.id == o.id)
+                .map(|f| (f.gauche, f.part)),
             vu: o.vu,
             repos: o.repos,
         });
@@ -222,6 +250,15 @@ impl Onglets {
                 _ => {}
             }
             groupe_de_gauche = groupe;
+            if let Some((gauche, part)) = g.fixe {
+                let fixe = Fixe {
+                    id,
+                    gauche,
+                    part: part.clamp(PART_MIN, 1.0 - PART_MIN),
+                    autre: None,
+                };
+                self.fixes.insert(g.espace.clone(), fixe);
+            }
             if g.actif {
                 actifs.insert(g.espace, id);
             }
@@ -237,7 +274,9 @@ impl Onglets {
                 }
             }
         }
-        self.actifs.extend(actifs);
+        for (espace, id) in actifs {
+            self.montrer(espace, id);
+        }
         self.oublier_groupes_vides();
     }
 
@@ -262,7 +301,38 @@ impl Onglets {
         }
     }
 
+    /// Comme `ouvrir_depuis`, sans quitter l'onglet regardé, et après ceux déjà ouverts ainsi.
+    pub fn ouvrir_derriere(&mut self, origine: Id, maintenant: u64) -> Id {
+        let Some(i) = self.place(origine) else {
+            return self.ouvrir(false);
+        };
+        let (espace, groupe) = (self.liste[i].espace.clone(), self.liste[i].groupe);
+        let deja = self.liste[i + 1..]
+            .iter()
+            .take_while(|o| o.venu_de == Some(origine) && o.groupe == groupe)
+            .count();
+        let id = self.poser(i + 1 + deja, espace, groupe);
+        if let Some(o) = self.trouver(id) {
+            (o.venu_de, o.vu) = (Some(origine), maintenant); // pas au repos avant d'avoir été vu
+        }
+        id
+    }
+
     fn inserer(&mut self, place: usize, espace: String, groupe: Option<u32>) -> Id {
+        let id = self.poser(place, espace.clone(), groupe);
+        self.montrer(espace, id);
+        id
+    }
+
+    /// L'onglet actif de cet espace.
+    fn montrer(&mut self, espace: String, id: Id) {
+        if let Some(f) = self.fixes.get_mut(&espace).filter(|f| f.id != id) {
+            f.autre = Some(id);
+        }
+        self.actifs.insert(espace, id);
+    }
+
+    fn poser(&mut self, place: usize, espace: String, groupe: Option<u32>) -> Id {
         // Jamais entre deux onglets côte à côte.
         let entre = |p: &Paire| {
             place > 0
@@ -272,7 +342,6 @@ impl Onglets {
         let place = place + usize::from(self.paires.iter().any(entre));
         self.dernier_id += 1;
         let id = self.dernier_id;
-        self.actifs.insert(espace.clone(), id);
         let onglet = Onglet {
             id,
             espace,
@@ -286,10 +355,14 @@ impl Onglets {
     /// Dans n'importe quel espace. Si c'était l'actif, celui d'à côté le remplace, sinon son voisin de droite, ou celui de gauche.
     pub fn fermer(&mut self, id: Id) {
         let Some(i) = self.place(id) else { return };
+        let espace = self.liste[i].espace.clone();
         let autre = self.paire_de(id).map(|p| p.autre(id));
+        // Celui qui était figé laisse la place à celui d'à côté.
+        let autre = autre.or_else(|| self.a_cote_du_fixe(&espace).filter(|_| self.est_fixe(id)));
         self.separer(id);
+        self.fixes.retain(|_, f| f.id != id);
+        let fixe = self.fixes.get(&espace).map(|f| f.id);
         let onglet = self.liste.remove(i);
-        let espace = onglet.espace.clone();
         if !onglet.adresse.is_empty() {
             let rang = self.liste[..i].iter().filter(|o| o.espace == espace);
             self.fermes.push(vec![Ferme {
@@ -305,15 +378,16 @@ impl Onglets {
         if self.actifs.get(&espace) == Some(&id) {
             let ici = |o: &&Onglet| o.espace == espace;
             // Un onglet au repos y reste, sauf s'il n'y a plus que lui.
-            let leve = |o: &&Onglet| ici(o) && !o.repos;
+            let leve = |o: &&Onglet| ici(o) && !o.repos && Some(o.id) != fixe;
             let (avant, apres) = self.liste.split_at(i);
             let voisin = apres.iter().find(leve);
             let voisin = voisin.or_else(|| avant.iter().rfind(leve));
+            let voisin = voisin.or_else(|| self.liste.iter().find(|o| Some(o.id) == fixe));
             let voisin = voisin.or_else(|| apres.iter().find(ici));
             let voisin = voisin.or_else(|| avant.iter().rfind(ici));
             match autre.or(voisin.map(|o| o.id)) {
-                Some(v) => self.actifs.insert(espace, v),
-                None => self.actifs.remove(&espace),
+                Some(v) => self.montrer(espace, v),
+                None => _ = self.actifs.remove(&espace),
             };
         }
         self.oublier_groupes_vides();
@@ -406,6 +480,76 @@ impl Onglets {
         self.paires.iter().find(|p| p.a(id)).copied()
     }
 
+    pub fn est_fixe(&self, id: Id) -> bool {
+        self.fixes.values().any(|f| f.id == id)
+    }
+
+    /// Celui de l'espace affiché.
+    pub fn fixe(&self) -> Option<Fixe> {
+        self.fixes.get(&self.espace).copied()
+    }
+
+    /// De l'autre côté du figé : le dernier regardé, sinon un voisin levé.
+    fn a_cote_du_fixe(&self, espace: &str) -> Option<Id> {
+        let f = self.fixes.get(espace)?;
+        let liste = self.de_l_espace(espace);
+        let i = liste.iter().position(|o| o.id == f.id)?;
+        let garde = f.autre.filter(|a| liste.iter().any(|o| o.id == *a));
+        let leve = |o: &&&Onglet| !o.repos && o.id != f.id;
+        let voisin = || liste[i..].iter().find(leve);
+        let voisin = || voisin().or_else(|| liste[..i].iter().rfind(leve));
+        garde.or_else(|| voisin().map(|o| o.id))
+    }
+
+    /// Les deux que cet espace montre ensemble : le figé et celui qu'on regarde, ou la paire de l'actif.
+    fn ensemble(&self, espace: &str) -> Option<Paire> {
+        let Some(f) = self.fixes.get(espace) else {
+            return self.paire_de(*self.actifs.get(espace)?);
+        };
+        let autre = self.a_cote_du_fixe(espace)?;
+        let (gauche, droite) = if f.gauche {
+            (f.id, autre)
+        } else {
+            (autre, f.id)
+        };
+        Some(Paire {
+            gauche,
+            droite,
+            part: f.part,
+        })
+    }
+
+    pub fn affichee(&self) -> Option<Paire> {
+        self.ensemble(&self.espace)
+    }
+
+    /// Garde cet onglet d'un côté. On continue de l'autre, avec un onglet neuf s'il n'y en a pas.
+    pub fn figer(&mut self, id: Id, gauche: bool) {
+        if !self.liste().iter().any(|o| o.id == id) {
+            return;
+        }
+        let avant = self.affichee();
+        let actif = self.id_actif();
+        let autre = avant.filter(|p| p.a(id)).map(|p| p.autre(id));
+        self.separer(id);
+        let fixe = Fixe {
+            id,
+            gauche,
+            part: avant.map_or(0.5, |p| p.part),
+            autre: autre.or(Some(actif)).filter(|a| *a != id),
+        };
+        self.fixes.insert(self.espace.clone(), fixe);
+        match self.a_cote_du_fixe(&self.espace) {
+            Some(autre) => self.activer(autre),
+            None => _ = self.ouvrir(false),
+        }
+    }
+
+    /// Celui qu'on regardait reste seul à l'écran.
+    pub fn liberer(&mut self) {
+        self.fixes.remove(&self.espace);
+    }
+
     /// Celles de l'espace affiché.
     pub fn paires(&self) -> Vec<Paire> {
         let liste = self.liste();
@@ -444,6 +588,12 @@ impl Onglets {
     }
 
     pub fn echanger(&mut self, id: Id) {
+        if self.est_fixe(id) {
+            for f in self.fixes.values_mut().filter(|f| f.id == id) {
+                (f.gauche, f.part) = (!f.gauche, 1.0 - f.part);
+            }
+            return;
+        }
         let Some(p) = self.paires.iter_mut().find(|p| p.a(id)) else {
             return;
         };
@@ -492,7 +642,13 @@ impl Onglets {
         }
     }
 
-    pub fn partager(&mut self, id: Id, part: f64) {
+    /// La largeur de la vue scindée affichée.
+    pub fn partager(&mut self, part: f64) {
+        let id = self.id_actif();
+        if let Some(f) = self.fixes.get_mut(&self.espace) {
+            f.part = part.clamp(PART_MIN, 1.0 - PART_MIN);
+            return;
+        }
         if let Some(p) = self.paires.iter_mut().find(|p| p.a(id)) {
             p.part = part.clamp(PART_MIN, 1.0 - PART_MIN);
         }
@@ -713,6 +869,7 @@ impl Onglets {
         if !self.ceder_la_main(&ids) {
             return;
         }
+        self.fixes.retain(|_, f| !ids.contains(&f.id));
         for o in self.liste.iter_mut().filter(|o| ids.contains(&o.id)) {
             o.repos = true;
         }
@@ -728,7 +885,14 @@ impl Onglets {
     /// Jamais ce que chaque espace affiche, ni un groupe replié : il est déjà rangé.
     pub fn ranger(&mut self, maintenant: u64, delai: u64) {
         let affiches: Vec<Id> = self.actifs.values().copied().collect();
-        let affiches = self.avec_leur_paire(&affiches);
+        let mut affiches = self.avec_leur_paire(&affiches);
+        for espace in self.fixes.keys() {
+            affiches.extend(
+                self.ensemble(espace)
+                    .iter()
+                    .flat_map(|p| [p.gauche, p.droite]),
+            );
+        }
         let plies: Vec<_> = self
             .groupes
             .iter()
@@ -797,15 +961,19 @@ impl Onglets {
 
     pub fn activer(&mut self, id: Id) {
         if self.liste().iter().any(|o| o.id == id) {
-            self.actifs.insert(self.espace.clone(), id);
+            self.montrer(self.espace.clone(), id);
         }
     }
 
-    /// Onglet suivant ou précédent, en boucle.
+    /// Onglet suivant ou précédent, en boucle. Le figé reste à sa place : on tourne de l'autre côté.
     pub fn tourner(&mut self, en_avant: bool) {
-        let leves = self.liste().into_iter().filter(|o| !o.repos);
+        let fixe = self.fixe().map(|f| f.id);
+        let ici = self.a_cote_du_fixe(&self.espace);
+        let ici = ici.unwrap_or(self.id_actif());
+        let leves = self.liste().into_iter();
+        let leves = leves.filter(|o| !o.repos && (Some(o.id) != fixe || o.id == ici));
         let ids: Vec<Id> = leves.map(|o| o.id).collect();
-        if let Some(i) = ids.iter().position(|id| *id == self.id_actif()) {
+        if let Some(i) = ids.iter().position(|id| *id == ici) {
             let n = ids.len();
             self.activer(ids[(i + if en_avant { 1 } else { n - 1 }) % n]);
         }
@@ -901,6 +1069,64 @@ mod tests {
     }
 
     #[test]
+    fn un_onglet_fige_garde_son_cote() {
+        let cotes = |o: &Onglets| o.affichee().map(|p| (p.gauche, p.droite));
+        let mut o = trois();
+        o.activer(1);
+        o.figer(1, true);
+        assert_eq!((o.id_actif(), cotes(&o)), (2, Some((1, 2))));
+        o.activer(3);
+        assert_eq!(cotes(&o), Some((1, 3)));
+        // Cliquer dans le figé ne change pas ce qu'il y a à côté.
+        o.activer(1);
+        assert_eq!(cotes(&o), Some((1, 3)));
+        o.tourner(true);
+        assert_eq!((o.id_actif(), cotes(&o)), (2, Some((1, 2))));
+        o.partager(0.7);
+        o.echanger(1);
+        assert_eq!(cotes(&o), Some((2, 1)));
+        assert!((o.affichee().unwrap().part - 0.3).abs() < 1e-9);
+        // Il n'est jamais mis au repos tout seul, et survit au redémarrage.
+        o.ranger(1_000_000, 1);
+        let repos = |o: &Onglets| {
+            o.liste()
+                .iter()
+                .filter(|x| x.repos)
+                .map(|x| x.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(repos(&o), [3]);
+        let mut neuf = Onglets::default();
+        neuf.reprendre(o.garder(), |_| true);
+        assert_eq!(cotes(&neuf), Some((2, 1)));
+        o.fermer(2);
+        assert_eq!((o.id_actif(), cotes(&o)), (1, None), "pas celui au repos");
+        let quatre = o.ouvrir(true);
+        assert_eq!(cotes(&o), Some((quatre, 1)));
+        o.activer(1);
+        o.fermer(1);
+        assert_eq!((o.id_actif(), o.fixe(), cotes(&o)), (quatre, None, None));
+        // Seul, il demande quoi mettre à côté.
+        let mut o = Onglets::default();
+        o.ouvrir(true);
+        o.figer(1, false);
+        assert_eq!((o.id_actif(), cotes(&o)), (2, Some((2, 1))));
+        o.liberer();
+        assert_eq!((o.id_actif(), cotes(&o)), (2, None));
+    }
+
+    #[test]
+    fn ouvrir_derriere_garde_l_onglet_et_l_ordre_des_clics() {
+        let mut o = Onglets::default();
+        let (a, b) = (o.ouvrir(true), o.ouvrir(true));
+        o.activer(a);
+        let (c, d) = (o.ouvrir_derriere(a, 0), o.ouvrir_derriere(a, 0));
+        assert_eq!(o.id_actif(), a);
+        let ordre: Vec<_> = o.liste().iter().map(|o| o.id).collect();
+        assert_eq!(ordre, [a, c, d, b]);
+    }
+
+    #[test]
     fn chaque_espace_a_ses_onglets() {
         let mut o = trois();
         o.changer_d_espace("travail");
@@ -976,7 +1202,9 @@ mod tests {
         o.activer(1);
         assert_eq!((o.ouvrir(false), o.ouvrir_depuis(1)), (5, 6));
         assert_eq!(ids(&o), [1, 3, 6, 5, 2, 4]);
-        o.partager(3, 0.01);
+        o.activer(1);
+        o.partager(0.01);
+        o.activer(6);
         o.echanger(1);
         assert_eq!(ids(&o)[..2], [3, 1]);
         assert_eq!(o.paires(), [paire(3, 1, 0.75)]);
@@ -1069,7 +1297,7 @@ mod tests {
         _ = o.ouvrir(true);
         o.accoler(1, Some(2));
         o.grouper(&[1], None);
-        o.partager(1, 0.7);
+        o.partager(0.7);
         // L'actif, à droite de la paire, cède sa place : la paire reste affichée.
         o.permuter(2, 4);
         assert_eq!(groupes(&o), [(1, 1), (4, 1), (3, 0), (2, 0)]);

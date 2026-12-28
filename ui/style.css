@@ -137,7 +137,7 @@ summary span { flex: 1; min-width: 0; } summary :is(b, small) { display: block; 
 .question { flex: 1; color: var(--texte); }
 #ajouter-site { display: flex; gap: 8px; }
 #ajouter-site input { flex: 1; min-width: 0; }
-#ajouter-site .principal { margin: 0; height: 34px; }
+#ajouter-site .principal { display: grid; place-items: center; flex: none; margin: 0; width: 34px; height: 34px; padding: 0; }
 .defile ul { margin: 0; padding: 0; list-style: none; }
 .favori .nom, .dossier .nom { flex: 1; min-width: 0; height: 30px; margin: 9px 14px 9px 10px; padding: 0 7px; border: 1px solid var(--miel); border-radius: 7px; outline: 0; background: var(--champ); font-weight: 500; user-select: text; }
 .element > .fav, .element > .i { margin-left: 14px; }
@@ -161,7 +161,7 @@ summary span { flex: 1; min-width: 0; } summary :is(b, small) { display: block; 
 .ctl button:hover { background: color-mix(in oklch, var(--texte), transparent 88%); color: var(--texte); }
 #quitter:hover { background: #c42b1c; color: #fff; }
 .ctl button:focus-visible { outline-offset: -3px; }
-body:not(.agrandie) .petit, .agrandie .grand { display: none; }
+body:not(.agrandie) #agrandir .petit, .agrandie #agrandir .grand { display: none; }
 
 /* ---- Onglets ---- */
 .z-onglets { display: flex; align-items: end; gap: 3px; min-width: 0; padding: 0 8px; }
@@ -186,8 +186,13 @@ body:not(.agrandie) .petit, .agrandie .grand { display: none; }
 .veille b { font-style: italic; }
 .veille .fav { filter: grayscale(1); opacity: 0.6; }
 .fermer { flex: none; width: 22px; height: 22px; margin-right: 6px; line-height: 20px; font-size: 17px; border-radius: 6px; opacity: 0; }
-li:hover .fermer, [aria-current] + .fermer, .fermer:focus-visible { opacity: 0.85; }
-.fermer:hover { background: color-mix(in oklch, var(--texte), transparent 86%); }
+li:hover .fermer, [aria-current] ~ .fermer, .fermer:focus-visible { opacity: 0.85; }
+.fermer:hover, .media:hover { background: color-mix(in oklch, var(--texte), transparent 86%); }
+/* Un onglet qui joue : pause et son. */
+.media { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--c-miel); } .media .i { width: 15px; height: 15px; }
+li:not(.en-pause) > .pause .lire, .en-pause > .pause .arreter, li:not(.muet) > .son .croix, .muet > .son .ondes { display: none; } .muet > .son { color: var(--doux); }
+.cote-fixe .plein { fill: currentColor; } .cote-fixe.droite .i { transform: scaleX(-1); }
+#onglets li:has(.media:not([hidden])) { min-width: 118px; }
 .z-onglets > .ic { margin-bottom: 1px; }
 
 /* Trop d'onglets pour la largeur. La réglette tient dans les 7 px au-dessus d'eux. */

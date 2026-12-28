@@ -56,6 +56,14 @@ const serveur = http.createServer((q, r) => {
     const envoi = setInterval(() => { r.write(Buffer.alloc(1e5)); if (++n === 30) { clearInterval(envoi); r.end(); } }, 100);
     return q.on("close", () => clearInterval(envoi));
   }
+  if (q.url === "/silence.wav") { // 60 s à 10 Hz, très faible : personne ne l'entend, mais c'est du son pour le moteur
+    const n = 480000, b = Buffer.alloc(44 + n * 2);
+    b.write("RIFF"); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(60 * Math.sin(i * 2 * Math.PI * 10 / 8000)), 44 + i * 2);
+    return r.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": b.length }).end(b);
+  }
+  if (q.url === "/musique") return r.writeHead(200, { "Content-Type": "text/html" }).end(`<title>Musique</title><audio id="a" loop src="/silence.wav"></audio><audio id="arrete" src="/silence.wav"></audio><iframe allow="autoplay" src="http://localhost:${port}/musique-cadre"></iframe>`);
+  if (q.url === "/musique-cadre") return r.writeHead(200, { "Content-Type": "text/html" }).end(`<audio id="a" loop src="/silence.wav"></audio><script>setInterval(() => parent.postMessage(a.paused, "*"), 50); onmessage = () => a.play()</script>`);
   if (q.url === "/lent") return setTimeout(() => r.writeHead(200, { "Content-Type": "text/html" }).end(`<title>Lent</title><body style="background:rgb(10, 90, 60)">lent`), 900);
   if (q.url === "/vide") return r.writeHead(200, { "Content-Type": "text/html" }).end("<title>Vide</title>");
   if (q.url === "/ferme.pdf") return r.writeHead(200, { "Content-Type": "application/pdf", "Content-Security-Policy": "default-src 'none'; sandbox" }).end(PDF);
@@ -177,6 +185,7 @@ const demarrage = {
     await demarrer();
     if (suite === "profil") return;
     await quand("l'accueil", (e) => e.accueil && e.onglets.length === 1 && !e.site);
+    assert.deepEqual(await js(ui, `[...document.querySelectorAll("[data-texte], [data-aide], [data-indice]")].flatMap((e) => ["texte", "aide", "indice"].map((k) => e.dataset[k])).filter((k) => k && !T[k])`), [], "un texte manque");
     assert.ok(await js(ui, `document.activeElement === document.getElementById("recherche").elements[0]`), "le clavier est dans le grand champ");
     await capture("accueil");
   },
@@ -313,9 +322,7 @@ const navigation = {
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
     await js(ui, `document.querySelector("#liste-favoris .page").dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }))`);
-    await quand("le favori à côté", (e) => e.onglets.length === 4 && e.actif === "Page /b");
-    await clic("nouveau");
-    await quand("l'accueil", (e) => e.accueil);
+    await quand("le favori derrière", (e) => e.onglets.length === 4 && e.accueil);
     // Dans le volet : accès rapide, nom, ajout et retrait, par le menu de chaque favori.
     await js(ui, `document.querySelector("#racc .plus").click()`);
     await attendre("le volet", () => js(ui, `document.querySelectorAll("#liste-favoris .favori").length === 2 && document.getElementById("volet-titre").textContent === T.favorisCourt`));
@@ -475,6 +482,41 @@ const navigation = {
     await quand("une erreur", (e) => e.erreur || e.actif !== "Page /b");
     const intrus = (await pages()).filter((p) => p.url === INTERFACE && p.id !== ui.id);
     for (const p of intrus) assert.equal(await js(p, `!!document.getElementById("barre")`), false);
+  },
+  async "les pubs des vidéos YouTube sont retirées de ce que reçoit le lecteur"() {
+    const script = fs.readFileSync(new URL("../src/youtube.js", import.meta.url), "utf8"), pubs = { adPlacements: [1], adSlots: [2], playerAds: [3] };
+    const sur = async (hostname, libres = []) => {
+      const w = {}, J = { parse: JSON.parse }, R = class { async json() { return { ...pubs, streamingData: 1 }; } };
+      new Function("location", "window", "JSON", "Response", script.replace("[/*LIBRES*/]", JSON.stringify(libres)))({ hostname }, w, J, R);
+      w.ytInitialPlayerResponse = { ...pubs, videoDetails: 1 };
+      return [w.ytInitialPlayerResponse, J.parse(JSON.stringify([{ playerResponse: { ...pubs, a: 1 } }]))[0].playerResponse, await new R().json(), J.parse("null"), J.parse("3")].map((o) => Object.keys(o ?? {}).join());
+    };
+    const sans = ["videoDetails", "a", "streamingData", "", ""];
+    assert.deepEqual(await sur("www.youtube.com"), sans);
+    assert.deepEqual(await sur("www.youtube-nocookie.com"), sans);
+    for (const autre of [["www.youtube.com", ["youtube.com"]], ["fauxyoutube.com"], ["youtube.com.example"]]) assert.match((await sur(...autre))[0], /^adPlacements/, autre[0]);
+  },
+  async "un clic molette ou Ctrl+clic ouvre derrière, dans l'ordre, sans quitter la page"() {
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a" && !e.charge);
+    const page = await vue("/a"), avant = (await etat()).onglets.length;
+    await js(page, `document.body.innerHTML = ["b", "vide", "b?x=1%262+3"].map((n, i) => \`<p><a id="l\${i}" href="/\${n}" \${i ? "" : 'target="_blank"'}><b>\${n}</b></a></p>\`).join("")`);
+    const presse = async (id, button, modifiers = 0) => {
+      const [x, y] = await js(page, `(() => { const r = document.querySelector("#${id} b").getBoundingClientRect(); return [r.x + 3, r.y + 3]; })()`);
+      for (const type of ["mousePressed", "mouseReleased"]) await cdp(page, "Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1, modifiers });
+    };
+    await presse("l0", "middle");
+    await quand("un onglet de plus", (e) => e.onglets.length === avant + 1 && e.actif === "Page /a");
+    await presse("l1", "left", 2);
+    await quand("deux", (e) => e.onglets.length === avant + 2 && e.actif === "Page /a");
+    await presse("l2", "middle");
+    await quand("trois, chargés dans l'ordre", (e) => e.onglets.length === avant + 3 && e.actif === "Page /a" && e.adresse.endsWith("/a"));
+    const venus = () => js(ui, `(() => { const i = dernier.onglets.findIndex((o) => o.id === dernier.actif); return dernier.onglets.slice(i + 1, i + 4).map((o) => o.adresse.replace(/^.*?\\/\\/[^/]*/, "")); })()`);
+    assert.deepEqual(await venus(), ["/b", "/vide", "/b?x=1%262+3"]);
+    await presse("l1", "middle", 8);
+    await quand("avec Maj, il passe devant", (e) => e.onglets.length === avant + 4 && e.actif === "Vide");
+    await js(ui, `(() => { const i = dernier.onglets.findIndex((o) => o.adresse.endsWith("/a")); for (const o of dernier.onglets) if (o.id !== dernier.onglets[i].id && dernier.onglets.indexOf(o) > i && dernier.onglets.indexOf(o) <= i + 4) envoyer("fermer", { id: o.id }); })()`);
+    await quand("rangé", (e) => e.onglets.length === avant);
   },
   async "une vidéo peut passer en plein écran"() {
     await taper(`${site}/b`);
@@ -642,7 +684,7 @@ const navigation = {
     await clic("telechargements");
     await attendre("sa progression", () => js(ui, `document.querySelector("#fichiers progress")?.value > 0`));
     await capture("volet-telechargements");
-    await js(ui, `document.querySelector("#onglets [aria-current]").nextSibling.click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await quand("l'onglet fermé", (e) => !e.onglets.includes("Page /n"));
     await attendre("la fin", async () => !(await js(ui, `!!document.querySelector("#fichiers progress")`)) && /gros.*3 (Mo|MB)/.test((await lignes())[0]));
     assert.equal(fs.statSync(path.join(donnees, "gros.bin")).size, 3e6);
@@ -674,6 +716,36 @@ const navigation = {
 };
 
 const veille = {
+  async "un onglet qui joue du son se met en pause et se coupe"() {
+    await taper(`${site}/musique`);
+    await quand("la musique", (e) => e.actif === "Musique" && !e.charge);
+    const page = await vue("/musique"), o = () => js(ui, `(({ son, muet, pause }) => ({ son, muet, pause }))(onglet(dernier.actif))`);
+    const vu = () => js(ui, `[...document.querySelectorAll("#onglets li:has([aria-current]) .media")].filter((b) => b.checkVisibility()).map((b) => b.title).join()`);
+    assert.equal(await vu(), "", "rien tant que rien ne joue");
+    await js(page, `onmessage = (e) => { window.cadre = e.data; }; void a.play(); void frames[0].postMessage(1, "*")`);
+    await attendre("du son", async () => (await o()).son && await js(page, `frames[0].postMessage(1, "*"), cadre === false`)); // le cadre attend que la page ait été touchée
+    assert.equal((await vu()).split(",").length, 2);
+    await capture("onglet-son");
+    const bouton = (nom) => js(ui, `document.querySelector("#onglets li:has([aria-current]) .${nom}").click()`);
+    await bouton("son");
+    await attendre("coupé", async () => { const e = await o(); return e.muet && e.son; });
+    assert.equal(await js(page, "a.paused"), false, "coupé, il continue de jouer");
+    await bouton("pause");
+    await attendre("en pause, le cadre aussi", async () => (await o()).pause && await js(page, "a.paused && cadre"));
+    await attendre("plus de son", async () => !(await o()).son);
+    await capture("onglet-pause");
+    await bouton("pause");
+    await attendre("reprise", async () => { const e = await o(); return e.son && !e.pause && await js(page, "!a.paused && !cadre && arrete.paused"); });
+    await bouton("son");
+    await attendre("le son revenu", async () => !(await o()).muet);
+    await bouton("pause");
+    await attendre("en pause", async () => { const e = await o(); return e.pause && !e.son; });
+    await js(page, "void a.play()");
+    await attendre("reprise depuis la page", async () => { const e = await o(); return e.son && !e.pause; });
+    await taper(`${site}/a`);
+    await quand("/a", (e) => e.actif === "Page /a");
+    await attendre("plus de boutons", async () => (await vu()) === "");
+  },
   async "les onglets oubliés se figent, sauf son et téléchargement"() {
     for (const nom of ["simple", "texte", "son", "telecharge"]) {
       if (nom !== "simple") await clic("nouveau");
@@ -700,6 +772,37 @@ const veille = {
     await attendre("la vue de « simple » fermée", async () => !(await pages()).some((p) => p.url.endsWith("/veille/simple")));
     await pause(700);
     for (const nom of ["texte", "son"]) assert.ok((await pages()).some((p) => p.url.endsWith(`/veille/${nom}`)), nom);
+  },
+  async "un groupe s'endort et se réveille à la demande"() {
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    for (const p of ["a", "b"]) await js(ui, `envoyer("ouvrirACote", { adresse: "${site}/${p}", derriere: true })`);
+    await attendre("deux pages", () => js(ui, `dernier.onglets.filter((o) => /Page .[ab]$/.test(o.titre) && !o.charge).length === 2`));
+    const ids = await js(ui, `dernier.onglets.filter((o) => /Page .[ab]$/.test(o.titre)).map((o) => o.id)`);
+    await js(ui, `envoyer("grouper", { ids: ${JSON.stringify(ids)}, groupe: null })`);
+    await attendre("le groupe", () => js(ui, "dernier.groupes.length === 1"));
+    const menu = () => js(ui, "choixGroupe(dernier.groupes[0]).filter((c) => c.commande?.action === 'endormirGroupe').map((c) => c.commande.oui)");
+    const ordre = (oui) => js(ui, `envoyer("endormirGroupe", { id: dernier.groupes[0].id, oui: ${oui} })`);
+    const veillent = () => js(ui, `dernier.onglets.filter((o) => ${JSON.stringify(ids)}.includes(o.id)).map((o) => o.veille).join()`);
+    const ouvertes = async () => (await pages()).filter((p) => /[/][ab]$/.test(p.url)).length;
+    await js(ui, `envoyer("activer", { id: ${ids[0]} })`);
+    await quand("/a", (e) => e.actif === "Page /a");
+    await ordre(true);
+    await attendre("endormis, même celui qu'on regardait", async () => (await veillent()) === "true,true" && (await ouvertes()) === 0);
+    assert.deepEqual(await menu(), [false]);
+    await capture("groupe-endormi");
+    await ordre(false);
+    await attendre("réveillés sans y aller", async () => (await veillent()) === "false,false" && (await ouvertes()) === 2);
+    // Une page seulement figée, à cause d'un texte commencé, repart sans se recharger.
+    const texte = await js(ui, `dernier.onglets.find((o) => o.titre === "texte").id`);
+    await js(ui, `envoyer("grouper", { ids: [${texte}], groupe: dernier.groupes[0].id })`);
+    await attendre("le texte dans le groupe", () => js(ui, `!!onglet(${texte}).groupe`));
+    assert.ok(Date.now() - battements.texte > 400, "figée");
+    await ordre(false);
+    await attendre("elle repart", async () => Date.now() - battements.texte < 300);
+    assert.equal(chargements.texte, 1);
+    await js(ui, `${JSON.stringify(ids)}.forEach((id) => envoyer("fermer", { id }))`);
+    await attendre("fermés", async () => (await ouvertes()) === 0);
   },
   async "au retour, chacun reprend où il en était"() {
     const aller = (nom) => js(ui, `[...document.querySelectorAll("#onglets .titre")].find((t) => t.lastChild.textContent === "${nom}").click()`);
@@ -1153,7 +1256,7 @@ Object.assign(connexionSuite, {
     for (const [nom, adresse] of [["Mails", "mail.google.com/mail/"], ["Drive", "drive.google.com/"], ["Gérer", "myaccount.google.com/"]]) {
       await outil(`${nom} : zoe@exemple.fr`);
       await quand(nom, (e) => e.adresse === `https://${adresse}?authuser=zoe%40exemple.fr` && e.actif === "Boîte de Zoé");
-      await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+      await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
       await quand("la boîte", (e) => e.adresse.endsWith("/boite"));
       await menu();
     }
@@ -1401,7 +1504,7 @@ const extensionsSuite = {
     await js(await fenetreExtension(), `void chrome.tabs.create({ url: "fenetre.html?reglages" })`);
     const reglages = await quand("ses réglages dans un onglet", (e) => e.adresse.endsWith("fenetre.html?reglages"));
     await pause(2500);
-    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await quand("un onglet de moins", (e) => e.onglets.length < reglages.onglets.length);
 
     publier("2", ["storage"]);
@@ -1789,7 +1892,7 @@ const groupes = {
     await quand("/n", (e) => e.actif === "Page /n" && e.onglets.length === 6);
     assert.deepEqual(await rangs(), [0, 1, 1, 1, 1, 0]);
     const sortir = (await js(ui, `choixOnglets([dernier.actif])`)).filter((c) => c.commande);
-    assert.deepEqual(sortir.map((c) => c.commande.action), ["grouper", "accoler", "reposer", "degrouper", "fermerOnglets", "fermerOnglets"]);
+    assert.deepEqual(sortir.map((c) => c.commande.action), ["grouper", "accoler", "figer", "figer", "reposer", "degrouper", "fermerOnglets", "fermerOnglets"]);
     await choisir(sortir, sortir.findIndex((c) => c.commande.action === "degrouper"));
     await attendre("sorti, derrière", async () => String(await rangs()) === "0,1,1,1,0,0");
     const menu = await js(ui, `choixGroupe(dernier.groupes[0])`);
@@ -1859,12 +1962,12 @@ const groupes = {
     assert.equal(chargements.ferme, 1, "pas chargé tant qu'on n'y va pas");
     await cliquer(1);
     await quand("/b", (e) => e.actif === "Page /b" && e.site && !e.charge);
-    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await quand("fermé", (e) => e.onglets.length === 4);
     await rouvrir("Rouvrir l'onglet fermé");
     await quand("un seul s'affiche", (e) => e.onglets.length === 5 && e.actif === "Page /b" && e.site);
     // Effacer l'historique les oublie aussi.
-    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await attendre("à rouvrir", () => js(ui, "dernier.aRouvrir === 1"));
     await js(ui, `envoyer("effacerHistorique", { de: 0, a: null })`);
     await attendre("oublié", () => js(ui, "dernier.aRouvrir === 0"));
@@ -2178,6 +2281,16 @@ const profil = {
     assert.deepEqual([await dessus("quitter"), await dessus("nouveau"), await dessus("espace")], [true, false, false], "seuls les boutons de la fenêtre restent");
     assert.equal(await js(ui, `document.querySelector(".z-rail").inert && document.querySelector(".z-onglets").inert`), true, "le clavier ne passe pas derrière");
     await capture("bienvenue");
+    // Agrandie, rien ne manque ; ni son bouton, qui change d'icône.
+    const vus = () => js(ui, `[...document.querySelectorAll("#b-forme > *, #agrandir svg, #agrandir svg *")].filter((e) => e.checkVisibility()).length`);
+    const avant = await js(ui, `[...document.querySelectorAll("#b-forme > *")].filter((e) => e.checkVisibility()).length`), boutons = await vus();
+    await clic("agrandir");
+    await attendre("agrandie", () => js(ui, `document.body.classList.contains("agrandie")`));
+    assert.equal(await js(ui, `[...document.querySelectorAll("#b-forme > *")].filter((e) => e.checkVisibility()).length`), avant, "le champ du prénom reste");
+    await capture("bienvenue-agrandie");
+    await clic("agrandir");
+    await attendre("revenue", () => js(ui, `!document.body.classList.contains("agrandie")`));
+    assert.equal(await vus(), boutons);
     const taille = await js(ui, `[innerWidth, innerHeight]`);
     await cdp(ui, "Emulation.setDeviceMetricsOverride", { width: 560, height: 360, deviceScaleFactor: 1, mobile: false });
     assert.ok(await js(ui, `(() => { const b = document.getElementById("bienvenue"); b.scrollTop = 9999; const r = document.getElementById("b-tard").getBoundingClientRect(); return b.scrollWidth <= 560 && r.bottom <= 360 && r.top >= 0; })()`), "tout reste atteignable dans une petite fenêtre");
@@ -2307,6 +2420,39 @@ const scinder = async () => {
   await choisir(m, m.findIndex((c) => ["accoler", "separer"].includes(c.commande?.action)));
 };
 const scindee = {
+  async "un onglet figé garde son côté, on circule de l'autre"() {
+    for (const p of ["/a", "/b", "/n"]) {
+      if (p !== "/a") { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); }
+      await taper(site + p);
+      await quand(p, (e) => e.actif === `Page ${p}` && e.site);
+    }
+    const [a, b, n] = await js(ui, "dernier.onglets.map((o) => o.id)");
+    const menu = async (id, texte) => { const m = await js(ui, `choixOnglets([${id}])`), t = await js(ui, `T.${texte}`); await choisir(m, m.findIndex((c) => c.texte === t)); };
+    await menu(a, "figerGauche");
+    await moities("/a", "/n");
+    await capture("fige");
+    await cliquer(1);
+    await moities("/a", "/b");
+    await cliquer(0);
+    await quand("le figé a la main", (e) => e.actif === "Page /a");
+    await moities("/a", "/b");
+    await cliquer(2);
+    await moities("/a", "/n");
+    await clic("nouveau");
+    await attendre("que mettre en face", () => js(ui, `document.activeElement.matches(".pane.ici .choix input")`));
+    await js(ui, `document.querySelector(".choix li button").click()`);
+    await moities("/a", "/b");
+    await quand("le vide est parti", (e) => e.onglets.length === 3);
+    await menu(a, "echanger");
+    await moities("/b", "/a");
+    await js(ui, `document.querySelector("#onglets .cote-fixe:not([hidden])").click()`);
+    await attendre("plus figé", () => js(ui, "!dernier.duo && !dernier.fixe"));
+    assert.equal((await etat()).actif, "Page /b");
+    await clic("nouveau");
+    await quand("l'accueil", (e) => e.accueil);
+    await js(ui, `${JSON.stringify([a, b, n])}.forEach((id) => envoyer("fermer", { id }))`);
+    await quand("un onglet", (e) => e.onglets.length === 1 && e.accueil);
+  },
   async "le clic droit coupe la page en deux et demande quoi mettre à côté"() {
     // Depuis l'accueil : deux côtés à choisir, celui de gauche d'abord.
     await scinder();
@@ -2317,7 +2463,7 @@ const scindee = {
       await quand(p, (e) => e.actif === `Page ${p}`);
     }
     await moities("/a", "/b");
-    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await quand("/a seule", (e) => e.onglets.length === 1 && e.site);
     await clic("nouveau");
     await quand("l'accueil", (e) => e.accueil);
@@ -2325,7 +2471,7 @@ const scindee = {
     await attendre("deux choix", () => js(ui, `document.querySelectorAll(".choix").length === 2`));
     await scinder();
     await quand("renoncer rend l'accueil", (e) => e.accueil && e.onglets.length === 2);
-    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await quand("un onglet", (e) => e.onglets.length === 1);
     for (const p of ["/a", "/b", "/n"]) {
       if (p !== "/a") { await clic("nouveau"); await quand("l'accueil", (e) => e.accueil); }
@@ -2383,7 +2529,7 @@ const scindee = {
     await js(await vue("/icone"), `document.getElementById("n").click()`);
     await quand("derrière", (e) => e.onglets.join() === "Page /icone,Page /n,Page /n,Page /b" && e.actif === "Page /n");
     assert.equal(await js(ui, "duo.hidden"), true, "un autre onglet s'affiche seul");
-    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await cliquer(0);
     await quand("la paire revient", (e) => e.onglets.length === 3 && e.actif === "Page /icone");
     await moities("/icone", "/n");
@@ -2481,7 +2627,7 @@ const scindee = {
     await attendre("tout l'écran", () => js(page, "innerHeight >= screen.height - 1 && innerWidth >= screen.width - 1"));
     await js(page, "document.exitFullscreen()");
     await moities("/n", "/icone");
-    await js(ui, `document.querySelector("#onglets [aria-current] + .fermer").click()`);
+    await js(ui, `document.querySelector("#onglets [aria-current] ~ .fermer").click()`);
     await quand("l'autre", (e) => e.actif === "Page /n" && e.onglets.length === 2);
     await place(await vue("/n"), RAIL, HAUT);
     assert.equal(await js(ui, `document.querySelectorAll(".pg, .pd").length`), 0);

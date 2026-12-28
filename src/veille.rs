@@ -32,6 +32,8 @@ impl Default for Delais {
 pub struct Veille {
     depuis: Instant,
     pub allegee: bool,
+    /// Demandée par la personne : sans attendre les délais.
+    pub pressee: bool,
     figee: Option<Figee>,
 }
 
@@ -56,6 +58,7 @@ impl Veille {
         Self {
             depuis,
             allegee: false,
+            pressee: false,
             figee: None,
         }
     }
@@ -65,7 +68,11 @@ impl Veille {
     }
 
     pub fn geste(&self, maintenant: Instant, delais: &Delais) -> Geste {
-        let absence = maintenant.saturating_duration_since(self.depuis);
+        let absence = if self.pressee {
+            Duration::MAX
+        } else {
+            maintenant.saturating_duration_since(self.depuis)
+        };
         match self.figee {
             None if absence >= delais.figer => Geste::Figer,
             None if absence >= delais.alleger && !self.allegee => Geste::Alleger,

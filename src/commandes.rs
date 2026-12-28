@@ -117,6 +117,17 @@ pub enum Commande {
         a: Id,
         b: Id,
     },
+    /// Garder cet onglet d'un côté ; les autres s'affichent en face.
+    Figer {
+        id: Id,
+        gauche: bool,
+    },
+    Liberer,
+    /// Libérer la mémoire de tout un groupe sans attendre, ou recharger ses pages.
+    EndormirGroupe {
+        id: u32,
+        oui: bool,
+    },
     /// Les deux côtés changent de place.
     Echanger {
         id: Id,
@@ -145,6 +156,14 @@ pub enum Commande {
     },
     /// Les derniers fermés.
     Rouvrir,
+    /// Couper le son de cet onglet, ou le remettre.
+    CouperSon {
+        id: Id,
+    },
+    /// Arrêter ses vidéos et ses sons, ou les reprendre.
+    MettreEnPause {
+        id: Id,
+    },
     FermerOnglets {
         ids: Vec<Id>,
     },
@@ -168,6 +187,9 @@ pub enum Commande {
     },
     OuvrirACote {
         adresse: String,
+        /// Sans quitter l'onglet regardé.
+        #[serde(default)]
+        derriere: bool,
     },
     /// Ouvre un volet à côté du site ; le demander une seconde fois le ferme.
     Volet {

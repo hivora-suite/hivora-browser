@@ -91,6 +91,12 @@ impl Bloqueur {
     }
 }
 
+/// Lancé avant chaque page (`youtube.js`). `libres` : les sites où le bouclier est coupé.
+pub fn script_youtube(libres: &[String]) -> String {
+    let libres = serde_json::json!(libres).to_string();
+    include_str!("youtube.js").replacen("[/*LIBRES*/]", &libres, 1)
+}
+
 /// La page des cookies de Google refuse toute réponse, même « Tout refuser », si son journal est bloqué.
 fn pour_repondre(page: &str, url: &str) -> bool {
     url.starts_with("https://play.google.com/log?")

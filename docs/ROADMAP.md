@@ -86,6 +86,14 @@ Terminée quand :
 - un site de test ne peut ni lancer une commande, ni ouvrir une page interne ;
 - les deux thèmes sont contrôlés sur captures.
 
+## Depuis la 0.1.1
+
+- [x] Pause et son coupé depuis l'onglet
+- [x] Onglet figé à gauche ou à droite, les autres en face
+- [x] Groupe endormi ou réveillé à la demande
+- [x] Clic molette et Ctrl+clic : l'onglet s'ouvre derrière
+- [x] Pubs des vidéos YouTube retirées
+
 ## Plus tard
 
 - [ ] Version Mac

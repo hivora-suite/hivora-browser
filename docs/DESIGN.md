@@ -76,4 +76,5 @@ Maquette : `docs/maquettes/meteo.html`. Une carte par ville sous la recherche, s
 
 - Pas de bouton dans la barre : clic droit sur un onglet.
 - Les deux pages ont un contour de 2 px, miel pour l'active ; la poignée reste ainsi au milieu. Leurs onglets se touchent, séparés par un trait miel ; 4 px entre les autres onglets, 8 px autour d'une paire. Un onglet de dehors et un des deux, choisis ensemble, s'échangent au clic droit ; avec Maj, ce sont le premier et le dernier cliqués.
+- « Figer à gauche / à droite » (clic droit) : cet onglet garde son côté, les autres s'affichent en face. Une icône miel dans l'onglet le montre ; un clic dessus arrête.
 - Séparation : souris, flèches du clavier, double-clic ou Entrée pour moitié-moitié ; jamais moins d'un quart.

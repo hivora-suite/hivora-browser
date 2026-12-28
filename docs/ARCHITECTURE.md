@@ -65,11 +65,13 @@ Panneaux (étoile, espace, clic droit) : un site est toujours dessiné par-dessu
 
 Processus : un par site et non par onglet (`--process-per-site`) ; deux sites différents restent séparés, et chaque espace a les siens. Avec huit onglets sur quatre sites : 10 processus au lieu de 14, 673 Mo au lieu de 886. En contrepartie, une page qui plante ou qui rame touche les autres onglets du même site.
 
-Veille : mémoire réduite par le moteur après 30 secondes caché (la page continue de vivre), figé après 3 minutes sans visite (rien n'est perdu), fermé après 30 minutes et rechargé au même endroit au retour. Jamais figé s'il joue du son ou télécharge ; jamais fermé s'il contient un texte commencé (dans la page elle-même, pas dans ses cadres). Limites : un onglet figé ne reçoit plus rien (messages, notifications) ; un onglet fermé perd ses pages précédentes.
+Veille : mémoire réduite par le moteur après 30 secondes caché (la page continue de vivre), figé après 3 minutes sans visite (rien n'est perdu), fermé après 30 minutes et rechargé au même endroit au retour. Jamais figé s'il joue du son ou télécharge ; jamais fermé s'il contient un texte commencé (dans la page elle-même, pas dans ses cadres). Un groupe peut être endormi ou réveillé à la demande, avec les mêmes protections ; ce qui est affiché reste éveillé. Limites : un onglet figé ne reçoit plus rien (messages, notifications) ; un onglet fermé perd ses pages précédentes.
+
+Son des onglets : le moteur dit quand une page joue du son ; l'onglet montre alors « pause » et « couper le son » (`brancher_son`, `pause.js`). La pause vise les vidéos et sons de la page et de ses cadres directs ; pas le son fabriqué par le code d'une page (jeux, synthétiseurs), qu'on peut seulement couper. Une vidéo muette n'a pas ces boutons.
 
 ## Bloqueur : ce qu'il ne fait pas
 
-- Pubs dans les vidéos (YouTube) : elles viennent des mêmes serveurs que les vidéos.
+- Pubs dans les vidéos : celles de YouTube sont retirées par `youtube.js`, avant que le lecteur lise leur programme ; YouTube peut changer ses noms et le rendre inutile (à revoir alors). Pas les autres sites, dont Twitch, ni les passages sponsorisés dans la vidéo elle-même.
 - Emplacements ajoutés par la page longtemps après son chargement ; règles avancées des listes (scripts, sélecteurs procéduraux).
 - Fenêtres de connexion : jamais filtrées.
 
@@ -116,6 +118,8 @@ Les listes ne sont pas distribuées avec le programme (licences GPL ou CC BY-SA)
 - Suggestions (`suggestions.rs`, `ui/suggestions.js`) : classées sur place, rien n'est envoyé. La liste est dans la fenêtre des panneaux, montrée sans lui donner le clavier (`montrer_sans_clavier`) ; `essais/clavier.ps1` le vérifie auprès de Windows, car la page croit toujours l'avoir.
 - Onglets fermés : gardés en mémoire seulement (50 gestes), par espace ; oubliés avec l'historique ou l'espace. Les pages précédentes et la vue scindée ne reviennent pas.
 - Ligne de repos : `repos` et `vu` sur chaque onglet (`onglets.rs`), qui garde son rang dans la liste ; l'interface le dessine ailleurs et `zone` descend le site de 33 px. `tenir_les_veilles` range quand l'onglet affiché change. Jamais l'onglet affiché d'un espace, un groupe replié, ni la moitié d'une paire. Le temps où Hivora est fermé ne compte pas.
+- Onglet figé d'un côté : un `Fixe` par espace dans `onglets.rs`, gardé au redémarrage. L'onglet actif s'affiche en face (`affichee`), Ctrl+Tab saute le figé, et il n'est mis ni en veille ni au repos. Tant qu'il existe, il passe avant les paires.
+- Clic molette ou Ctrl+clic sur un lien : `liens.js` demande l'ouverture derrière (`ouvrir_derriere`) ; avec Maj, devant.
 - Vue scindée : une `Paire` d'onglets voisins dans `onglets.rs`, qui en garde l'ordre et le groupe. `placer` pose les deux sites ; l'interface dessine derrière le tour, la séparation et ce qui n'est pas un site. Un clic dans la page d'à côté arrive par `Signal::Clavier`. Seul l'actif est montré en plein écran ou si la zone fait moins de 502 px.
 - Volet à côté d'un site : le cadre du site glisse à chaque image de l'écran (`Glissement`), sa page garde sa plus grande largeur et n'est refaite qu'une fois. Coupé si Windows n'affiche pas les animations.
 - Menus (clic droit, bouton de l'espace) : l'interface envoie les lignes et leur commande, `plateforme::menu` montre un menu du système (lui seul passe par-dessus un site), puis la commande choisie est exécutée.

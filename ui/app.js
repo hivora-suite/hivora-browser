@@ -72,7 +72,17 @@ function creerOnglet(id) {
   li.onauxclick = (e) => { if (e.button === 1) envoyer("fermer", { id }); };
   li.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
   li.onanimationend = (e) => { if (e.target === li) { li.style.animation = "none"; mesurerRangee(); } }; // changer de place n'est pas arriver
-  li.append(titre, fermer);
+  const cote = element("button", "media cote-fixe b");
+  cote.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.500" width="16" height="13" rx="2.500"/><path d="M12 5.500v13"/><rect class="plein" x="4" y="5.500" width="8" height="13" rx="2"/></svg>`;
+  cote.title = T.liberer;
+  cote.setAttribute("aria-label", T.liberer);
+  cote.onclick = () => envoyer("liberer");
+  const pause = element("button", "media pause b"), son = element("button", "media son b");
+  pause.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path class="arreter" d="M9 6v12M15 6v12"/><path class="lire" d="M8.500 5.500v13l10-6.500z"/></svg>`;
+  son.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4z"/><path class="ondes" d="M15.500 9a4.500 4.500 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="croix" d="M16 9.500l5 5m0-5l-5 5"/></svg>`;
+  pause.onclick = () => envoyer("mettreEnPause", { id });
+  son.onclick = () => envoyer("couperSon", { id });
+  li.append(titre, cote, pause, son, fermer);
   deplacable(li, () => ({ ids: avecPaires(choisis.has(id) ? [...choisis] : [id]) }));
   return li;
 }
@@ -117,7 +127,15 @@ function lignesFermer(ids) {
     ...(autres.length ? [{ texte: T.fermerAutres(autres.length), commande: { action: "fermerOnglets", ids: autres } }] : []),
     ...(dernier.aRouvrir ? [{ texte: T.rouvrir(dernier.aRouvrir), commande: { action: "rouvrir" } }] : [])];
 }
+/** Pour un seul onglet, s'il joue quelque chose. */
+function lignesMedia(ids) {
+  const o = ids.length === 1 && onglet(ids[0]);
+  if (!o || !(o.son || o.pause || o.muet)) return [];
+  return [...(o.son || o.pause ? [{ texte: o.pause ? T.reprendre : T.mettreEnPause, commande: { action: "mettreEnPause", id: o.id } }] : []),
+    { texte: o.muet ? T.remettreSon : T.couperSon, commande: { action: "couperSon", id: o.id } }, TRAIT];
+}
 function choixOnglets(ids) {
+  const media = lignesMedia(ids);
   const fermer = lignesFermer(ids); // ceux-là seulement, pas celui d'à côté dans la vue scindée
   const duo = choixDuo(ids), deux = ids.length === 2 ? ids : ids.includes(ancre) && ids.includes(bout) ? [ancre, bout] : [];
   // Avec Maj, ceux d'entre les deux sont pris aussi : ce sont le premier et le dernier cliqués qui s'échangent.
@@ -128,7 +146,7 @@ function choixOnglets(ids) {
   }
   ids = dernier.onglets.map((o) => o.id).filter((id) => { const p = paireDe(id); return ids.includes(id) || p && (ids.includes(p.gauche) || ids.includes(p.droite)); });
   const de = (id) => dernier.onglets.find((o) => o.id === id)?.groupe;
-  const choix = [{ texte: T.nouveauGroupe(ids.length), commande: { action: "grouper", ids, groupe: null } }, ...duo];
+  const choix = [...media, { texte: T.nouveauGroupe(ids.length), commande: { action: "grouper", ids, groupe: null } }, ...duo];
   for (const g of dernier.groupes) {
     if (!ids.every((id) => de(id) === g.id)) choix.push({ texte: T.versGroupe(nomGroupe(g)), commande: { action: "grouper", ids, groupe: g.id } });
   }
@@ -138,9 +156,11 @@ function choixOnglets(ids) {
   return choix;
 }
 function choixGroupe(g) {
-  const ids = dernier.onglets.filter((o) => o.groupe === g.id).map((o) => o.id);
+  const dedans = dernier.onglets.filter((o) => o.groupe === g.id), ids = dedans.map((o) => o.id);
   return [
-    { texte: T.renommer, commande: { action: "nommerGroupe", id: g.id } }, TRAIT,
+    { texte: T.renommer, commande: { action: "nommerGroupe", id: g.id } },
+    ...(dedans.some((o) => o.adresse && !o.veille) ? [{ texte: T.endormirGroupe, commande: { action: "endormirGroupe", id: g.id, oui: true } }] : []),
+    ...(dedans.some((o) => o.veille) ? [{ texte: T.reveillerGroupe, commande: { action: "endormirGroupe", id: g.id, oui: false } }] : []), TRAIT,
     ...COULEURS.map((c) => ({ texte: T.couleurs[c], coche: g.couleur === c, commande: { action: "colorerGroupe", id: g.id, couleur: c } })), TRAIT,
     { texte: T.dissocier, commande: { action: "degrouper", ids } }, { texte: T.fermerGroupe, commande: { action: "fermerGroupe", id: g.id } },
   ];
@@ -153,10 +173,14 @@ const lignesPaire = (id) => [{ texte: T.echanger, commande: { action: "echanger"
 // Pour un onglet : avec la page affichée. Pour deux : l'un à côté de l'autre. Sans commande, la ligne est grisée.
 function choixDuo(ids) {
   if (ids.length > 2) return [{ texte: T.scinderDeuxAuPlus }];
-  const [a, b] = ids, { actif, scindable } = dernier;
-  if (paireDe(a) && (!b || paireDe(a) === paireDe(b))) return lignesPaire(a);
+  const [a, b] = ids, { actif, scindable, fixe } = dernier;
+  if (fixe && b) return [];
+  if (fixe?.id === a) return [{ texte: T.echanger, commande: { action: "echanger", id: a } }, { texte: T.liberer, commande: { action: "liberer" } }];
+  const figer = b ? [] : [[T.figerGauche, true], [T.figerDroite, false]].map(([texte, gauche]) => ({ texte, ...(scindable && { commande: { action: "figer", id: a, gauche } }) }));
+  if (fixe) return figer;
+  if (paireDe(a) && (!b || paireDe(a) === paireDe(b))) return [...lignesPaire(a), ...figer];
   const [texte, id, avec] = b ? [T.scinderCesDeux, a, b] : a === actif ? [T.scinder, a, null] : [T.scinderAvec, actif, a];
-  return [{ texte, ...(scindable && { commande: { action: "accoler", id, avec } }) }];
+  return [{ texte, ...(scindable && { commande: { action: "accoler", id, avec } }) }, ...figer];
 }
 const [paneGauche, paneDroite] = document.querySelectorAll(".pane");
 function afficherDuo({ duo, actif, attentes, volet }) {
@@ -339,7 +363,7 @@ function afficherOnglets(onglets, actif) {
     }
     ouvert = o.groupe;
     const li = avant.get(String(o.id)) ?? creerOnglet(o.id);
-    const [titre, fermer] = li.children;
+    const [titre, cote, pause, son, fermer] = li.children;
     const texte = o.titre || o.adresse || T.accueil;
     const p = paireDe(o.id), aide = [texte, p && T.coteACote, o.veille && T.enVeille].filter(Boolean).join("\n");
     dessinerIcone(titre.firstChild, o);
@@ -348,12 +372,22 @@ function afficherOnglets(onglets, actif) {
       titre.lastChild.textContent = texte;
       fermer.setAttribute("aria-label", `${T.fermer} : ${texte}`);
     }
+    const fixe = dernier.fixe?.id === o.id;
+    cote.hidden = !fixe;
+    cote.classList.toggle("droite", fixe && !dernier.fixe.gauche);
+    pause.hidden = !o.son && !o.pause;
+    son.hidden = !o.son && !o.pause && !o.muet;
+    li.classList.toggle("en-pause", o.pause);
+    li.classList.toggle("muet", o.muet);
+    for (const [b, mot] of [[pause, o.pause ? T.reprendre : T.mettreEnPause], [son, o.muet ? T.remettreSon : T.couperSon]]) {
+      if (b.title !== mot) { b.title = mot; b.setAttribute("aria-label", mot); }
+    }
     li.classList.toggle("charge", o.charge);
     li.classList.toggle("veille", o.veille);
     li.classList.toggle("pg", p?.gauche === o.id);
     li.classList.toggle("pd", p?.droite === o.id);
     if (g) li.dataset.c = g.couleur; else delete li.dataset.c;
-    li.hidden = !!g?.plie && o.id !== actif && !(p && (p.gauche === actif || p.droite === actif)); // ce qui est affiché reste visible
+    li.hidden = !!g?.plie && o.id !== actif && !fixe && !(p && (p.gauche === actif || p.droite === actif)); // ce qui est affiché reste visible
     poser(li);
     if (o.id !== actif) titre.removeAttribute("aria-current");
     else if (!titre.hasAttribute("aria-current")) {
@@ -421,7 +455,7 @@ function creerAuRepos(id) {
   b.onclick = () => envoyer("activer", { id });
   li.onauxclick = (e) => { if (e.button === 1) envoyer("fermer", { id }); };
   li.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
-  li.oncontextmenu = (e) => ouvrirMenu(e, [{ texte: T.remonter, commande: { action: "reposer", ids: [id], repos: false } }, ...lignesFermer([id])]);
+  li.oncontextmenu = (e) => ouvrirMenu(e, [...lignesMedia([id]), { texte: T.remonter, commande: { action: "reposer", ids: [id], repos: false } }, ...lignesFermer([id])]);
   glissable(li, () => onglet(id), (e) => e?.closest(".z-onglets") && { e: document.querySelector(".z-onglets") }, () => envoyer("reposer", { ids: [id], repos: false }));
   li.append(b);
   return li;
@@ -1148,8 +1182,8 @@ function pastille(f) {
 
 // Clic : ici. Ctrl+clic ou clic molette : dans un nouvel onglet.
 function auClic(bouton, adresse) {
-  bouton.onclick = (e) => envoyer(...(e.ctrlKey ? ["ouvrirACote", { adresse }] : ["naviguer", { texte: adresse }]));
-  bouton.onauxclick = (e) => { if (e.button === 1) envoyer("ouvrirACote", { adresse }); };
+  bouton.onclick = (e) => envoyer(...(e.ctrlKey ? ["ouvrirACote", { adresse, derriere: true }] : ["naviguer", { texte: adresse }]));
+  bouton.onauxclick = (e) => { if (e.button === 1) envoyer("ouvrirACote", { adresse, derriere: true }); };
   bouton.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
 }
 

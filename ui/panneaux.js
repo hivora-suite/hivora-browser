@@ -146,7 +146,7 @@ const enSaisie = () => { const a = flottante.document.activeElement; return a?.m
 function gesteSouris(poignee, { debut, bouger, finir }) {
   poignee.ondragstart = (e) => e.preventDefault(); // celui du navigateur prendrait l'icône
   poignee.onpointerdown = (e) => {
-    if (e.button || e.pointerType === "touch" || e.target.closest(".fermer, input")) return; // au doigt, ce geste fait défiler
+    if (e.button || e.pointerType === "touch" || e.target.closest(".fermer, .media, input")) return; // au doigt, ce geste fait défiler
     const doc = poignee.ownerDocument, [x, y] = [e.clientX, e.clientY], ecoute = new AbortController();
     let parti = false;
     const arreter = (lache) => {
@@ -271,7 +271,7 @@ $("espace").onclick = () => panneau(sousLui($("espace")), "", T.espaceEtFavoris,
   };
   const caseFavori = (f) => {
     const b = uneCase(vignette(f), f.titre, () => { fermerPanneau(); executer(commandeFavori(f)); }, ficheFavori(mettre, f.adresse, { haut: () => teteRetour(T.retour, revenir), fini: revenir }));
-    b.onauxclick = (e) => { if (e.button === 1) { fermerPanneau(); envoyer("ouvrirACote", { adresse: f.adresse }); } };
+    b.onauxclick = (e) => { if (e.button === 1) { fermerPanneau(); envoyer("ouvrirACote", { adresse: f.adresse, derriere: true }); } };
     b.dataset.adresse = f.adresse;
     glissable(b, f, dossierDessous);
     return b;

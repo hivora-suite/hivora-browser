@@ -74,6 +74,9 @@ const STORE: &str = "https://chromewebstore.google.com/";
 /// Ce que `store.js` demande d'ouvrir pour prévenir. Rien ne s'ouvre, et d'un autre site rien ne se passe.
 const SIGNAL_STORE: &str = "https://chromewebstore.google.com/hivora-ajouter";
 
+/// Ce que `liens.js` demande d'ouvrir, suivi de l'adresse. Un site qui l'imite n'ouvre rien de plus qu'avec un lien.
+const SIGNAL_DERRIERE: &str = "https://hivora.invalid/derriere?u=";
+
 /// La fenêtre d'une extension.
 const EXTENSION: (f64, f64) = (400.0, 600.0);
 /// Moins large que ça, le site laisse toute la place au volet.
@@ -190,6 +193,8 @@ pub struct Navigateur {
     fermee: Option<(String, Instant)>,
     /// Le script posé dans chaque vue, et de quoi l'enlever.
     scripts: HashMap<Id, (String, String)>,
+    /// Les cadres de chaque vue, pour sa pause.
+    cadres: HashMap<Id, Rc<plateforme::Cadres>>,
     bloqueur: Rc<Bloqueur>,
     pages: HashMap<Id, Rc<Page>>,
     /// Les sites qui n'ont encore rien dessiné, et quand les montrer quand même.
@@ -325,6 +330,7 @@ impl Navigateur {
             ouverte: None,
             fermee: None,
             scripts: HashMap::new(),
+            cadres: HashMap::new(),
             bloqueur,
             pages: HashMap::new(),
             attentes: HashMap::new(),
@@ -635,7 +641,7 @@ impl Navigateur {
     /// L'onglet actif, et celui d'à côté.
     fn regardes(&self) -> Vec<Id> {
         let actif = self.id_actif();
-        let autre = self.onglets.paire_de(actif).map(|p| p.autre(actif));
+        let autre = self.onglets.affichee().map(|p| p.autre(actif));
         [actif].into_iter().chain(autre).collect()
     }
 
@@ -680,6 +686,7 @@ impl Navigateur {
 
     /// Ferme la vue, sauf si elle télécharge encore : elle attend alors, cachée.
     fn lacher_vue(&mut self, id: Id) {
+        self.cadres.remove(&id);
         if let Some(vue) = self.vues.remove(&id)
             && self.telechargements.occupe(id)
         {
@@ -869,8 +876,12 @@ impl Navigateur {
                 let id = self.onglets.ouvrir_depuis(self.id_actif());
                 self.aller(id, url);
             }
-            Evenement::Lien(origine, url) => {
-                let id = self.onglets.ouvrir_depuis(origine);
+            Evenement::Lien(origine, url, derriere) => {
+                let id = if derriere {
+                    self.onglets.ouvrir_derriere(origine, maintenant())
+                } else {
+                    self.onglets.ouvrir_depuis(origine)
+                };
                 self.aller(id, url);
             }
         }
@@ -934,6 +945,29 @@ impl Navigateur {
             }
             Commande::Precedent => noter(vue.map(WebView::go_back)),
             Commande::Suivant => noter(vue.map(WebView::go_forward)),
+            Commande::CouperSon { id } => {
+                if let Some(o) = self.onglets.trouver(id) {
+                    o.muet = !o.muet;
+                    if let Some(vue) = self.vues.get(&id) {
+                        signaler_echec(plateforme::couper_son(vue, o.muet));
+                    }
+                }
+            }
+            Commande::MettreEnPause { id } => {
+                if let (Some(o), Some(vue), Some(cadres)) = (
+                    self.onglets.trouver(id),
+                    self.vues.get(&id),
+                    self.cadres.get(&id),
+                ) {
+                    let vers = self.canal.clone();
+                    signaler_echec(plateforme::mettre_en_pause(
+                        vue,
+                        cadres,
+                        !o.pause,
+                        move |s| _ = vers.send_event(Evenement::Moteur(id, s)),
+                    ));
+                }
+            }
             Commande::Recharger => match self.onglets.actif().and_then(|o| o.erreur.clone()) {
                 Some(erreur) => self.aller(actif, erreur.adresse),
                 None => noter(vue.map(WebView::reload)),
@@ -964,9 +998,13 @@ impl Navigateur {
                 signaler_echec(self.favoris.renommer(&adresse, &titre));
                 self.montrer_favoris();
             }
-            Commande::OuvrirACote { adresse } => {
+            Commande::OuvrirACote { adresse, derriere } => {
                 if adresse::est_web(&adresse) {
-                    let id = self.onglets.ouvrir(false);
+                    let id = if derriere {
+                        self.onglets.ouvrir_derriere(actif, maintenant())
+                    } else {
+                        self.onglets.ouvrir(false)
+                    };
                     self.aller(id, adresse);
                 }
             }
@@ -1170,6 +1208,59 @@ impl Navigateur {
                     self.commander(Commande::NommerGroupe { id });
                 }
             }
+            Commande::Figer { id, gauche } => {
+                self.onglets.figer(id, gauche);
+                self.changer_d_onglet();
+            }
+            Commande::EndormirGroupe { id, oui: true } => {
+                let ids = self.onglets.du_groupe(id);
+                // Ce qui est affiché reste éveillé : on va d'abord voir ailleurs, si c'est possible.
+                self.onglets.ceder_la_main(&ids);
+                if self.id_actif() != actif {
+                    self.changer_d_onglet();
+                }
+                self.tenir_les_veilles();
+                for id in ids {
+                    if let Some(v) = self.veilles.get_mut(&id) {
+                        v.pressee = true;
+                    }
+                }
+                self.prochaine_ronde = Instant::now();
+            }
+            Commande::EndormirGroupe { id, oui: false } => {
+                for id in self.onglets.du_groupe(id) {
+                    self.veilles.remove(&id); // leur temps repart de zéro
+                    let Some(o) = self.onglets.trouver(id) else {
+                        continue;
+                    };
+                    if !std::mem::take(&mut o.veille) {
+                        continue;
+                    }
+                    let adresse = o.adresse.clone();
+                    match self.vues.get(&id) {
+                        Some(vue) => signaler_echec(plateforme::degeler(vue)),
+                        None => {
+                            (o.retour, o.avance) = (false, false);
+                            self.aller(id, adresse);
+                        }
+                    }
+                }
+            }
+            Commande::Liberer => {
+                let avant = self.regardes();
+                self.onglets.liberer();
+                self.changer_d_onglet();
+                self.fermer_les_vides(avant);
+            }
+            // Un côté est figé : l'autre montre l'onglet choisi, à la place du vide.
+            Commande::Accoler {
+                avec: Some(avec), ..
+            } if self.onglets.fixe().is_some() => {
+                let avant = self.regardes();
+                self.onglets.activer(avec);
+                self.changer_d_onglet();
+                self.fermer_les_vides(avant);
+            }
             Commande::Accoler { id, avec } => {
                 let a_cote = |x| self.onglets.paire_de(x).map(|p| p.autre(x));
                 let avant = [a_cote(id), avec.and_then(a_cote)];
@@ -1197,12 +1288,12 @@ impl Navigateur {
                     let o = self.onglets.trouver(*x);
                     o.is_some_and(|o| o.adresse.is_empty())
                 });
-                match vide.filter(|v| self.onglets.paire_de(*v).is_some_and(|p| p.a(id))) {
+                match vide.filter(|_| self.onglets.affichee().is_some_and(|p| p.a(id))) {
                     Some(id) => self.commander(Commande::Fermer { id }),
                     None => self.onglets.separer(id),
                 }
             }
-            Commande::Partager { part } => self.onglets.partager(actif, part),
+            Commande::Partager { part } => self.onglets.partager(part),
             Commande::Degrouper { ids } => self.onglets.degrouper(&ids),
             Commande::NommerGroupe { id } => self.nommer("Groupe", json!(id)),
             Commande::PlierGroupe { id } => {
@@ -1507,7 +1598,12 @@ impl Navigateur {
                 .onglets
                 .trouver(id)
                 .is_some_and(|o| o.adresse.is_empty());
-            if vide && self.onglets.paire_de(id).is_none() && self.onglets.liste().len() > 1 {
+            let affiche = self.onglets.affichee().is_some_and(|p| p.a(id));
+            if vide
+                && !affiche
+                && self.onglets.paire_de(id).is_none()
+                && self.onglets.liste().len() > 1
+            {
                 self.commander(Commande::Fermer { id });
             }
         }
@@ -1520,7 +1616,7 @@ impl Navigateur {
         };
         match signal {
             Signal::Debut => {
-                o.charge = true;
+                (o.charge, o.son, o.pause) = (true, false, false);
                 o.erreur = None;
             }
             Signal::Adresse {
@@ -1555,7 +1651,8 @@ impl Navigateur {
             Signal::Figee(page) => {
                 if let Some(v) = self.veilles.get_mut(&id) {
                     v.figer(page);
-                    o.veille = true;
+                    // Figée, elle ne pourrait pas reprendre : on y retourne pour ça.
+                    (o.veille, o.pause) = (true, false);
                 }
             }
             Signal::Blocage => {
@@ -1658,6 +1755,11 @@ impl Navigateur {
                     self.attentes.remove(&id);
                 }
             },
+            Signal::Son(son) => {
+                o.son = son;
+                o.pause &= !son; // reprise depuis la page
+            }
+            Signal::Pause(oui) => o.pause = oui,
             Signal::PleinEcran(plein) => {
                 if regarde && plein != self.plein_ecran {
                     self.onglets.activer(id);
@@ -2057,10 +2159,16 @@ impl Navigateur {
                 if details.size.is_some() && (adresse::est_web(&url) || url == "about:blank") {
                     return NewWindowResponse::Allow;
                 }
-                if url == SIGNAL_STORE {
+                if url.starts_with(SIGNAL_DERRIERE) {
+                    let cible = url::Url::parse(&url).ok();
+                    let cible = cible.and_then(|u| Some(u.query_pairs().next()?.1.into_owned()));
+                    if let Some(cible) = cible.filter(|c| adresse::est_web(c)) {
+                        _ = lien.send_event(Evenement::Lien(id, cible, true));
+                    }
+                } else if url == SIGNAL_STORE {
                     _ = lien.send_event(Evenement::AjouterDuStore(id));
                 } else if adresse::est_web(&url) {
-                    let _ = lien.send_event(Evenement::Lien(id, url));
+                    let _ = lien.send_event(Evenement::Lien(id, url, false));
                 }
                 NewWindowResponse::Deny
             })
@@ -2098,6 +2206,16 @@ impl Navigateur {
         self.attentes.insert(id, Instant::now() + ATTENTE);
         self.scripts.remove(&id);
         self.tenir_le_script(id, &vue);
+        let vers = self.canal.clone();
+        let cadres =
+            plateforme::brancher_son(&vue, move |s| _ = vers.send_event(Evenement::Moteur(id, s)))?;
+        self.cadres.insert(id, cadres);
+        if let Some(o) = self.onglets.trouver(id) {
+            (o.son, o.pause) = (false, false);
+            if o.muet {
+                plateforme::couper_son(&vue, true)?;
+            }
+        }
         self.accorder_l_espace(espace.as_deref().unwrap_or(PERSONNEL), &vue);
         // Après les branchements, pour ne manquer aucun signal.
         vue.load_url(url)?;
@@ -2118,10 +2236,12 @@ impl Navigateur {
     /// Vaut dès la prochaine page de cet onglet.
     fn tenir_le_script(&mut self, id: Id, vue: &WebView) {
         let espace = self.onglets.trouver(id).map(|o| o.espace.clone());
-        let voulu = match espace.filter(|_| self.reglages.empreinte) {
-            Some(e) => self.empreinte.script(&e, &self.reglages.sans_blocage),
-            None => String::new(),
-        };
+        let libres = &self.reglages.sans_blocage;
+        let mut voulu = include_str!("liens.js").replacen("%SIGNAL%", SIGNAL_DERRIERE, 1);
+        voulu += &blocage::script_youtube(libres);
+        if let Some(e) = espace.filter(|_| self.reglages.empreinte) {
+            voulu += &self.empreinte.script(&e, libres);
+        }
         let (pose, cle) = self.scripts.remove(&id).unwrap_or_default();
         if pose == voulu {
             self.scripts.insert(id, (pose, cle));
@@ -2129,7 +2249,7 @@ impl Navigateur {
         }
         match plateforme::poser_script(vue, &cle, &voulu) {
             Ok(cle) => _ = self.scripts.insert(id, (voulu, cle)),
-            Err(e) => eprintln!("empreinte : {e}"),
+            Err(e) => eprintln!("scripts : {e}"),
         }
     }
 
@@ -2160,6 +2280,7 @@ impl Navigateur {
             "version": env!("CARGO_PKG_VERSION"),
             "actif": actif.id,
             "paires": self.onglets.paires(),
+            "fixe": self.onglets.fixe(),
             // Celle qu'on voit : pas en plein écran, ni si la place manque.
             "duo": self.duo(),
             "scindable": self.assez_large(),
@@ -2278,7 +2399,7 @@ impl Navigateur {
 
     /// Les deux onglets à montrer côte à côte. Sinon, l'actif est seul.
     fn duo(&self) -> Option<Paire> {
-        let paire = self.onglets.paire_de(self.id_actif());
+        let paire = self.onglets.affichee();
         paire.filter(|_| !self.plein_ecran && self.assez_large())
     }
 
